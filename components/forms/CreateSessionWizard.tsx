@@ -72,7 +72,17 @@ function ordinal(n: number): string {
   return `${n}${suffix}`;
 }
 
-export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
+export default function CreateSessionWizard({
+  orgs,
+  allowedTemplates,
+}: {
+  orgs: ActiveOrg[];
+  /** S1/D8: server-computed allowed aesthetics (free tier = FREE set).
+   *  Undefined for trial/paid/admin — every art-backed skin selectable.
+   *  Non-allowed chips render dimmed with a PRO badge and cannot be picked;
+   *  the server action re-checks anyway (hand-crafted POSTs rejected). */
+  allowedTemplates?: AestheticId[];
+}) {
   const router = useRouter();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [name, setName] = useState("");
@@ -80,7 +90,9 @@ export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
   const [plannedMatches, setPlannedMatches] = useState("4");
   const [teamCount, setTeamCount] = useState("16");
   const [templateId, setTemplateId] = useState<AestheticId>(() =>
-    defaultAestheticId(),
+    // Boot inside the caller's allowed set (S1/D8): the first FREE skin for a
+    // free-tier viewer; the first art-backed skin otherwise.
+    allowedTemplates?.[0] ?? defaultAestheticId(),
   );
   // Default to the user's first org (oldest membership); server re-verifies.
   const [orgId, setOrgId] = useState(orgs[0]?.id ?? "");
@@ -152,13 +164,16 @@ export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
     [slotRows],
   );
 
-  const allIssues = useMemo(() => validateSessionDraft(draft), [draft]);
+  const allIssues = useMemo(
+    () => validateSessionDraft(draft, allowedTemplates),
+    [draft, allowedTemplates],
+  );
   const basicsIssues = useMemo(
     () =>
-      validateSessionDraft({ ...draft, teams: [] }).filter(
+      validateSessionDraft({ ...draft, teams: [] }, allowedTemplates).filter(
         (issue) => issue.field !== "teams",
       ),
-    [draft],
+    [draft, allowedTemplates],
   );
   const teamsIssues = useMemo(
     () =>
@@ -178,6 +193,17 @@ export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
   const selectedOrg = orgs.find((org) => org.id === orgId);
   const aesthetic = AESTHETICS[templateId];
   const loggedInTeamCount = parsed.length;
+  // S1/D8: the full art-backed set minus the caller's allowed list = the
+  // locked skins (rendered dimmed + PRO badge, not selectable).
+  const lockedTemplates = useMemo(
+    () =>
+      allowedTemplates === undefined
+        ? []
+        : selectableAestheticIds().filter(
+            (id) => !allowedTemplates.includes(id),
+          ),
+    [allowedTemplates],
+  );
 
   function changeTeamCount(delta: -1 | 1): void {
     const current = Number(teamCount);
@@ -438,6 +464,7 @@ export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
                   {selectableAestheticIds().map((id) => {
                     const config = AESTHETICS[id];
                     const selected = templateId === id;
+                    const locked = lockedTemplates.includes(id);
                     const backgrounds = Object.values(config.backgrounds);
                     // Every option has at least one real template image; the
                     // remaining gradient variants are internal fallbacks only.
@@ -450,12 +477,19 @@ export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
                         key={id}
                         type="button"
                         aria-pressed={selected}
-                        onClick={() => setTemplateId(id)}
+                        aria-disabled={locked || undefined}
+                        onClick={() => {
+                          // Locked skins never select (S1/D8) — the inline
+                          // PRO badge is the message; the server re-checks.
+                          if (locked) return;
+                          setTemplateId(id);
+                        }}
                         className={clsx(
                           "group rounded-dash border p-1.5 text-left transition-colors",
                           selected
                             ? "border-dash-ink ring-2 ring-dash-ink"
                             : "border-dash-line hover:border-dash-ink4",
+                          locked ? "opacity-45" : "",
                         )}
                       >
                         <span
@@ -481,7 +515,11 @@ export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
                           <span className="text-[13px] leading-4 font-semibold text-dash-ink">
                             {config.name}
                           </span>
-                          {tag ? (
+                          {locked ? (
+                            <span className="shrink-0 rounded-full bg-dash-ink px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
+                              Pro
+                            </span>
+                          ) : tag ? (
                             <span className="hidden shrink-0 text-[10px] font-semibold tracking-wide text-dash-ink3 uppercase sm:inline">
                               {tag}
                             </span>
@@ -491,6 +529,12 @@ export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
                     );
                   })}
                 </div>
+                {lockedTemplates.length > 0 ? (
+                  <p className={fieldStyles.help}>
+                    PRO-badged aesthetics are part of a paid plan — the free
+                    ones stay fully available.
+                  </p>
+                ) : null}
                 {issueMessage(basicsIssues, "templateId") && (
                   <p className={fieldStyles.error}>
                     {issueMessage(basicsIssues, "templateId")}

@@ -1,6 +1,7 @@
 "use client";
 
 import clsx from "clsx";
+import { useState } from "react";
 
 import {
   AESTHETICS,
@@ -15,17 +16,27 @@ const prefetchedSrcs = new Set<string>();
 
 /** Shared aesthetic switch for every graphic preview. Only templates with real
  *  art for the given variant are offered — gradient fallbacks are never a
- *  selectable option. */
+ *  selectable option.
+ *  S1/D8: `lockedIds` (server-computed) renders those chips dimmed with a PRO
+ *  badge; they are aria-disabled and clicking shows the upgrade hint instead
+ *  of selecting. Default behavior is unchanged (admin + dev surfaces pass
+ *  nothing). */
 export function AestheticChips({
   variant,
   activeId,
   onSelect,
+  lockedIds,
 }: {
   variant: GraphicVariant;
   activeId: AestheticId;
   onSelect: (id: AestheticId) => void;
+  /** Skins the viewer may not select (visible but locked). */
+  lockedIds?: AestheticId[];
 }) {
   const ids = selectableAestheticIds(variant);
+  const locked = new Set(lockedIds ?? []);
+  // Transient upgrade hint (cleared on any successful interaction).
+  const [hintShown, setHintShown] = useState(false);
 
   // Hover/focus is a strong intent signal: warm the art cache before the click
   // so switching aesthetics usually has nothing left to download.
@@ -47,11 +58,45 @@ export function AestheticChips({
     >
       {ids.map((id) => {
         const active = id === activeId;
+        const isLocked = locked.has(id);
+        if (isLocked) {
+          return (
+            <button
+              key={id}
+              type="button"
+              aria-disabled="true"
+              aria-label={`${AESTHETICS[id]!.name} — Pro aesthetic`}
+              onClick={() => {
+                // Never selects: the hint IS the outcome (R8 — no dead end).
+                setHintShown(true);
+              }}
+              onMouseEnter={() => prefetch(id)}
+              className={clsx(
+                "flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold opacity-45",
+                active
+                  ? "bg-dash-ink text-white"
+                  : "bg-dash-bg text-dash-ink2 hover:bg-dash-line/60 hover:text-dash-ink",
+                "cursor-not-allowed",
+              )}
+            >
+              {AESTHETICS[id]!.name}
+              <span
+                aria-hidden="true"
+                className="rounded-full bg-dash-ink px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white"
+              >
+                Pro
+              </span>
+            </button>
+          );
+        }
         return (
           <button
             key={id}
             type="button"
-            onClick={() => onSelect(id)}
+            onClick={() => {
+              setHintShown(false);
+              onSelect(id);
+            }}
             onMouseEnter={() => prefetch(id)}
             onFocus={() => prefetch(id)}
             aria-pressed={active}
@@ -66,6 +111,15 @@ export function AestheticChips({
           </button>
         );
       })}
+      {hintShown ? (
+        <p role="status" className="w-full text-[12px] font-medium text-dash-ink3">
+          That aesthetic is a Pro feature.{" "}
+          <span className="text-dash-ink2">
+            Free plan graphics stay available — contact us at scrimlypro.com to
+            upgrade.
+          </span>
+        </p>
+      ) : null}
     </div>
   );
 }

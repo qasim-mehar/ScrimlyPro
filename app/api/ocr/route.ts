@@ -1,14 +1,19 @@
 import { and, eq } from "drizzle-orm";
 
 import { withTenantRoute } from "@/lib/auth/route-guard";
+import { isPlatformAdmin } from "@/lib/auth/platform-role";
 import { withUserDb } from "@/lib/db/user";
 import { sessions } from "@/lib/db/schema";
 import { orgMemberPredicate } from "@/lib/orgs/orgs";
+import { recordUsage } from "@/lib/orgs/quotas";
 import {
-  assertOcrQuota,
-  QuotaExceededError,
-  recordUsage,
-} from "@/lib/orgs/quotas";
+  assertEntitledOcrQuota,
+} from "@/lib/subscriptions/quotas";
+import {
+  getOwnSubscription,
+} from "@/lib/subscriptions/queries";
+import { resolveEntitlement } from "@/lib/subscriptions/entitlement";
+import { QuotaExceededError } from "@/lib/orgs/quotas";
 import { noStore } from "@/lib/http";
 import { parseOcrFormData } from "@/lib/ocr/form";
 import {
@@ -36,16 +41,20 @@ const STATUS_BY_CODE: Record<IngestErrorCode | "BAD_REQUEST", number> = {
  * POST /api/ocr — the match pipeline's front door (C5.2).
  * Guarded by withTenantRoute: same-origin (403) → verified user (401) →
  * per-user rate limit (429). FormData (images, sessionId, matchNo) →
- * membership check + quota gate + ONE Gemini call with all images →
- * validated squads → draft match row upsert → typed JSON.
+ * membership check + entitlement probe + quota gate + ONE Gemini call with
+ * all images → validated squads → draft match row upsert → typed JSON.
  *
  * Transaction shape (M1 review C1 re-applied around the M2 quota gate at
  * wave1(5) — the Gemini round trip takes ~15s and must never pin a pooled
  * connection inside a transaction):
- *   tx 1 (short): membership pre-select (belt, org predicate), the per-USER
- *                 OCR quota gate (B-1b — checked BEFORE the model call), and
- *                 the ingest state guards, all inside the RLS-scoped
- *                 withUserDb transaction.
+ *   probe:        isPlatformAdmin (cheap indexed read) resolved BEFORE tx1;
+ *                 its result is only consumed after the membership 404 gate,
+ *                 so no entitlement signal ever precedes existence.
+ *   tx 1 (short): membership pre-select (belt, org predicate) → ENTITLEMENT
+ *                 probe (S1: subscription required for AI — 403, no model
+ *                 call, no usage row) → the per-USER entitlement quota gate
+ *                 (409 BEFORE the model call) → the ingest state guards, all
+ *                 inside the RLS-scoped withUserDb transaction.
  *   no-tx:        the model call / sample fixtures (no DB access at all).
  *   tx 2 (short): tenant context re-derived inside its own tx, then the
  *                 draft row upsert and — only on success — the usage row.
@@ -56,10 +65,19 @@ const STATUS_BY_CODE: Record<IngestErrorCode | "BAD_REQUEST", number> = {
  *                 write even if membership drifted since tx 1.
  *
  * A foreign or missing sessionId is indistinguishable: 404 {"error":"not
- * found"} with zero existence leakage. Raw images are never persisted and
- * never logged.
+ * found"} with zero existence leakage. Free tier (post-trial): 403
+ * {"ok":false,"error":{"code":"SUBSCRIPTION_REQUIRED",…}} — the no-Gemini-
+ * call-during-403 property is load-bearing. Raw images are never persisted
+ * and never logged.
  */
 export const POST = withTenantRoute(async (request, { user }) => {
+  // Platform-admin override (D12): resolved from profiles via withUserDb
+  // (perimeter-safe) — never a cookie, header, or client state. Computed
+  // before tx1 so no nested transaction opens inside the request tx; the
+  // result is only consumed after the membership probe returns, keeping the
+  // 404-first property intact.
+  const platformAdmin = await isPlatformAdmin(user.id);
+
   let parsed: Awaited<ReturnType<typeof parseOcrFormData>>;
   try {
     parsed = await parseOcrFormData(await request.formData());
@@ -75,8 +93,8 @@ export const POST = withTenantRoute(async (request, { user }) => {
   }
 
   try {
-    // tx 1 — short: membership (belt) + quota gate + ingest state guards
-    // (RLS is the suspenders).
+    // tx 1 — short: membership (belt) + entitlement + quota gate + ingest
+    // state guards (RLS is the suspenders).
     const target = await withUserDb({ sub: user.id }, async (userDb) => {
       const session =
         (
@@ -90,13 +108,28 @@ export const POST = withTenantRoute(async (request, { user }) => {
         )[0] ?? null;
       if (!session) return { notFound: true as const };
 
-      // Monthly OCR quota BEFORE the model call: a cheap COUNT inside this
-      // request tx (M1 lesson: nothing slow goes near the quota check) +
+      // S1 entitlement probe (membership first, THEN entitlement): the
+      // subscription row + resolved tier decide whether AI is available at
+      // all. Free tier (post-trial) → 403 SUBSCRIPTION_REQUIRED before the
+      // model call and before any usage write.
+      const sub = await getOwnSubscription(userDb, user.id);
+      const entitlement = resolveEntitlement({
+        sub,
+        now: new Date(),
+        isPlatformAdmin: platformAdmin,
+      });
+      if (!entitlement.aiEnabled) {
+        return { notFound: false as const, subscriptionRequired: true as const };
+      }
+
+      // Entitlement quota gate BEFORE the model call: a cheap COUNT inside
+      // this request tx (M1 lesson: nothing slow goes near the quota check) +
       // one usage row AFTER a successful ingest (failed attempts never
-      // consume quota). Per-USER meter (0014): the count is this user's
-      // month-total across ALL orgs — a fresh org cannot restart the meter.
+      // consume quota). Per-USER meter (0014) over the entitlement window:
+      // the subscription period for paid users, the calendar month for
+      // trials — a fresh org cannot restart the meter.
       try {
-        await assertOcrQuota(userDb, session.orgId, user.id);
+        await assertEntitledOcrQuota(userDb, user.id, entitlement);
       } catch (err) {
         if (err instanceof QuotaExceededError) {
           return {
@@ -119,6 +152,19 @@ export const POST = withTenantRoute(async (request, { user }) => {
       return noStore({ error: "not found" }, { status: 404 });
     }
 
+    if ("subscriptionRequired" in target) {
+      return noStore(
+        {
+          ok: false as const,
+          error: {
+            code: "SUBSCRIPTION_REQUIRED",
+            message: "AI scanning is a Pro feature.",
+          },
+        },
+        { status: 403 },
+      );
+    }
+
     if ("quotaExceeded" in target) {
       // Envelope stays intact: ok/error.code/message + quota field.
       return noStore(
@@ -127,7 +173,7 @@ export const POST = withTenantRoute(async (request, { user }) => {
           error: {
             code: "QUOTA_EXCEEDED",
             message:
-              "Monthly OCR limit reached for this organization. Contact support to raise limits.",
+              "You've used every AI scan in your current plan period. Contact us to renew or upgrade.",
             quota: target.quotaExceeded,
           },
         },

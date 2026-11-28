@@ -1,4 +1,4 @@
-import { and, eq, gte, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import type { Db } from "@/lib/db/client";
 import { orgQuotas, sessions, usageEvents } from "@/lib/db/schema";
@@ -71,44 +71,13 @@ export async function assertSessionQuota(
 }
 
 /**
- * Calendar-month OCR usage count for ONE USER across ALL their orgs
- * (date_trunc on the server clock). Per-user, not per-org: a per-org COUNT
- * is evaded by creating a fresh org and restarting the meter at zero —
- * unlimited org creation would make the paid-API cap unenforceable.
- * usage_events pins user_id at insert and is append-only under RLS, so the
- * user-total COUNT is tamper-proof. The RLS select policy includes own rows,
- * so usage in orgs the user has since left still counts.
+ * S1: the per-user calendar-month OCR gate that used to live here
+ * (assertOcrQuota + monthlyOcrCount) is SUPERSEDED by
+ * lib/subscriptions/quotas.ts (assertEntitledOcrQuota — per-subscription
+ * allowance, entitlement-windowed count, still per-USER across orgs).
+ * org_quotas.monthly_ocr_calls is vestigial for enforcement (ERD §8);
+ * max_sessions stays live below.
  */
-export async function monthlyOcrCount(db: Db, userId: string): Promise<number> {
-  const rows = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(usageEvents)
-    .where(
-      and(
-        eq(usageEvents.userId, userId),
-        eq(usageEvents.kind, "ocr"),
-        gte(usageEvents.createdAt, sql`date_trunc('month', now())`),
-      ),
-    );
-  return rows[0]?.n ?? 0;
-}
-
-/**
- * OCR-route gate: the limit comes from the org that owns the resource
- * (display/budget surface), the COUNT is the user's month-total across all
- * orgs. Reject at the limit.
- */
-export async function assertOcrQuota(
-  db: Db,
-  orgId: string,
-  userId: string,
-): Promise<OrgQuota> {
-  const quota = await getOrgQuota(db, orgId);
-  if ((await monthlyOcrCount(db, userId)) >= quota.monthlyOcrCalls) {
-    throw new QuotaExceededError("monthly_ocr_calls");
-  }
-  return quota;
-}
 
 /** Append one usage row (the OCR meter). Runs in the caller's tx. */
 export async function recordUsage(

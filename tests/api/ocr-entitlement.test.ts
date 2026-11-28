@@ -1,0 +1,326 @@
+import { sql } from "drizzle-orm";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import * as schema from "@/lib/db/schema";
+import { POST } from "@/app/api/ocr/route";
+
+import { testDb } from "../helpers/pg";
+import { ensureOrg } from "../helpers/orgs";
+
+/**
+ * S1 OCR ENTITLEMENT gate (replaces the org-quota suite — the quota moved to
+ * the per-user subscription entitlement; org_quotas.monthly_ocr_calls is
+ * vestigial, ERD §8). The transport fake COUNTS invocations, so every test
+ * also proves which paths reach the model:
+ *   - free (post-trial) → 403 SUBSCRIPTION_REQUIRED, NO usage row, NO model call
+ *   - trial within 500 → 200 + metered; trial at 500 → 409 (envelope intact)
+ *   - paid within allowance → 200; paid expired-by-1ms → 403
+ *   - paid quota counts only period usage (pre-period usage never counts)
+ *   - platform-admin override → 200 (unlimited)
+ *   - foreign session → 404 BEFORE any entitlement signal
+ */
+
+const OWNER = "11111111-1111-1111-1111-111111111111";
+const MEMBER = "33333333-3333-3333-3333-333333333333";
+
+const state = vi.hoisted(() => ({
+  db: undefined as unknown as
+    | Awaited<ReturnType<typeof testDb>>["db"]
+    | undefined,
+  cleanup: undefined as unknown as (() => Promise<void>) | undefined,
+  currentUser: undefined as string | null | undefined,
+  modelCalls: 0,
+}));
+
+vi.mock("@/lib/supabase/server", () => ({
+  getAuthedUser: vi.fn(async () =>
+    state.currentUser
+      ? { id: state.currentUser, email: `${state.currentUser}@test.dev` }
+      : null,
+  ),
+}));
+
+vi.mock("@/lib/db/client", () => ({
+  getDb: () => state.db,
+}));
+
+// The transport fake: counts invocations, returns a valid 4-team extraction.
+vi.mock("@/lib/gemini/client", () => ({
+  // The transport fake counts invocations — every test asserts which paths
+  // actually reach the model (the no-model-call-during-403/404 property).
+  generateSquads: vi.fn(async (_images: unknown, teamCount: number) => {
+    state.modelCalls += 1;
+    return {
+      squads: Array.from({ length: teamCount }, (_, i) => ({
+        placement: i + 1,
+        squadTag: "",
+        confidence: "high" as const,
+        players: [{ name: `P${i + 1}`, kills: 2, confidence: "high" as const }],
+      })),
+      model: "fake-model",
+    };
+  }),
+  GeminiError: class GeminiError extends Error {},
+  OCR_PROMPT_TEMPLATE: "",
+  RESPONSE_SCHEMA: {},
+}));
+
+const SESSION = "aaaaa001-0000-4000-8000-000000000001";
+// 1x1 transparent PNG.
+const PNG_B64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+beforeEach(async () => {
+  const t = await testDb();
+  state.db = t.db;
+  state.cleanup = t.cleanup;
+  state.currentUser = MEMBER;
+  state.modelCalls = 0;
+  delete process.env.SAMPLE_OCR;
+  process.env.GEMINI_API_KEY = "test-key"; // model path via the counting fake
+  const db = t.db;
+  for (const u of [OWNER, MEMBER]) {
+    await db.execute(
+      sql`insert into auth.users (id, email) values (${u}, ${u + "@test.dev"}) on conflict (id) do nothing`,
+    );
+  }
+  const orgId = await ensureOrg(db, OWNER, "Entitlement Org");
+  await db
+    .insert(schema.orgMembers)
+    .values({ orgId, userId: MEMBER, role: "member" });
+  await db.insert(schema.sessions).values({
+    id: SESSION,
+    userId: OWNER,
+    orgId,
+    name: "Entitlement Session",
+    plannedMatches: 3,
+    teamCount: 4,
+    scoringRules: { kill_points: 1, placement_points: {}, default_placement_points: 0 },
+  });
+});
+
+afterAll(async () => {
+  await state.cleanup?.();
+  delete process.env.GEMINI_API_KEY;
+});
+
+function ocrRequest(sessionId = SESSION, matchNo = 1) {
+  const form = new FormData();
+  form.set("sessionId", sessionId);
+  form.set("matchNo", String(matchNo));
+  const bytes = Buffer.from(PNG_B64, "base64");
+  form.append("images", new File([bytes], "shot.png", { type: "image/png" }));
+  return POST(
+    new Request("http://localhost:3054/api/ocr", {
+      method: "POST",
+      headers: { "x-scrimly-no-origin-test": "1" },
+      body: form,
+    }),
+  );
+}
+
+async function insertSubscription(row: {
+  userId: string;
+  status: "active" | "revoked";
+  periodStartedAt: Date;
+  expiresAt: Date;
+  ocrQuota: number;
+  creditDays?: number | null;
+  creditOcr?: number | null;
+}) {
+  await state.db!.insert(schema.subscriptions).values({
+    userId: row.userId,
+    plan: "monthly_paid",
+    status: row.status,
+    periodStartedAt: row.periodStartedAt.toISOString(),
+    expiresAt: row.expiresAt.toISOString(),
+    ocrQuota: row.ocrQuota,
+    creditDays: row.creditDays ?? null,
+    creditOcr: row.creditOcr ?? null,
+    grantedBy: OWNER,
+  });
+}
+
+async function insertUsage(userId: string, orgId: string, createdAt: Date, n = 1) {
+  const values = Array.from({ length: n }, () => ({
+    id: crypto.randomUUID(),
+    orgId,
+    userId,
+    kind: "ocr",
+    createdAt: createdAt.toISOString(),
+  }));
+  await state.db!.insert(schema.usageEvents).values(values);
+}
+
+async function orgIdFor(): Promise<string> {
+  const rows = await state.db!
+    .select({ orgId: schema.sessions.orgId })
+    .from(schema.sessions)
+    .where(sql`id = ${SESSION}`);
+  return rows[0]!.orgId;
+}
+
+describe("POST /api/ocr — subscription entitlement gate", () => {
+  it("trial (no row, pre-2027): within 500 → 200 sample ingest metered, model called once", async () => {
+    const res = await ocrRequest();
+    expect(res.status).toBe(200);
+    const rows = await state.db!.select().from(schema.usageEvents);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.userId).toBe(MEMBER);
+    expect(state.modelCalls).toBe(1);
+  });
+
+  it("trial at the 500 cap → 409 QUOTA_EXCEEDED envelope intact; no usage row, no model call", async () => {
+    const orgId = await orgIdFor();
+    const monthStart = new Date();
+    monthStart.setUTCDate(1);
+    monthStart.setUTCHours(0, 0, 0, 0);
+    await insertUsage(MEMBER, orgId, monthStart, 500);
+    const res = await ocrRequest();
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as {
+      ok: boolean;
+      error: { code: string; message: string; quota: string };
+    };
+    expect(body.ok).toBe(false);
+    expect(body.error.code).toBe("QUOTA_EXCEEDED");
+    expect(body.error.quota).toBe("monthly_ocr_calls");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    // The blocked call consumed nothing and never reached the model.
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(500);
+    expect(state.modelCalls).toBe(0);
+  });
+
+  it("paid within allowance → 200 and metered", async () => {
+    const now = new Date();
+    await insertSubscription({
+      userId: MEMBER,
+      status: "active",
+      periodStartedAt: new Date(now.getTime() - 86_400_000),
+      expiresAt: new Date(now.getTime() + 30 * 86_400_000),
+      ocrQuota: 3,
+    });
+    const res = await ocrRequest();
+    expect(res.status).toBe(200);
+    expect(state.modelCalls).toBe(1);
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(1);
+  });
+
+  it("paid expired-by-1ms → 403 SUBSCRIPTION_REQUIRED (a lapsed row is a cancel, D4)", async () => {
+    const now = new Date();
+    await insertSubscription({
+      userId: MEMBER,
+      status: "active",
+      periodStartedAt: new Date(now.getTime() - 31 * 86_400_000),
+      expiresAt: new Date(now.getTime() - 1),
+      ocrQuota: 500,
+    });
+    const res = await ocrRequest();
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as {
+      ok: boolean;
+      error: { code: string; message: string };
+    };
+    expect(body.ok).toBe(false);
+    expect(body.error.code).toBe("SUBSCRIPTION_REQUIRED");
+    expect(body.error.message).toMatch(/Pro feature/i);
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(0);
+    expect(state.modelCalls).toBe(0);
+  });
+
+  it("revoked row → 403 even mid-trial (revoke means something)", async () => {
+    const now = new Date();
+    await insertSubscription({
+      userId: MEMBER,
+      status: "revoked",
+      periodStartedAt: new Date(now.getTime() - 10 * 86_400_000),
+      expiresAt: new Date(now.getTime() + 20 * 86_400_000),
+      ocrQuota: 500,
+    });
+    const res = await ocrRequest();
+    expect(res.status).toBe(403);
+    expect(state.modelCalls).toBe(0);
+  });
+
+  it("paid quota counts only period usage: pre-period rows never count", async () => {
+    const now = new Date();
+    const orgId = await orgIdFor();
+    await insertSubscription({
+      userId: MEMBER,
+      status: "active",
+      periodStartedAt: new Date(now.getTime() - 2 * 86_400_000),
+      expiresAt: new Date(now.getTime() + 28 * 86_400_000),
+      ocrQuota: 1,
+    });
+    // Three PRE-period reads (5 days ago — before the subscription existed).
+    await insertUsage(MEMBER, orgId, new Date(now.getTime() - 5 * 86_400_000), 3);
+    const first = await ocrRequest();
+    expect(first.status).toBe(200); // pre-period usage doesn't count
+    // Now the single period slot is consumed → 409.
+    const second = await ocrRequest(SESSION, 2);
+    expect(second.status).toBe(409);
+    const body = (await second.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("QUOTA_EXCEEDED");
+    // Three pre-period + one metered success; the blocked call added nothing.
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(4);
+  });
+
+  it("platform-admin override → 200 unlimited, no subscription row needed (D12)", async () => {
+    state.currentUser = OWNER;
+    await state.db!.execute(
+      sql`update profiles set role = 'admin' where id = ${OWNER}`,
+    );
+    const res = await ocrRequest();
+    expect(res.status).toBe(200);
+    expect(state.modelCalls).toBe(1);
+    // Usage is still metered (analytics), but never limits an admin.
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(1);
+  });
+
+  it("foreign session → 404 BEFORE any entitlement signal (existence never leaks)", async () => {
+    // A genuinely foreign org: OWNER-owned, MEMBER has NO membership (the
+    // ensureOrg helper would return OWNER's first org — the one MEMBER is in).
+    const foreign = "fffff001-0000-4000-8000-00000000000f";
+    const foreignOrg = crypto.randomUUID();
+    await state.db!.insert(schema.organizations).values({
+      id: foreignOrg,
+      name: "Foreign Org",
+      slug: `u-${crypto.randomUUID().slice(0, 8)}`,
+      createdBy: OWNER,
+    });
+    await state.db!.insert(schema.sessions).values({
+      id: foreign,
+      userId: OWNER,
+      orgId: foreignOrg,
+      name: "Foreign Session",
+      plannedMatches: 3,
+      teamCount: 4,
+      scoringRules: { kill_points: 1, placement_points: {}, default_placement_points: 0 },
+    });
+    const res = await ocrRequest(foreign);
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("not found");
+    expect(state.modelCalls).toBe(0);
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(0);
+  });
+
+  it("successful ingest appends exactly ONE usage row per success (meter-on-success, R10)", async () => {
+    const res1 = await ocrRequest(SESSION, 1);
+    const res2 = await ocrRequest(SESSION, 2);
+    expect(res1.status).toBe(200);
+    expect(res2.status).toBe(200);
+    expect(state.modelCalls).toBe(2);
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(2);
+    expect((await state.db!.select().from(schema.usageEvents)).every((r) => r.kind === "ocr")).toBe(true);
+  });
+
+  it("failed ingest (matchNo out of range) consumes nothing (400 after the gate)", async () => {
+    const res = await ocrRequest(SESSION, 4);
+    expect(res.status).toBe(400);
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(0);
+    // The gate DID pass (trial, count 0) and the model never ran for the
+    // failed guard — the ingest-state guard precedes the model call.
+    expect(state.modelCalls).toBe(0);
+  });
+});

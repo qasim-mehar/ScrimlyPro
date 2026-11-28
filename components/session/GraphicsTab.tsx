@@ -9,6 +9,7 @@ import { MvpPreview } from "@/components/graphics/MvpPreview";
 import { StandingsPreview } from "@/components/graphics/StandingsPreview";
 import { PARTICIPATING_TEAMS } from "@/lib/graphics/announcement";
 import { MVP_SUBTITLE, toMvpDisplay } from "@/lib/graphics/mvp";
+import type { AestheticId } from "@/lib/graphics";
 import type { StandingRow, TeamRow } from "@/lib/scoring";
 import type { SessionPageData } from "@/lib/sessions/queries";
 
@@ -21,6 +22,8 @@ type GraphicsTabProps = {
   confirmedCount: number;
   isFinal: boolean;
   mvp: SessionPageData["mvp"];
+  /** S1/D8: server-computed locked aesthetics (dimmed + PRO badge). */
+  lockedAestheticIds?: AestheticId[];
 };
 
 export function GraphicsTab({
@@ -32,6 +35,7 @@ export function GraphicsTab({
   confirmedCount,
   isFinal,
   mvp,
+  lockedAestheticIds,
 }: GraphicsTabProps) {
   return (
     <div className="flex flex-col gap-8">
@@ -49,6 +53,7 @@ export function GraphicsTab({
             subtitle={PARTICIPATING_TEAMS}
             organizer={null}
             teams={teams}
+            lockedAestheticIds={lockedAestheticIds}
           />
         </div>
       </section>
@@ -68,6 +73,7 @@ export function GraphicsTab({
               standings={standings}
               matchCount={confirmedCount}
               isFinal={isFinal}
+              lockedAestheticIds={lockedAestheticIds}
             />
           ) : (
             <div className="rounded-dash bg-dash-bg px-5 py-8 text-center">
@@ -94,6 +100,7 @@ export function GraphicsTab({
               subtitle={MVP_SUBTITLE}
               organizer={null}
               entries={toMvpDisplay(mvp.entries, teams)}
+              lockedAestheticIds={lockedAestheticIds}
             />
           ) : (
             <div className="flex flex-col gap-4 rounded-dash bg-dash-bg p-5 sm:flex-row sm:items-center sm:justify-between">
