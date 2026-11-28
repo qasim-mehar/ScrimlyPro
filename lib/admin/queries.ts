@@ -79,6 +79,14 @@ export type TenantRow = {
   sessionCount: number;
   matchCount: number;
   disabled: boolean;
+  /** S1/D9 read-only plan chip source (stored row; derived status is
+   *  computed on the page via deriveSubscriptionStatus — 'expired' is
+   *  never stored). */
+  subscription: {
+    storedStatus: "active" | "revoked";
+    expiresAt: string;
+    ocrQuota: number;
+  } | null;
 };
 
 /** Searchable tenant list (email/id substring match, newest first). */
@@ -96,8 +104,12 @@ export async function getTenantList(query: string): Promise<TenantRow[]> {
            exists (
              select 1 from feature_flags f
              where f.subject_type = 'user' and f.subject_id = u.id and f.flag = 'disabled'
-           ) as disabled
+           ) as disabled,
+           s.status as sub_status,
+           s.expires_at as sub_expires_at,
+           s.ocr_quota as sub_ocr_quota
     from auth.users u
+    left join subscriptions s on s.user_id = u.id
     where ${needle}::text = ''
        or u.email ilike ${"%" + needle + "%"}
        or u.id::text = ${needle}
@@ -114,6 +126,14 @@ export async function getTenantList(query: string): Promise<TenantRow[]> {
     sessionCount: Number(r.session_count ?? 0),
     matchCount: Number(r.match_count ?? 0),
     disabled: Boolean(r.disabled),
+    subscription:
+      r.sub_status != null && r.sub_expires_at != null
+        ? {
+            storedStatus: String(r.sub_status) as "active" | "revoked",
+            expiresAt: new Date(r.sub_expires_at as string).toISOString(),
+            ocrQuota: Number(r.sub_ocr_quota ?? 0),
+          }
+        : null,
   }));
 }
 

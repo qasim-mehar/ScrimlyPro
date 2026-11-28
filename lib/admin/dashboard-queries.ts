@@ -42,6 +42,8 @@ export type AdminNavData = {
   reads7d: number;
   /** Users carrying the reserved kill-switch marker. */
   usersFlagged: number;
+  /** Active subscriptions within 7 days of expiry (S1/D9 nav badge). */
+  subscriptionsExpiring: number;
 };
 
 /**
@@ -64,7 +66,10 @@ export async function getAdminNavData(): Promise<AdminNavData> {
       (select count(*)::int from usage_events
         where kind = 'ocr' and created_at >= now() - interval '7 days') as reads_7d,
       (select count(distinct subject_id)::int from feature_flags
-        where subject_type = 'user' and flag = 'disabled') as users_flagged
+        where subject_type = 'user' and flag = 'disabled') as users_flagged,
+      (select count(*)::int from subscriptions
+        where status = 'active' and expires_at > now()
+          and expires_at <= now() + interval '7 days') as subs_expiring
   `)) as unknown as
     | Array<Record<string, unknown>>
     | { rows?: Array<Record<string, unknown>> };
@@ -77,6 +82,7 @@ export async function getAdminNavData(): Promise<AdminNavData> {
     aiOn: row.ai_on === true,
     reads7d: Number(row.reads_7d ?? 0),
     usersFlagged: Number(row.users_flagged ?? 0),
+    subscriptionsExpiring: Number(row.subs_expiring ?? 0),
   };
 }
 
@@ -680,9 +686,71 @@ export function humanizeEvent(row: {
       return `Password reset requested for ${actor}`;
     case "auth.reset":
       return `${actor} changed their password`;
+    // S1 subscription vocabulary (five new append-only audit actions).
+    case "admin.subscription.grant":
+      return `${actor} granted a subscription to ${target ?? "a user"} (${String(meta.quota ?? "?")} scans)`;
+    case "admin.subscription.continue":
+      return `${actor} continued ${target ?? "a user"}'s subscription${num(meta.carriedUnusedCalls) > 0 ? ` · +${num(meta.carriedUnusedCalls)} scans carried` : ""}`;
+    case "admin.subscription.resume":
+      return `${actor} resumed ${target ?? "a user"}'s subscription`;
+    case "admin.subscription.revoke":
+      return `${actor} revoked ${target ?? "a user"}'s subscription`;
+    case "subscription.expired":
+      // Cron-written (actor null): the subscription silently lapsed (D4).
+      return `Subscription expired for ${target ?? "a user"}`;
     default:
       return action;
   }
+}
+
+/* ====================== S1 expiring subscriptions ========================= */
+
+export type ExpiringSubscriptionRow = {
+  userId: string;
+  email: string | null;
+  /** Stored status is always 'active' here — expiry is derived (D4). */
+  expiresAt: string;
+  /** Whole days left (floored at 0). */
+  daysLeft: number;
+  usedCalls: number;
+  ocrQuota: number;
+  note: string | null;
+};
+
+/**
+ * Active subscriptions within `withinDays` days of expiry (S1/D9). Read-only
+ * input for the dashboard "Expiring soon" card + the attention modal; rows
+ * are ordered by soonest expiry. Honest numbers only: used is a live COUNT
+ * over usage_events since the period start — never invented.
+ */
+export async function expiringSubscriptions(
+  withinDays = 7,
+): Promise<ExpiringSubscriptionRow[]> {
+  const rows = await query(sql`
+    select s.user_id, u.email, s.expires_at, s.ocr_quota, s.note,
+           (select count(*)::int from usage_events ue
+              where ue.user_id = s.user_id and ue.kind = 'ocr'
+                and ue.created_at >= s.period_started_at) as used_calls
+    from subscriptions s
+    join auth.users u on u.id = s.user_id
+    where s.status = 'active' and s.expires_at > now()
+      and s.expires_at <= now() + (${withinDays} || ' days')::interval
+    order by s.expires_at asc
+    limit 50
+  `);
+  const nowMs = Date.now();
+  return rows.map((r) => {
+    const expiresAt = new Date(String(r.expires_at));
+    return {
+      userId: String(r.user_id),
+      email: (r.email as string | null) ?? null,
+      expiresAt: expiresAt.toISOString(),
+      daysLeft: Math.max(0, Math.floor((expiresAt.getTime() - nowMs) / 86_400_000)),
+      usedCalls: num(r.used_calls),
+      ocrQuota: num(r.ocr_quota),
+      note: (r.note as string | null) ?? null,
+    };
+  });
 }
 
 /* ============================== Orgs page (WP13) ========================== */
