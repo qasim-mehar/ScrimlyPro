@@ -334,3 +334,65 @@ export const usageEvents = pgTable(
   },
   (t) => [index("usage_events_org_month_idx").on(t.orgId, t.createdAt)],
 );
+
+/* ============================================================
+   S1 subscriptions (campaign S1, migration 0040). Manual
+   per-user monthly licensing (ERD §8 — read it before editing).
+
+   - ONE row per user (PK user_id); licensing is per-user, not per-org.
+   - status is EXACTLY 'active' | 'revoked' (SQL CHECK). 'expired' is
+     NEVER stored — it is derived from expires_at ≤ now at request time
+     (D4 single-source-of-truth law; the nightly cron only writes audit
+     events, it never mutates rows).
+   - ocr_quota is the admin-authored TOTAL allowance for the CURRENT
+     period (carry-in already included) — usage is always a live COUNT
+     over usage_events (no aggregate columns, ERD §5 iron rule).
+   - credit_days / credit_ocr are admin-authored frozen state: written by
+     revoke (freeze leftover days/unused calls), cleared by resume (D5).
+   - Writes happen ONLY through the service-role client
+     (lib/admin/subscriptions.ts); the RLS policy set is self-SELECT only
+     (subscriptions_self_select) — members read their own row via
+     withUserDb, writes are default-denied under RLS.
+   ============================================================ */
+
+export type SubscriptionPlan = "monthly_paid";
+export type SubscriptionStatus = "active" | "revoked";
+
+export const subscriptions = pgTable(
+  "subscriptions",
+  {
+    // FK to auth.users(id) ON DELETE CASCADE is declared in the SQL
+    // migration (auth is a separate schema, not drizzle — same convention
+    // as sessions.user_id above).
+    userId: uuid("user_id").primaryKey(),
+    plan: text("plan")
+      .$type<SubscriptionPlan>()
+      .notNull()
+      .default("monthly_paid"),
+    status: text("status")
+      .$type<SubscriptionStatus>()
+      .notNull()
+      .default("active"),
+    periodStartedAt: timestamp("period_started_at", {
+      withTimezone: true,
+      mode: "string",
+    }).notNull(),
+    expiresAt: timestamp("expires_at", {
+      withTimezone: true,
+      mode: "string",
+    }).notNull(),
+    ocrQuota: integer("ocr_quota").notNull().default(500),
+    creditDays: integer("credit_days"),
+    creditOcr: integer("credit_ocr"),
+    grantedBy: uuid("granted_by").notNull(),
+    note: text("note"),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("subscriptions_active_expiry_idx")
+      .on(t.expiresAt)
+      .where(sql`${t.status} = 'active'`),
+  ],
+);
