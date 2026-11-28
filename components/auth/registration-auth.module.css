@@ -14,6 +14,7 @@
 
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  align-items: center;
   min-height: 100vh;
   min-height: 100svh;
   overflow-x: clip;
@@ -301,6 +302,8 @@
 /* ---------- Right: story panel + standings artwork ---------- */
 
 .storyPane {
+  /* Phones get the credential form only — no second panel, no page scroll. */
+  display: none;
   position: relative;
   order: 2;
   min-width: 0;
@@ -453,6 +456,7 @@
   }
 
   .storyPane {
+    display: block;
     order: 0;
     padding: clamp(56px, 5vw, 88px);
     border-radius: 0 24px 24px 0;
