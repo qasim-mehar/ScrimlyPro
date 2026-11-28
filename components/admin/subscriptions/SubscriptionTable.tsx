@@ -1,4 +1,5 @@
 import type { SubscriptionListRow } from "@/lib/admin/subscriptions";
+import { formatUtcDate } from "@/components/admin/utc-date";
 
 import { SubscriptionActions } from "./SubscriptionActions";
 
@@ -18,8 +19,7 @@ const STATUS_CHIP: Record<SubscriptionListRow["derivedStatus"], { label: string;
 };
 
 function utcDate(iso: string | null): string {
-  if (!iso) return "—";
-  return new Date(iso).toISOString().slice(0, 10);
+  return formatUtcDate(iso);
 }
 
 export function SubscriptionTable({ rows }: { rows: SubscriptionListRow[] }) {

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { addMonths } from "@/lib/subscriptions/entitlement";
-import { InvalidQuotaInputError, computeRenewal } from "@/lib/subscriptions/renewal";
+import {
+  computeRenewal,
+  InvalidQuotaInputError,
+  LapsedSubscriptionError,
+} from "@/lib/subscriptions/renewal";
 
 import {
   activeSubscription,
@@ -156,6 +160,19 @@ describe("computeRenewal — continue (active)", () => {
     });
     expect(carried.unusedCalls).toBe(0);
     expect(row.ocrQuota).toBe(500);
+  });
+
+  it("rejects continue on a lapsed (expired) row — the expired path is resume (QA m1)", () => {
+    const sub = expiredSubscription({ ocrQuota: 500 });
+    expect(() =>
+      computeRenewal({
+        action: "continue",
+        sub,
+        usedCalls: 0,
+        now: NOW,
+        quotaInput: 500,
+      }),
+    ).toThrow(LapsedSubscriptionError);
   });
 });
 

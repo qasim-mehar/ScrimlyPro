@@ -67,6 +67,19 @@ export class InvalidQuotaInputError extends Error {
   }
 }
 
+/**
+ * Thrown when "continue" targets a row past its expiry (QA m1): continue is
+ * defined for ACTIVE rows only (§4C semantics table) — stacking a month onto
+ * a past date would mint a broken row whose expiry is already behind us. The
+ * expired path is RESUME.
+ */
+export class LapsedSubscriptionError extends Error {
+  constructor() {
+    super("subscription already expired — use resume instead of continue");
+    this.name = "LapsedSubscriptionError";
+  }
+}
+
 const DAY_MS = 86_400_000;
 
 function validateQuotaInput(quotaInput: number): void {
@@ -122,6 +135,11 @@ export function computeRenewal(input: RenewalInput): RenewalResult {
   }
 
   if (action === "continue") {
+    // Continue is defined for ACTIVE rows only: a lapsed row would stack a
+    // month onto a past date (QA m1). Expired rows go through resume.
+    if (new Date(sub.expiresAt).getTime() <= now.getTime()) {
+      throw new LapsedSubscriptionError();
+    }
     // Stack the month onto expires_at — remaining days are preserved. The
     // previous period's unused calls carry into the new allowance.
     const carried = unusedCalls(sub.ocrQuota, usedCalls);

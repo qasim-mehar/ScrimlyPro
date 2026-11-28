@@ -40,11 +40,14 @@ export function PlanCard({
   }
 
   if (entitlement.tier === "paid") {
-    const used = Math.min(usedCalls, entitlement.ocrAllowance ?? usedCalls);
-    const pct =
+    // Honest usage (QA m5): show the TRUE count — an overage from a race or
+    // a lowered allowance must stay visible; only the bar's percentage clamps.
+    const used = usedCalls;
+    const rawPct =
       entitlement.ocrAllowance && entitlement.ocrAllowance > 0
-        ? Math.round((used / entitlement.ocrAllowance) * 100)
+        ? (used / entitlement.ocrAllowance) * 100
         : 0;
+    const pct = Math.max(0, Math.min(100, Math.round(rawPct)));
     return (
       <section
         id="plan"

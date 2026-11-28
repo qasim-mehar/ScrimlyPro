@@ -1,4 +1,5 @@
 import type { ExpiringSubscriptionRow } from "@/lib/admin/dashboard-queries";
+import { formatUtcDate } from "@/components/admin/utc-date";
 
 /**
  * S1/D9 dashboard card: active subscriptions within 7 days of expiry,
@@ -37,7 +38,7 @@ export function ExpiringSoonCard({ rows }: { rows: ExpiringSubscriptionRow[] }) 
                   {row.email ?? "(no email)"}
                 </span>
                 <span className="block text-[12px] text-[var(--hq-ink-3)]">
-                  {new Date(row.expiresAt).toLocaleDateString()} ·{" "}
+                  {formatUtcDate(row.expiresAt)} ·{" "}
                   {row.usedCalls.toLocaleString()} of {row.ocrQuota.toLocaleString()}{" "}
                   scans used
                 </span>

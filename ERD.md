@@ -165,6 +165,14 @@ CREATE INDEX subscriptions_active_expiry_idx
   ON public.subscriptions (expires_at) WHERE status = 'active';
 ```
 
+- **Renewal carry-over** (D5): continue/resume use calendar `addMonths` with
+  month-end clamping (Jan 31 → Feb 28). The clamp shifts the anchor day for
+  subsequent months (Feb 28 + 1 month = Mar 28, not Mar 31) — inherent to
+  clamping, deliberate, and pinned by tests. Continue STACKS on the row's own
+  expiry (remaining days preserved) and carries `max(0, ocr_quota − used)`
+  into the new allowance; resume-after-revoke also restores frozen
+  `credit_days`/`credit_ocr` and clears them. `continue` is defined for
+  ACTIVE rows only — a lapsed (expired) row must go through resume.
 - **Derived-status law.** `'expired'` is NEVER a stored status — it is derived
   from `expires_at ≤ now` (`deriveSubscriptionStatus` in
   `lib/subscriptions/entitlement.ts`). Stored statuses are exactly
@@ -180,7 +188,7 @@ CREATE INDEX subscriptions_active_expiry_idx
   successful ingest — the R10 meter-on-success law is untouched). `credit_days`
   / `credit_ocr` are admin-authored frozen state written by revoke and cleared
   by resume — never derived counters.
-- **RLS policy set.** Self-SELECT only (own row via `uid()`); NO
+- **RLS policy set.** Self-SELECT only (own row via `auth.uid()`); NO
   member INSERT/UPDATE/DELETE policies (default deny). ALL writes go through
   the service-role client in `lib/admin/subscriptions.ts`, importable ONLY
   from `app/admin/**` / `app/api/admin/**` (the existing ESLint perimeter —

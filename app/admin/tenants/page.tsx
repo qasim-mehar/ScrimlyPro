@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { getTenantList, type TenantRow } from "@/lib/admin/queries";
 import { requireAdmin } from "@/lib/admin/require-admin";
+import { formatUtcDate } from "@/components/admin/utc-date";
 import { TRIAL_ENDS_AT } from "@/lib/subscriptions/entitlement";
 import { TenantActions } from "./tenant-actions";
 
@@ -29,7 +30,7 @@ function planChip(sub: TenantRow["subscription"]): { label: string; className: s
     return { label: "Expired", className: "bg-[var(--hq-amber-bg)] text-[var(--hq-amber-ink)]" };
   }
   return {
-    label: `Pro · ${new Date(sub.expiresAt).toLocaleDateString()}`,
+    label: `Pro · ${formatUtcDate(sub.expiresAt)}`,
     className: "bg-[var(--hq-lime)] text-[var(--hq-ink)]",
   };
 }

@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 import { withTenantRoute } from "@/lib/auth/route-guard";
 import { isPlatformAdmin } from "@/lib/auth/platform-role";
@@ -6,12 +6,8 @@ import { withUserDb } from "@/lib/db/user";
 import { sessions } from "@/lib/db/schema";
 import { orgMemberPredicate } from "@/lib/orgs/orgs";
 import { recordUsage } from "@/lib/orgs/quotas";
-import {
-  assertEntitledOcrQuota,
-} from "@/lib/subscriptions/quotas";
-import {
-  getOwnSubscription,
-} from "@/lib/subscriptions/queries";
+import { assertEntitledOcrQuota, countUserOcrSince } from "@/lib/subscriptions/quotas";
+import { getOwnSubscription } from "@/lib/subscriptions/queries";
 import { resolveEntitlement } from "@/lib/subscriptions/entitlement";
 import { QuotaExceededError } from "@/lib/orgs/quotas";
 import { noStore } from "@/lib/http";
@@ -145,7 +141,7 @@ export const POST = withTenantRoute(async (request, { user }) => {
         parsed.sessionId,
         parsed.matchNo,
       );
-      return { notFound: false as const, resolved };
+      return { notFound: false as const, resolved, entitlement };
     });
 
     if (target.notFound) {
@@ -205,8 +201,9 @@ export const POST = withTenantRoute(async (request, { user }) => {
     }
 
     // tx 2 — short: re-derive tenant context inside its OWN transaction,
-    // then draft upsert + usage row, RLS-scoped (WITH CHECK passes only for
-    // member-visible sessions even if guard state drifted since tx 1).
+    // then the WRITE-TIME quota re-check (QA M1) + draft upsert + usage row,
+    // RLS-scoped (WITH CHECK passes only for member-visible sessions even if
+    // guard state drifted since tx 1).
     const ingest = await withUserDb({ sub: user.id }, async (userDb) => {
       const stillMember =
         (
@@ -225,6 +222,27 @@ export const POST = withTenantRoute(async (request, { user }) => {
         };
         return { ok: false as const, error: gone };
       }
+
+      // Meter integrity at write time (QA M1): tx1's count is up to ~15s
+      // stale (the model call runs outside any transaction), so N concurrent
+      // uploads that all passed tx1 could each append a usage row. Serialize
+      // per user with a transaction-scoped advisory lock, re-count, and
+      // refuse when over — the extraction is DISCARDED (no draft row, no
+      // usage row: this success is never stored, so meter-on-success stays
+      // exact and the monthly cap is hard). Unlimited callers (admin, null
+      // allowance) skip the check entirely.
+      const allowance = target.entitlement.ocrAllowance;
+      const windowStart = target.entitlement.ocrWindowStart;
+      if (allowance !== null && windowStart !== null) {
+        await userDb.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${user.id}, 0))`,
+        );
+        const used = await countUserOcrSince(userDb, user.id, windowStart);
+        if (used >= allowance) {
+          return { ok: false as const, overQuota: true as const, error: null };
+        }
+      }
+
       const done = await persistDraftMatch(userDb, targetOk, extraction);
       // Usage is recorded only after a successful ingest.
       if (done.ok) {
@@ -235,6 +253,22 @@ export const POST = withTenantRoute(async (request, { user }) => {
 
     if (ingest.ok) {
       return noStore(ingest, { status: 200 });
+    }
+    if ("overQuota" in ingest) {
+      // Same envelope as the tx1 gate (QA M1): the race loser gets the
+      // quota 409, never a silent overage.
+      return noStore(
+        {
+          ok: false as const,
+          error: {
+            code: "QUOTA_EXCEEDED",
+            message:
+              "You've used every AI scan in your current plan period. Contact us to renew or upgrade.",
+            quota: "monthly_ocr_calls",
+          },
+        },
+        { status: 409 },
+      );
     }
     const { error } = ingest;
     const body: Record<string, unknown> = {

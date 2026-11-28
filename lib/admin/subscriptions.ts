@@ -186,10 +186,12 @@ const ACTION_AUDIT: Record<RenewalAction, string> = {
 };
 
 /**
- * The shared write pipeline for all four admin actions. Loads the row,
- * counts usage since the period start, runs the PURE computeRenewal, upserts
- * (one row per user — D2), and appends the audit event with the carried
- * numbers. `now` is injected so tests pin the clock.
+ * The shared write pipeline for all four admin actions (QA m2: ONE
+ * transaction — target check, row lock (FOR UPDATE), usage COUNT,
+ * computeRenewal, upsert and the audit append commit atomically, so a
+ * failure can never leave a mutated row without its audit event, and two
+ * concurrent actions serialize on the row instead of racing their
+ * computations). `now` is injected so tests pin the clock.
  */
 async function applySubscriptionAction(input: {
   action: RenewalAction;
@@ -199,101 +201,118 @@ async function applySubscriptionAction(input: {
   note: string | null;
   now: Date;
 }): Promise<SubscriptionWriteResult> {
-  // Target existence: a clean typed error (the FK would reject anyway) —
-  // never trust client input for the target.
-  const target = await query(
-    sql`select id from auth.users where id = ${input.userId}::uuid limit 1`,
-  );
-  if (target.length === 0) throw new SubscriptionUserMissingError();
+  const db = getAdminDb();
 
-  const rowRows = await query(
-    sql`select user_id, plan, status, period_started_at, expires_at, ocr_quota,
-               credit_days, credit_ocr, granted_by, note, updated_at
-        from subscriptions where user_id = ${input.userId}::uuid limit 1`,
-  );
-  const existing = rowRows[0];
-  const sub = existing
-    ? {
-        userId: String(existing.user_id),
-        plan: String(existing.plan) as "monthly_paid",
-        status: String(existing.status) as "active" | "revoked",
-        periodStartedAt: new Date(existing.period_started_at as string).toISOString(),
-        expiresAt: new Date(existing.expires_at as string).toISOString(),
-        ocrQuota: num(existing.ocr_quota),
-        creditDays: existing.credit_days != null ? num(existing.credit_days) : null,
-        creditOcr: existing.credit_ocr != null ? num(existing.credit_ocr) : null,
-        grantedBy: String(existing.granted_by),
-        note: (existing.note as string | null) ?? null,
-        updatedAt: new Date(existing.updated_at as string).toISOString(),
-      }
-    : null;
+  return db.transaction(async (tx) => {
+    const q = async (stmt: SQL): Promise<Rows> => {
+      const res = (await tx.execute(stmt)) as unknown as Rows | { rows?: Rows };
+      return Array.isArray(res) ? res : res.rows ?? [];
+    };
 
-  // Live usage meter since the CURRENT period start (0 without a row).
-  const usedRows = sub
-    ? await query(
-        sql`select count(*)::int as n from usage_events
-            where user_id = ${input.userId}::uuid and kind = 'ocr'
-              and created_at >= ${sub.periodStartedAt}::timestamptz`,
+    // Target existence: a clean typed error (the FK would reject anyway) —
+    // never trust client input for the target.
+    const target = await q(
+      sql`select id from auth.users where id = ${input.userId}::uuid limit 1`,
+    );
+    if (target.length === 0) throw new SubscriptionUserMissingError();
+
+    // Serialize concurrent admin actions on this user's row (QA m2); grants
+    // for a not-yet-existing row serialize on the PK via ON CONFLICT.
+    const rowRows = await q(
+      sql`select user_id, plan, status, period_started_at, expires_at, ocr_quota,
+                 credit_days, credit_ocr, granted_by, note, updated_at
+          from subscriptions where user_id = ${input.userId}::uuid limit 1
+          for update`,
+    );
+    const existing = rowRows[0];
+    const sub = existing
+      ? {
+          userId: String(existing.user_id),
+          plan: String(existing.plan) as "monthly_paid",
+          status: String(existing.status) as "active" | "revoked",
+          periodStartedAt: new Date(existing.period_started_at as string).toISOString(),
+          expiresAt: new Date(existing.expires_at as string).toISOString(),
+          ocrQuota: num(existing.ocr_quota),
+          creditDays: existing.credit_days != null ? num(existing.credit_days) : null,
+          creditOcr: existing.credit_ocr != null ? num(existing.credit_ocr) : null,
+          grantedBy: String(existing.granted_by),
+          note: (existing.note as string | null) ?? null,
+          updatedAt: new Date(existing.updated_at as string).toISOString(),
+        }
+      : null;
+
+    // Live usage meter since the CURRENT period start (0 without a row).
+    const usedRows = sub
+      ? await q(
+          sql`select count(*)::int as n from usage_events
+              where user_id = ${input.userId}::uuid and kind = 'ocr'
+                and created_at >= ${sub.periodStartedAt}::timestamptz`,
+        )
+      : [];
+    const usedCalls = usedRows[0] ? num(usedRows[0].n) : 0;
+
+    const { row, carried } = computeRenewal({
+      action: input.action,
+      sub,
+      usedCalls,
+      now: input.now,
+      quotaInput: input.quotaInput,
+      note: input.note,
+    });
+
+    await q(sql`
+      insert into subscriptions
+        (user_id, plan, status, period_started_at, expires_at, ocr_quota,
+         credit_days, credit_ocr, granted_by, note, updated_at)
+      values (
+        ${input.userId}::uuid, ${row.plan}, ${row.status},
+        ${row.periodStartedAt.toISOString()}::timestamptz,
+        ${row.expiresAt.toISOString()}::timestamptz,
+        ${row.ocrQuota}, ${row.creditDays}, ${row.creditOcr},
+        ${input.adminUserId}::uuid, ${row.note},
+        ${row.updatedAt.toISOString()}::timestamptz
       )
-    : [];
-  const usedCalls = usedRows[0] ? num(usedRows[0].n) : 0;
+      on conflict (user_id) do update set
+        plan = excluded.plan,
+        status = excluded.status,
+        period_started_at = excluded.period_started_at,
+        expires_at = excluded.expires_at,
+        ocr_quota = excluded.ocr_quota,
+        credit_days = excluded.credit_days,
+        credit_ocr = excluded.credit_ocr,
+        granted_by = excluded.granted_by,
+        note = excluded.note,
+        updated_at = excluded.updated_at
+    `);
 
-  const { row, carried } = computeRenewal({
-    action: input.action,
-    sub,
-    usedCalls,
-    now: input.now,
-    quotaInput: input.quotaInput,
-    note: input.note,
-  });
+    // The audit append joins the SAME transaction (append-only audit law —
+    // QA m2): the row and its audit event commit together or not at all.
+    await insertAuditRow(
+      {
+        actorUserId: input.adminUserId,
+        action: ACTION_AUDIT[input.action],
+        targetType: "user",
+        targetId: input.userId,
+        metadata: {
+          quota: row.ocrQuota,
+          expiresAt: row.expiresAt.toISOString(),
+          note: row.note,
+          carriedUnusedCalls: carried.unusedCalls,
+          restoredDays: carried.restoredDays,
+          action: input.action,
+        },
+      },
+      tx,
+    );
 
-  await query(sql`
-    insert into subscriptions
-      (user_id, plan, status, period_started_at, expires_at, ocr_quota,
-       credit_days, credit_ocr, granted_by, note, updated_at)
-    values (
-      ${input.userId}::uuid, ${row.plan}, ${row.status},
-      ${row.periodStartedAt.toISOString()}::timestamptz,
-      ${row.expiresAt.toISOString()}::timestamptz,
-      ${row.ocrQuota}, ${row.creditDays}, ${row.creditOcr},
-      ${input.adminUserId}::uuid, ${row.note},
-      ${row.updatedAt.toISOString()}::timestamptz
-    )
-    on conflict (user_id) do update set
-      plan = excluded.plan,
-      status = excluded.status,
-      period_started_at = excluded.period_started_at,
-      expires_at = excluded.expires_at,
-      ocr_quota = excluded.ocr_quota,
-      credit_days = excluded.credit_days,
-      credit_ocr = excluded.credit_ocr,
-      granted_by = excluded.granted_by,
-      note = excluded.note,
-      updated_at = excluded.updated_at
-  `);
-
-  await insertAuditRow({
-    actorUserId: input.adminUserId,
-    action: ACTION_AUDIT[input.action],
-    targetType: "user",
-    targetId: input.userId,
-    metadata: {
-      quota: row.ocrQuota,
+    return {
+      userId: input.userId,
       expiresAt: row.expiresAt.toISOString(),
-      note: row.note,
+      ocrQuota: row.ocrQuota,
       carriedUnusedCalls: carried.unusedCalls,
       restoredDays: carried.restoredDays,
-      action: input.action,
-    },
+    };
   });
-
-  return {
-    userId: input.userId,
-    expiresAt: row.expiresAt.toISOString(),
-    ocrQuota: row.ocrQuota,
-    carriedUnusedCalls: carried.unusedCalls,
-    restoredDays: carried.restoredDays,
-  };
 }
 
 export { InvalidQuotaInputError };
@@ -349,14 +368,4 @@ export async function revokeSubscription(input: {
     note: input.note ?? null,
     now: input.now,
   });
-}
-
-/** Read-only count for the admin shell badge (expiring ≤7d). */
-export async function countExpiringSubscriptions(): Promise<number> {
-  const rows = await query(sql`
-    select count(*)::int as n from subscriptions
-    where status = 'active' and expires_at > now()
-      and expires_at <= now() + interval '7 days'
-  `);
-  return rows[0] ? num(rows[0].n) : 0;
 }

@@ -11,6 +11,7 @@ import {
   revokeSubscription,
   SubscriptionUserMissingError,
 } from "@/lib/admin/subscriptions";
+import { LapsedSubscriptionError } from "@/lib/subscriptions/renewal";
 import { OCR_QUOTA_MAX, OCR_QUOTA_MIN } from "@/lib/subscriptions/entitlement";
 
 /**
@@ -121,6 +122,13 @@ export async function continueSubscriptionAction(
     };
   } catch (error) {
     if (error instanceof InvalidQuotaInputError) return quotaIssue();
+    if (error instanceof LapsedSubscriptionError) {
+      // Race guard (QA m1): the row expired between render and submit.
+      return {
+        kind: "error",
+        message: "That subscription already expired — use Resume instead.",
+      };
+    }
     console.error("continueSubscriptionAction failed:", error);
     return { kind: "error", message: "Could not continue the subscription. Please try again." };
   }

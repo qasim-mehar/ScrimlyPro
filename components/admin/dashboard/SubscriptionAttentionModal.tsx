@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import type { ExpiringSubscriptionRow } from "@/lib/admin/dashboard-queries";
+import { formatUtcDate } from "@/components/admin/utc-date";
 
 /**
  * S1/D9 attention modal: opens on load when expiring rows exist and this
@@ -80,7 +81,7 @@ export function SubscriptionAttentionModal({
                   {row.email ?? "(no email)"}
                 </span>
                 <span className="block text-[12px] text-[var(--hq-ink-3)]">
-                  {new Date(row.expiresAt).toLocaleDateString()} ·{" "}
+                  {formatUtcDate(row.expiresAt)} ·{" "}
                   {row.usedCalls.toLocaleString()} of{" "}
                   {row.ocrQuota.toLocaleString()} scans used
                 </span>

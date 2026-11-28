@@ -94,6 +94,15 @@ export default async function DashboardPage({
             : null,
       }
     : null;
+  // QA M2: the sidebar's AI card now reads from the ENTITLEMENT (allowance −
+  // period usage) — the superseded org_quotas.monthlyOcrCalls number is no
+  // longer displayed anywhere. Admin (unlimited) and locked (free) tiers
+  // carry no count.
+  const readsLeft =
+    entitlement && entitlement.aiEnabled && entitlement.ocrAllowance !== null && usedCalls !== null
+      ? Math.max(0, entitlement.ocrAllowance - usedCalls)
+      : null;
+  const aiLocked = entitlement ? !entitlement.aiEnabled : false;
 
   const counts: NavCounts = {
     sessions: data.nav.sessions,
@@ -106,7 +115,8 @@ export default async function DashboardPage({
     <div className="mx-auto flex gap-6 p-4 lg:p-6">
       <Sidebar
         counts={counts}
-        readsLeft={data.quota.readsLeft}
+        readsLeft={readsLeft}
+        aiLocked={aiLocked}
         className="hidden lg:flex"
       />
       <div className="flex min-w-0 flex-1 flex-col gap-6">
@@ -117,7 +127,7 @@ export default async function DashboardPage({
           plan={plan}
           drawer={
             <SidebarDrawer>
-              <Sidebar counts={counts} readsLeft={data.quota.readsLeft} />
+              <Sidebar counts={counts} readsLeft={readsLeft} aiLocked={aiLocked} />
             </SidebarDrawer>
           }
         />

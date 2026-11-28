@@ -144,8 +144,10 @@ describe("subscription write pipeline (grant → continue → revoke → resume)
       quotaInput: 100,
       now,
     });
-    // One month later, 40 scans used since the period start.
-    const mid = new Date(now.getTime() + 30 * 86_400_000);
+    // Mid-period `now` for the continue: INSIDE the granted term (a calendar
+    // month can be shorter than 30 days — Jan 1 + 1 month lands Jan 29–31
+    // short — so a fixed now+30d would sometimes pass the lapsed guard).
+    const mid = new Date(addMonths(now, 1).getTime() - 2 * 86_400_000);
     const orgId = await seedOrgFor(USER);
     await recordUsage(USER, orgId, new Date(now.getTime() + 86_400_000), 40);
 
@@ -157,7 +159,7 @@ describe("subscription write pipeline (grant → continue → revoke → resume)
     });
     expect(result.carriedUnusedCalls).toBe(60);
     expect(result.ocrQuota).toBe(160);
-    // Stacked: expires one month after the ORIGINAL expiry, not after `now`.
+    // Stacked: expires one month after the ORIGINAL expiry, not after `mid`.
     const row = rowsOf<{ expires_at: string; ocr_quota: number }>(
       await db.execute(sql`select expires_at, ocr_quota from subscriptions where user_id = ${USER}`),
     );

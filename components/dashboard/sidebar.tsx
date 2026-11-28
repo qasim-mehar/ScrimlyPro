@@ -113,13 +113,17 @@ function GroupHeader({ children }: { children: React.ReactNode }) {
 export function Sidebar({
   counts,
   readsLeft,
+  aiLocked = false,
   className,
 }: {
   counts: NavCounts;
-  /** Real OCR reads left this month (org limit − user meter); null hides
-   *  the count (quota unknown is not representable today — the org quota
-   *  row always exists — but the prop keeps the honest fallback open). */
+  /** S1 entitlement-based reads left (allowance − period usage); null for
+   *  unlimited (admin) or when AI is locked — the superseded org-quota
+   *  number is no longer displayed (QA M2). */
   readsLeft: number | null;
+  /** S1/D8: a free-tier (post-trial) viewer's AI is off — the card says so
+   *  instead of advertising a count. */
+  aiLocked?: boolean;
   /** Layout hook: "hidden lg:flex" on the page keeps it off small screens
    *  (the SidebarDrawer mounts its own copy). */
   className?: string;
@@ -195,7 +199,9 @@ export function Sidebar({
           </span>
         </div>
         <p className="mt-1.5 text-[13px] font-medium text-dash-lime-ink">
-          On{readsLeft !== null ? ` · ${readsLeft} reads left` : ""}
+          {aiLocked
+            ? "AI scanning is a Pro feature"
+            : `On${readsLeft !== null ? ` · ${readsLeft} reads left` : ""}`}
         </p>
       </div>
     </aside>
