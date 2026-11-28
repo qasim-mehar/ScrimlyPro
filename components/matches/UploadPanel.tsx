@@ -11,7 +11,7 @@ import {
   ImageIcon,
   XIcon,
 } from "@/components/app/icons";
-import { buttonStyles, StatusChip } from "@/components/app/ui";
+import { buttonStyles, EmptyState, StatusChip } from "@/components/app/ui";
 import { CameraIcon } from "@/components/dashboard/icons";
 import { MAX_IMAGES, MAX_IMAGE_BYTES, TOTAL_PAYLOAD_BYTES } from "@/lib/ocr/form";
 
@@ -54,9 +54,14 @@ function validateQueue(files: File[]): string | null {
 export function UploadPanel({
   sessionId,
   matchNo,
+  aiLocked = false,
 }: {
   sessionId: string;
   matchNo: number;
+  /** S1/D8: server-computed — a free-tier (post-trial) viewer's AI is off.
+   *  Renders the locked EmptyState INSTEAD of the drop zone; no fetch is ever
+   *  attempted (the server gate on /api/ocr stays the real boundary). */
+  aiLocked?: boolean;
 }) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -66,6 +71,16 @@ export function UploadPanel({
   const [busy, setBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState("");
   const [dragging, setDragging] = useState(false);
+
+  if (aiLocked) {
+    return (
+      <EmptyState
+        icon={<CameraIcon width="22" height="22" />}
+        title="AI scanning is a Pro feature"
+        description="Your plan doesn't include AI screenshot reading. Your sessions and graphics still work — contact us at scrimlypro.com to upgrade and unlock AI scanning."
+      />
+    );
+  }
 
   function addFiles(files: File[]): void {
     if (files.length === 0) return;
