@@ -67,7 +67,16 @@ pixels by a human — is ground truth. The scorer also enforces the repo's
 hard law: names score by **exact string equality** (no trimming, no case
 folding, no symbol normalization). Whitespace-only, case-only, and
 single-symbol-swap differences are reported in a separate **near miss**
-diagnostic bucket, and still count as wrong. Kills score by exact integer;
+diagnostic bucket, and still count as wrong. When a pair could fit several
+classes the first one wins (whitespace → case → symbol), so case+whitespace
+lands in "case" and case+symbol lands in "different" — but every bucket is
+diagnostic; none credits the score. Kills score by exact integer;
 placements by set equality; squads pair by placement, players by row order.
 
 No default model may change based on anything but a passing grade here.
+
+## Requirements
+
+Node ≥ 22.18 (native TypeScript loading; on 22.6–22.17 pass
+`--experimental-strip-types`). The scripts refuse older Node versions with
+instructions instead of a cryptic SyntaxError.

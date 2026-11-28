@@ -8,17 +8,24 @@
 //     usageMetadata + latency into a side-channel the scripts aggregate,
 // (c) does filesystem IO for shots-eval/ (screens, labels, reports).
 //
+// Node support: the pipeline modules are plain .ts loaded via Node's native
+// type stripping — Node ≥ 22.18 (recommended; stripping on by default),
+// 22.6–22.17 with --experimental-strip-types. The "@/..." alias uses
+// module.registerHooks (≥ 22.15) with a module.register() loader-thread
+// fallback (≥ 22.6) so both bands work; anything older is refused with
+// instructions instead of a cryptic SyntaxError.
+//
 // Law: never log or persist raw image bytes; reports carry counts and names
 // ONLY from label comparisons. GEMINI_API_KEY is read, never printed.
 
-import { registerHooks } from "node:module";
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from "node:fs";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 export const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const SHOTS_EVAL_DIR = path.join(REPO_ROOT, "shots-eval");
-// Mirrors TIMEOUT_MS in lib/gemini/client.ts — same transport contract.
+// Keep in sync with lib/gemini/client.ts TIMEOUT_MS (edit-locked by E6, so
+// it is mirrored here rather than imported).
 const GEMINI_TIMEOUT_MS = 60_000;
 
 const IMAGE_MIME_BY_EXT = new Map([
@@ -32,37 +39,38 @@ const IMAGE_MIME_BY_EXT = new Map([
 // of its code runs, so the hook must be registered before the dynamic imports
 // below — that is why lib/gemini is imported with await import() here.
 // ---------------------------------------------------------------------------
-const TS_EXTENSIONS = [".ts", ".tsx", ".js", ".mjs", ".cjs"];
+const moduleApi = await import("node:module");
 
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier.startsWith("@/")) {
-      const base = path.join(REPO_ROOT, specifier.slice(2));
-      const candidates = [
-        base,
-        ...TS_EXTENSIONS.map((ext) => base + ext),
-        ...TS_EXTENSIONS.map((ext) => path.join(base, `index${ext}`)),
-      ];
-      for (const candidate of candidates) {
-        if (existsSync(candidate) && statSync(candidate).isFile()) {
-          const ext = path.extname(candidate);
-          // Explicit format: repo package.json has no "type": "module", so
-          // without this Node sniffs .ts as CommonJS first, fails on the
-          // import syntax, and reparses as ESM with a stderr warning.
-          const format =
-            ext === ".ts" || ext === ".tsx" ? "module-typescript" : undefined;
-          return {
-            url: pathToFileURL(candidate).href,
-            ...(format ? { format } : {}),
-            shortCircuit: true,
-          };
-        }
-      }
-      // fall through: Node reports its own ERR_MODULE_NOT_FOUND
-    }
-    return nextResolve(specifier, context);
-  },
-});
+function refuseNode(reason) {
+  console.error(
+    `REFUSING: ${reason}\n` +
+      `The eval scripts load the TypeScript pipeline with Node's native type\n` +
+      `stripping, which needs Node >= 22.18 (or 22.6-22.17 with\n` +
+      `--experimental-strip-types). Found Node ${process.versions.node}.\n` +
+      `Switch Node (e.g. "nvm use <version>") and rerun.`,
+  );
+  process.exit(1);
+}
+
+if (!process.features.typescript) {
+  refuseNode("this Node cannot load .ts modules directly");
+}
+
+const { createResolveHook } = await import("./eval-alias-hook.mjs");
+if (typeof moduleApi.registerHooks === "function") {
+  moduleApi.registerHooks({
+    resolve: createResolveHook({ repoRoot: REPO_ROOT, explicitFormat: true }),
+  });
+} else if (typeof moduleApi.register === "function") {
+  // Loader-thread fallback for Node 22.6-22.14 (registerHooks is 22.15+).
+  moduleApi.register(
+    new URL("./eval-alias-hook.mjs", import.meta.url),
+    import.meta.url,
+    { data: { repoRoot: REPO_ROOT } },
+  );
+} else {
+  refuseNode("this Node has no module.registerHooks or module.register");
+}
 
 // ---- production modules (resolve through the hook above, unmodified) ----
 const { parseMatchSquads } = await import("@/lib/gemini/parse");
@@ -290,7 +298,7 @@ export function loadLabels(matchId) {
 export function resolveTeamCount(matchId, flagTeams) {
   const flag = flagTeams !== undefined ? Number(flagTeams) : NaN;
   if (flagTeams !== undefined && (!Number.isInteger(flag) || flag < 1 || flag > 100)) {
-    throw new Error(`--teams must be an integer 1–100 (got "${flagTeams}")`);
+    throw new EvalUsageError(`--teams must be an integer 1–100 (got "${flagTeams}")`);
   }
   if (Number.isInteger(flag)) return flag;
   const matchJson = readMatchJson(matchId);
@@ -357,8 +365,4 @@ export function parseArgs(argv, valueFlags) {
 export function pct(exact, total) {
   if (!total) return "n/a";
   return `${((exact / total) * 100).toFixed(1)}%`;
-}
-
-export function pad(text, width) {
-  return String(text).padEnd(width);
 }

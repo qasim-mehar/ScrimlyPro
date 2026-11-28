@@ -153,11 +153,21 @@ async function runMatch(matchId, flags) {
       wallMs,
     };
   } catch (err) {
+    // A global flag error (e.g. bad --teams) aborts the whole run with usage
+    // text instead of becoming a per-match row.
+    if (err instanceof EvalUsageError) throw err;
     const wallMs = Math.round(performance.now() - started);
+    // Law: report JSONs carry names ONLY from label comparisons. GeminiError
+    // detail embeds the model's own extraction (validate's failureReason
+    // quotes model-read player names), so the report keeps the code only;
+    // the full detail stays console-only.
+    const error = err instanceof GeminiError ? err.code : String(err?.message ?? err);
+    const errorDetail = err instanceof GeminiError ? `${err.code}${err.detail ? ": " + err.detail : ""}` : error;
+    console.error(`${matchId}: FAILED — ${errorDetail}`);
     return {
       matchId,
       ok: false,
-      error: err instanceof GeminiError ? `${err.code}${err.detail ? ": " + err.detail : ""}` : String(err?.message ?? err),
+      error,
       calls,
       usage: sumCalls(calls),
       wallMs,
@@ -220,7 +230,10 @@ async function main() {
       model: row.ok ? row.result.model : null,
       retried: row.ok ? row.result.retried : null,
       warnings: row.ok ? row.result.warnings : null,
-      validation: row.ok ? { ok: row.validation.ok, failure: row.validation.ok ? null : row.validation.failure } : null,
+      // failure is hard-null: ValidationFailure detail embeds model-read
+      // names, and the report may only carry label-comparison names. (The
+      // pipeline only returns on V1–V3 success, so this path is also dead.)
+      validation: row.ok ? { ok: row.validation.ok, failure: null } : null,
       score: row.ok ? row.score : null,
       nameMismatches: row.ok ? row.nameMismatches : null,
       calls: row.calls,

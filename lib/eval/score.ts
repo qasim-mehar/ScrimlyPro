@@ -19,6 +19,12 @@ import type { RawSquad } from "@/lib/db/schema";
  *   as name mismatches; that is a scoring limitation, not a bug — the
  *   per-squad rows make the pattern visible.
  *
+ * Combo policy: the classes are checked in order and the FIRST match wins,
+ * so case+whitespace differences land in "case" (whitespace is removed
+ * first), while case+symbol or two-symbol differences fail the single-code-
+ * point requirement and land in "different". Every bucket is diagnostic —
+ * none of them credits the score.
+ *
  * Immutability: inputs are never mutated (the eval scripts deep-freeze
  * fixtures in tests to prove it). Malformed entries (missing players array,
  * non-number placement) are scored as misses instead of throwing — a broken
@@ -180,7 +186,6 @@ function scoreSquadPair(
 ): { row: SquadScore; names: PlayerPairVerdict[] } {
   const expectedPlayers = playersOf(expectedSquad);
   const actualPlayers = playersOf(actualSquad);
-  const paired = Math.min(expectedPlayers.length, actualPlayers.length);
   const pairs = pairNames(expectedSquad, actualSquad);
 
   const names: PlayerPairVerdict[] = pairs.map((pair) => pair.verdict);
