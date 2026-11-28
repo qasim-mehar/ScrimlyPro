@@ -425,6 +425,12 @@
   object-fit: cover;
 }
 
+/* The source poster has black side bars; zoom just enough to crop them
+   outside the card frame. */
+.artImageCrop {
+  transform: scale(1.14);
+}
+
 @media (min-width: 600px) {
   .pair {
     grid-template-columns: 1fr 1fr;
