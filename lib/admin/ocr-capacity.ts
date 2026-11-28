@@ -164,7 +164,8 @@ export async function getOcrCapacityCounts(): Promise<OcrCapacityCounts> {
  * threshold from the env (defaults per C1/C2).
  */
 export async function getOcrCapacityData(): Promise<OcrCapacityAllocated> {
-  const [counts, config] = [await getOcrCapacityCounts(), ocrCapacityConfig()];
+  const counts = await getOcrCapacityCounts();
+  const config = ocrCapacityConfig();
   return computeOcrCapacityAllocated({
     paidQuotaSum: counts.paidQuotaSum,
     eligibleTrialUsers: counts.eligibleTrialUsers,

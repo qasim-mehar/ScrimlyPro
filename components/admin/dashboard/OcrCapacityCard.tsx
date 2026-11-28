@@ -44,17 +44,20 @@ function statusChip(data: OcrCapacityAllocated) {
   );
 }
 
+/** Banner tint follows the chip severity: amber inside the alert band,
+ *  danger-tint at/above the pool itself. Only rendered while `alert` is
+ *  set, so the pct is computable by construction. */
+function alertTint(data: OcrCapacityAllocated): string {
+  return data.pct !== null && data.pct >= 100
+    ? "bg-[var(--hq-danger-bg)] text-[var(--hq-danger-ink)]"
+    : "bg-[var(--hq-amber-bg)] text-[var(--hq-amber-ink)]";
+}
+
 export function OcrCapacityCard({ data }: { data: OcrCapacityAllocated }) {
   const alertLine =
     data.alert && data.pct !== null
       ? `Allocated monthly scans exceed ${Math.round(data.pct)}% of the free-tier pool — scans will start failing when Google's daily limits are hit.`
       : null;
-  // Banner tint follows the chip severity: amber inside the alert band,
-  // danger-tint at/above the pool itself.
-  const alertTint =
-    data.pct !== null && data.pct >= 100
-      ? "bg-[var(--hq-danger-bg)] text-[var(--hq-danger-ink)]"
-      : "bg-[var(--hq-amber-bg)] text-[var(--hq-amber-ink)]";
 
   return (
     <section
