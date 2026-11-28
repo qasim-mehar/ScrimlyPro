@@ -76,23 +76,58 @@ export const RESPONSE_SCHEMA = {
 } as const;
 
 const DEFAULT_MODEL = "gemini-3.1-flash-lite";
-const DEFAULT_FALLBACKS = "gemini-2.5-flash-lite,gemini-2.0-flash-lite";
+const DEFAULT_FALLBACKS = "gemini-3.5-flash-lite";
 const TIMEOUT_MS = 60_000;
 
-function modelChain(): string[] {
+function modelChain(skipModel?: string): string[] {
   const fallbacks = (process.env.GEMINI_MODEL_FALLBACKS ?? DEFAULT_FALLBACKS)
     .split(",")
     .map((model) => model.trim())
     .filter((model) => model.length > 0);
-  return [process.env.GEMINI_MODEL ?? DEFAULT_MODEL, ...fallbacks];
+  const chain = [process.env.GEMINI_MODEL ?? DEFAULT_MODEL, ...fallbacks];
+  if (!skipModel) return chain;
+  const index = chain.indexOf(skipModel);
+  if (index === -1 || chain.length === 1) return chain;
+  // Start past the model that produced the failed reading; keep it as the
+  // last resort so a multi-model chain can still answer (one model → same).
+  return [...chain.slice(index + 1), ...chain.slice(0, index), skipModel];
 }
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function isModelMissing(err: unknown): boolean {
-  return /404|not\s*found|NOT_FOUND/i.test(errorMessage(err));
+function numericStatus(err: unknown): number | undefined {
+  if (typeof err !== "object" || err === null) return undefined;
+  const { status, code } = err as { status?: unknown; code?: unknown };
+  for (const value of [status, code]) {
+    if (typeof value === "number" && Number.isInteger(value)) return value;
+  }
+  return undefined;
+}
+
+/**
+ * Temporary provider trouble (missing/rate-limited/5xx/timeout) should walk
+ * the fallback chain. Auth/config mistakes (401, invalid API key) are an ops
+ * problem: fail fast instead of silently burning every model.
+ * The SDK surfaces status in the message, so match that plus numeric fields.
+ */
+function isRetryableProviderError(err: unknown): boolean {
+  const message = errorMessage(err);
+  if (/\b401\b|api\s*key\s*(?:is\s*)?not\s*valid|invalid\s*api\s*key/i.test(message))
+    return false;
+  const status = numericStatus(err);
+  if (status !== undefined) {
+    if (status === 401) return false;
+    return [403, 404, 429, 500, 502, 503, 504].includes(status);
+  }
+  return (
+    /\b404\b|not\s*found/i.test(message) ||
+    /\b403\b/.test(message) ||
+    /\b429\b|RESOURCE_EXHAUSTED|quota/i.test(message) ||
+    /\b500\b|\b502\b|\b503\b|\b504\b/.test(message) ||
+    /timeout|timed\s*out|abort(?:ed)?/i.test(message)
+  );
 }
 
 async function defaultCallModel(
@@ -120,6 +155,7 @@ export async function generateSquads(
   opts?: {
     callModel?: CallModel;
     extraInstructions?: string; // appended by the retry orchestrator
+    skipModel?: string; // corrective retry: start past this model
   },
 ): Promise<{ squads: RawSquad[]; model: string }> {
   const callModel = opts?.callModel ?? defaultCallModel;
@@ -133,14 +169,14 @@ export async function generateSquads(
     { text: prompt },
   ];
 
-  const chain = modelChain();
+  const chain = modelChain(opts?.skipModel);
   for (const model of chain) {
     let text: string;
     try {
       text = await callModel(model, parts);
     } catch (err) {
       if (err instanceof GeminiError) throw err;
-      if (isModelMissing(err)) continue;
+      if (isRetryableProviderError(err)) continue;
       throw new GeminiError("MODEL_FAILED", errorMessage(err));
     }
     let parsed: unknown;

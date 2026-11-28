@@ -252,16 +252,86 @@ describe("generateSquads", () => {
     expect(callModel).toHaveBeenCalledTimes(3);
   });
 
-  it("non-404 error (quota) → MODEL_FAILED immediately, called once", async () => {
+  it("429 → falls through to model-b, called 2×", async () => {
+    stubModelEnv();
+    const callModel = vi.fn(async (model: string) => {
+      if (model !== "model-b") throw new Error("429 quota exceeded");
+      return VALID_TEXT;
+    });
+
+    const result = await generateSquads(IMAGES, 16, { callModel });
+
+    expect(result.model).toBe("model-b");
+    expect(callModel).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["403", "403 Forbidden"],
+    ["503", "503 Service Unavailable"],
+    ["RESOURCE_EXHAUSTED", "RESOURCE_EXHAUSTED"],
+    ["quota", "quota exceeded"],
+  ])("%s → falls through to model-b, called 2×", async (_label, message) => {
+    stubModelEnv();
+    const callModel = vi.fn(async (model: string) => {
+      if (model !== "model-b") throw new Error(message);
+      return VALID_TEXT;
+    });
+
+    const result = await generateSquads(IMAGES, 16, { callModel });
+
+    expect(result.model).toBe("model-b");
+    expect(callModel).toHaveBeenCalledTimes(2);
+  });
+
+  it("numeric SDK status field (429) → falls through too", async () => {
+    stubModelEnv();
+    const callModel = vi.fn(async (model: string) => {
+      if (model !== "model-b") {
+        throw Object.assign(new Error("provider busy"), { status: 429 });
+      }
+      return VALID_TEXT;
+    });
+
+    const result = await generateSquads(IMAGES, 16, { callModel });
+
+    expect(result.model).toBe("model-b");
+    expect(callModel).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["401", "401 Unauthorized"],
+    ["API key not valid", "API key not valid"],
+  ])("%s → MODEL_FAILED after exactly 1 call (fail fast)", async (_label, message) => {
     stubModelEnv();
     const callModel = vi.fn(async () => {
-      throw new Error("429 quota exceeded");
+      throw new Error(message);
     });
 
     await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
       code: "MODEL_FAILED",
+      detail: message,
     });
     expect(callModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("every model retryable-errored → MODEL_FAILED naming the LAST tried model", async () => {
+    stubModelEnv();
+    const messages = [
+      "429 quota exceeded",
+      "403 Forbidden",
+      "503 Service Unavailable",
+    ];
+    const callModel = vi.fn(async (model: string) => {
+      const index = ["model-a", "model-b", "model-c"].indexOf(model);
+      throw new Error(messages[index]);
+    });
+
+    await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
+      code: "MODEL_FAILED",
+      detail: "all models unavailable (last tried: model-c)",
+    });
+    expect(callModel).toHaveBeenCalledTimes(3);
+    expect(mockCalls(callModel)[2][0]).toBe("model-c");
   });
 
   it("no API key and no injected callModel → GEMINI_NO_KEY (no network possible)", async () => {
@@ -305,6 +375,46 @@ describe("parseMatchSquads", () => {
     const [, parts] = mockCalls(callModel)[1];
     const prompt = String(parts[parts.length - 1].text);
     expect(prompt).toContain("Previous extraction failed: MISSING_SQUADS: extracted 15, expected 16");
+  });
+
+  it("validation failure → 2nd reading starts on a different model, note intact", async () => {
+    stubModelEnv();
+    const invalidText = JSON.stringify(makeValidSquads().slice(0, 15));
+    const callModel = vi.fn(async (model: string) =>
+      model === "model-a" ? invalidText : VALID_TEXT,
+    );
+
+    const result = await parseMatchSquads(IMAGES, 16, { callModel });
+
+    expect(result.retried).toBe(true);
+    expect(result.model).toBe("model-b");
+    expect(validateSquads(result.squads, 16).ok).toBe(true);
+    expect(callModel).toHaveBeenCalledTimes(2);
+    expect(mockCalls(callModel)[0][0]).toBe("model-a");
+    expect(mockCalls(callModel)[1][0]).toBe("model-b");
+    const [, parts] = mockCalls(callModel)[1];
+    expect(String(parts[parts.length - 1].text)).toContain(
+      "Previous extraction failed: MISSING_SQUADS: extracted 15, expected 16",
+    );
+  });
+
+  it("single-model config → corrective retry uses model-a again, still succeeds", async () => {
+    stubModelEnv();
+    vi.stubEnv("GEMINI_MODEL_FALLBACKS", "");
+    const invalidText = JSON.stringify(makeValidSquads().slice(0, 15));
+    const callModel = vi.fn(async () => VALID_TEXT);
+    callModel.mockImplementationOnce(async () => invalidText);
+
+    const result = await parseMatchSquads(IMAGES, 16, { callModel });
+
+    expect(result.retried).toBe(true);
+    expect(result.model).toBe("model-a");
+    expect(result.squads).toHaveLength(16);
+    expect(callModel).toHaveBeenCalledTimes(2);
+    expect(mockCalls(callModel).map(([model]) => model)).toEqual([
+      "model-a",
+      "model-a",
+    ]);
   });
 
   it("invalid twice → VALIDATION_FAILED carrying the failure, called exactly 2×", async () => {
