@@ -1136,6 +1136,33 @@ templates listed in §11 are committed and pinned by tests — do not revert the
 
 ---
 
+## 15b. S1 — manual subscription licensing (shipped 2026-11-28, branch `s1-subscriptions`)
+
+Campaign S1 gives the platform owner total manual control of per-user monthly
+licensing. Locked owner decisions D1–D12 (product law, recorded in the S1
+master brief + README Assumptions):
+
+- **D1** payments manual/off-platform (bank transfer) — no gateway, invoices, pricing pages.
+- **D2** licensing unit is per USER — one row per user in the new `subscriptions` table (migration `0040`, ERD §8).
+- **D3** term is exactly one calendar month per grant/renewal (hand-rolled `addMonths`, Jan 31 → Feb 28 clamp).
+- **D4** lazy expiry (request-time; `status` + `expires_at` are the only truth, `'expired'` never stored) + a nightly cron that only writes idempotent `subscription.expired` audit events for the admin bell (silence at expiry = cancel).
+- **D5** renewal carry-over: continue stacks the month and carries unused OCR calls; resume-after-revoke also restores frozen leftover days.
+- **D6** OCR quota is admin-set per grant/renewal (default 500, bounds 1–10,000) and supersedes `org_quotas.monthly_ocr_calls` for the AI gate.
+- **D7** global free trial until `2027-01-01T00:00:00+05:00` (Asia/Karachi): full graphics + AI with 500 successful calls per calendar month; banner on the member dashboard only.
+- **D8** free tier after the trial: no AI OCR (403 `SUBSCRIPTION_REQUIRED`), graphics limited to `FREE_AESTHETIC_IDS` (visible but dimmed with a PRO badge), existing sessions' stored aesthetics never break.
+- **D9** `/admin/subscriptions` console holds ALL subscription actions; `/admin/tenants` gains a read-only plan chip; the admin dashboard gains an "Expiring soon (≤7 days)" card + a dismissible (per browser session) attention modal.
+- **D10** one-user-one-org: members cannot create orgs / invite / manage members; the orgs module leaves member navigation; org mutations become platform-admin-only server-side; existing multi-org users untouched.
+- **D11** member plan UX: dashboard trial banner + unified plan card; neon ring on the profile avatar (paid = lime, trial = cyan, free = none) and a plan chip inside the account dropdown.
+- **D12** the platform admin always has full entitlement on his own account without a subscription row.
+
+Surfaces: `lib/subscriptions/**` (pure core: entitlement + renewal math, pinned
+by tests), the `/api/ocr` entitlement probe (403/409 envelopes unchanged,
+meta-test pin moved with the gate), `lib/admin/subscriptions.ts` (service-client
+writes + five new audit actions), the admin subscriptions console, member
+plan UI, the graphics PRO lock, and the one-user-one-org enforcement. Ops:
+`scripts/subscription-expiry-audit.mjs` + the runbook crontab line `30 3 * * *`
+UTC + a dev seed subscription. Full record in README Assumptions (S1 entries).
+
 ## 16. Working rules for the next LLM
 
 1. **Understand before editing.** The codebase is heavily commented; comments
