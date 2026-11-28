@@ -299,6 +299,68 @@ describe("generateSquads", () => {
   });
 
   it.each([
+    ["timeout", "Request timeout"],
+    ["timed out", "The request timed out"],
+    ["aborted", "The operation was aborted"],
+  ])("SDK %s message → falls through to model-b", async (_label, message) => {
+    stubModelEnv();
+    const callModel = vi.fn(async (model: string) => {
+      if (model !== "model-b") throw new Error(message);
+      return VALID_TEXT;
+    });
+
+    const result = await generateSquads(IMAGES, 16, { callModel });
+
+    expect(result.model).toBe("model-b");
+    expect(callModel).toHaveBeenCalledTimes(2);
+  });
+
+  it("numeric SDK code field (503) → falls through too", async () => {
+    stubModelEnv();
+    const callModel = vi.fn(async (model: string) => {
+      if (model !== "model-b") {
+        throw Object.assign(new Error("provider unavailable"), { code: 503 });
+      }
+      return VALID_TEXT;
+    });
+
+    const result = await generateSquads(IMAGES, 16, { callModel });
+
+    expect(result.model).toBe("model-b");
+    expect(callModel).toHaveBeenCalledTimes(2);
+  });
+
+  it("numeric status beats an incidental 401 in the message", async () => {
+    stubModelEnv();
+    const callModel = vi.fn(async (model: string) => {
+      if (model !== "model-b") {
+        throw Object.assign(new Error("quota exceeded for user 401"), { status: 429 });
+      }
+      return VALID_TEXT;
+    });
+
+    const result = await generateSquads(IMAGES, 16, { callModel });
+
+    expect(result.model).toBe("model-b");
+    expect(callModel).toHaveBeenCalledTimes(2);
+  });
+
+  it("unrecognized numeric status with a timeout message → falls through", async () => {
+    stubModelEnv();
+    const callModel = vi.fn(async (model: string) => {
+      if (model !== "model-b") {
+        throw Object.assign(new Error("Request timed out"), { status: 408 });
+      }
+      return VALID_TEXT;
+    });
+
+    const result = await generateSquads(IMAGES, 16, { callModel });
+
+    expect(result.model).toBe("model-b");
+    expect(callModel).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
     ["401", "401 Unauthorized"],
     ["API key not valid", "API key not valid"],
   ])("%s → MODEL_FAILED after exactly 1 call (fail fast)", async (_label, message) => {
@@ -311,6 +373,44 @@ describe("generateSquads", () => {
       code: "MODEL_FAILED",
       detail: message,
     });
+    expect(callModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("numeric SDK status 401 → MODEL_FAILED after exactly 1 call (fail fast)", async () => {
+    stubModelEnv();
+    const callModel = vi.fn(async () => {
+      throw Object.assign(new Error("unauthorized"), { status: 401 });
+    });
+
+    await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
+      code: "MODEL_FAILED",
+      detail: "unauthorized",
+    });
+    expect(callModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("GeminiError from callModel is rethrown untouched (no fallback burn)", async () => {
+    stubModelEnv();
+    const original = new GeminiError("PARSE_FAILED", "sentinel detail");
+    const callModel = vi.fn(async () => {
+      throw original;
+    });
+
+    await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toBe(original);
+    expect(callModel).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["middle", "model-b", "model-c"],
+    ["last", "model-c", "model-a"],
+    ["unknown", "model-z", "model-a"],
+  ])("skipModel %s → retry chain starts on %s", async (_label, skipModel, expected) => {
+    stubModelEnv();
+    const callModel = vi.fn(async () => VALID_TEXT);
+
+    const result = await generateSquads(IMAGES, 16, { callModel, skipModel });
+
+    expect(result.model).toBe(expected);
     expect(callModel).toHaveBeenCalledTimes(1);
   });
 
