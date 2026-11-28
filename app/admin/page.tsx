@@ -8,6 +8,7 @@ import { ImpersonationStrip } from "@/components/admin/dashboard/ImpersonationSt
 import { GreetingRow } from "@/components/admin/dashboard/GreetingRow";
 import { LifecyclePipeline } from "@/components/admin/dashboard/LifecyclePipeline";
 import { NeedsAttentionTable } from "@/components/admin/dashboard/NeedsAttentionTable";
+import { OcrCapacityCard } from "@/components/admin/dashboard/OcrCapacityCard";
 import { StatCards } from "@/components/admin/dashboard/StatCards";
 import { TimeFilter } from "@/components/admin/dashboard/TimeFilter";
 import {
@@ -15,6 +16,7 @@ import {
   getAdminDashboardData,
   parseRange,
 } from "@/lib/admin/dashboard-queries";
+import { getOcrCapacityData } from "@/lib/admin/ocr-capacity";
 import { requireAdmin } from "@/lib/admin/require-admin";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +26,8 @@ export const dynamic = "force-dynamic";
  * sections; the reference widgets land in WP4–WP9 (greeting, featured org,
  * needs-attention table, stat cards + time filter, lifecycle pipeline +
  * attention list, AI card + gauge). S1 adds the read-only "Expiring soon"
- * card + the dismissible attention modal (D9).
+ * card + the dismissible attention modal (D9), plus the OCR-capacity card
+ * (allocated monthly allowances vs the shared free pool).
  */
 export default async function AdminDashboard({
   searchParams,
@@ -34,9 +37,10 @@ export default async function AdminDashboard({
   const admin = await requireAdmin();
   const { range: rangeParam } = await searchParams;
   const range = parseRange(rangeParam);
-  const [data, expiring] = await Promise.all([
+  const [data, expiring, ocrCapacity] = await Promise.all([
     getAdminDashboardData(range, admin.email),
     expiringSubscriptions(),
+    getOcrCapacityData(),
   ]);
 
   return (
@@ -64,6 +68,7 @@ export default async function AdminDashboard({
           <AttentionList rows={data.attention} />
           <AiCard ai={data.ai} />
           <GaugeCard gauge={data.gauge} range={range} />
+          <OcrCapacityCard data={ocrCapacity} />
         </div>
       </div>
     </div>
