@@ -395,17 +395,17 @@
 }
 
 .artCardBack {
-  top: 2%;
-  left: 1%;
+  top: 3%;
+  left: 4%;
   z-index: 1;
-  transform: rotate(-9deg);
+  transform: rotate(-7deg);
 }
 
 .artCardMid {
   top: 0;
-  right: 1%;
+  right: 4%;
   z-index: 2;
-  transform: rotate(8deg);
+  transform: rotate(7deg);
 }
 
 .artCardFront {
@@ -465,10 +465,11 @@
 
   .artStack {
     position: absolute;
-    right: 6%;
+    right: 5%;
     bottom: -28px;
-    width: 94%;
-    height: 430px;
+    left: 5%;
+    width: auto;
+    height: 420px;
     margin: 0;
   }
 }
