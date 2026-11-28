@@ -378,15 +378,15 @@
 
 .artStack {
   position: relative;
-  width: min(560px, 92%);
-  height: 330px;
+  width: min(680px, 94%);
+  height: 340px;
   margin: 32px auto 0;
 }
 
 .artCard {
   position: absolute;
-  width: 40%;
-  height: 84%;
+  width: 46%;
+  height: 90%;
   padding: 7px;
   overflow: hidden;
   border-radius: 16px;
@@ -410,10 +410,10 @@
 
 .artCardFront {
   bottom: 0;
-  left: 29%;
+  left: 26%;
   z-index: 3;
-  width: 42%;
-  height: 90%;
+  width: 50%;
+  height: 94%;
   transform: rotate(-2deg);
 }
 
@@ -466,9 +466,9 @@
   .artStack {
     position: absolute;
     right: 6%;
-    bottom: -36px;
-    width: 88%;
-    height: 390px;
+    bottom: -28px;
+    width: 94%;
+    height: 430px;
     margin: 0;
   }
 }

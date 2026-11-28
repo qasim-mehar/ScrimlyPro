@@ -393,19 +393,19 @@ export function RegistrationAuth({ mode }: { mode: Mode }) {
         <div className={s.artStack} aria-hidden="true">
           <div className={`${s.artCard} ${s.artCardBack}`}>
             <Image
-              src="/regtab3.png"
+              src="/regtab3-low.jpg"
               alt=""
-              width={550}
-              height={984}
+              width={440}
+              height={787}
               loading="eager"
               className={s.artImage}
             />
           </div>
           <div className={`${s.artCard} ${s.artCardMid}`}>
-            <Image src="/regtable2.png" alt="" width={1080} height={1620} loading="eager" className={s.artImage} />
+            <Image src="/regtable2-low.jpg" alt="" width={1080} height={1620} loading="eager" className={s.artImage} />
           </div>
           <div className={`${s.artCard} ${s.artCardFront}`}>
-            <Image src="/regtable.png" alt="" width={1119} height={1406} loading="eager" className={s.artImage} priority />
+            <Image src="/regtable-low.jpg" alt="" width={1119} height={1406} loading="eager" className={s.artImage} priority />
           </div>
         </div>
       </aside>
