@@ -14,31 +14,11 @@ import {
   reportFromLines,
 } from "@/lib/ocr/telemetry";
 
-// ---------------------------------------------------------------------------
-// D5 fake transport: defaultCallModel is exercised through generateSquads with
-// no injected callModel. No key is printed, no network call is made.
-// ---------------------------------------------------------------------------
-const sdk = vi.hoisted(() => ({ mode: "ok" as "ok" | "error" }));
-
-vi.mock("@google/genai", () => ({
-  GoogleGenAI: class {
-    constructor() {}
-    models = {
-      generateContent: async () => {
-        if (sdk.mode === "error") throw new Error("429 RESOURCE_EXHAUSTED");
-        return {
-          text: "[]",
-          usageMetadata: { promptTokenCount: 8123, candidatesTokenCount: 1500 },
-        };
-      },
-    };
-  },
-}));
-
-const { generateSquads } = await import("@/lib/gemini/client");
+// Phase B is the sole ocr_call / ocr_job emitter. These tests drive the real
+// queue with a fake clock and feed its emitted lines into the v1 parser.
+import { createOcrQueue, type JobExecution } from "@/lib/gemini/queue";
 
 const SCRIPT = path.resolve(process.cwd(), "scripts/ocr-report.mjs");
-const IMAGES = [{ mimeType: "image/jpeg" as const, dataBase64: "ZmFrZQ==" }];
 
 function line(fields: Record<string, unknown>): string {
   return JSON.stringify(fields);
@@ -93,7 +73,6 @@ const FIXTURE_LINES = [
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  sdk.mode = "ok";
 });
 
 describe("parser — v1 contract + whitelist", () => {
@@ -317,58 +296,121 @@ describe("thin shell — scripts/ocr-report.mjs", () => {
   });
 });
 
-describe("D5 — defaultCallModel v1 emission (only when Phase B has not landed)", () => {
-  it("ok outcome emits a contract-valid ocr_call line with usage counts", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "fake-key-for-test");
-    vi.stubEnv("GEMINI_MODEL", "test-model");
-    vi.stubEnv("GEMINI_MODEL_FALLBACKS", "");
-    const logs: string[] = [];
-    const spy = vi.spyOn(console, "log").mockImplementation((msg: unknown) => {
-      logs.push(String(msg));
+describe("Phase B emitter → v1 telemetry contract (real queue lines)", () => {
+  const doneExecution = (): JobExecution => ({
+    state: "done",
+    body: { ok: true },
+    logOutcome: "persisted",
+    squads: 1,
+    retried: false,
+  });
+
+  function fakeQueue(
+    log: (line: string) => void,
+    transport: (model: string, parts: Array<Record<string, unknown>>, sink: (u: { tokensIn: number | null; tokensOut: number | null }) => void) => Promise<string>,
+    timeoutMs = 180_000,
+  ) {
+    let t = 1_800_000_000_000;
+    const now = () => t;
+    const sleep = async (ms: number) => {
+      t += ms;
+      await Promise.resolve();
+    };
+    return createOcrQueue({
+      now,
+      sleep,
+      log,
+      transport,
+      execute: async (ctx) => {
+        await ctx.callModel("test-model", []);
+        return doneExecution();
+      },
+      workers: 1,
+      models: ["test-model"],
+      timeoutMs,
     });
-    try {
-      await generateSquads(IMAGES, 1);
-    } finally {
-      spy.mockRestore();
-    }
-    expect(logs).toHaveLength(1);
-    const { records, skipped } = parseTelemetryLines(logs);
+  }
+
+  it("one provider attempt emits exactly ONE ocr_call line and a matching ocr_job; both parse and aggregate", async () => {
+    const lines: string[] = [];
+    const queue = fakeQueue((l) => lines.push(l), async (_model, _parts, sink) => {
+      sink({ tokensIn: 1000, tokensOut: 200 });
+      return "[]";
+    });
+    const { jobId } = queue.enqueue({ userId: "user-1", orgId: "org-1", payload: null, imageBytes: 1 });
+    await queue.whenSettled(jobId);
+    queue.dispose();
+
+    const kinds = lines.map((l) => (JSON.parse(l) as { kind: string }).kind);
+    expect(kinds).toEqual(["ocr_call", "ocr_job"]);
+    const { records, skipped } = parseTelemetryLines(lines);
     expect(skipped).toBe(0);
     expect(Object.keys(records[0])).toEqual([...OCR_CALL_FIELDS]);
     expect(records[0]).toMatchObject({
       kind: "ocr_call",
       model: "test-model",
       outcome: "ok",
-      retried: false,
-      tokensIn: 8123,
-      tokensOut: 1500,
-      orgId: null,
-      userId: null,
-      jobId: null,
-      queueWaitMs: null,
-      attempt: null,
+      orgId: "org-1",
+      userId: "user-1",
+      jobId,
+      attempt: 1,
+      tokensIn: 1000,
+      tokensOut: 200,
     });
-    expect((records[0] as { latencyMs: number }).latencyMs).toBeGreaterThanOrEqual(0);
+    expect(records[1]).toMatchObject({ kind: "ocr_job", jobId, squads: 1 });
+    const report = reportFromLines(lines);
+    expect(report.window).toMatchObject({ records: 2, skipped: 0, calls: 1, jobs: 1 });
+    expect(report.orgs).toEqual([{ orgId: "org-1", scans: 1, jobsFailed: 0 }]);
   });
 
-  it("provider error emits a contract-valid error line", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "fake-key-for-test");
-    vi.stubEnv("GEMINI_MODEL", "test-model");
-    vi.stubEnv("GEMINI_MODEL_FALLBACKS", "");
-    sdk.mode = "error";
-    const logs: string[] = [];
-    const spy = vi.spyOn(console, "log").mockImplementation((msg: unknown) => {
-      logs.push(String(msg));
+  it("a queue-emitted ocr_job with reason job_deadline parses without throwing or dropping", async () => {
+    const lines: string[] = [];
+    let t = 1_800_000_000_000;
+    let calls = 0;
+    const queue = createOcrQueue({
+      now: () => t,
+      sleep: async (ms: number) => {
+        t += ms;
+        await Promise.resolve();
+      },
+      log: (l) => lines.push(l),
+      transport: async () => {
+        calls += 1;
+        return "[]";
+      },
+      execute: async (ctx) => {
+        // B12: the budget is gone before the first provider call.
+        t += 200_000;
+        try {
+          await ctx.callModel("test-model", []);
+        } catch {
+          return {
+            state: "failed",
+            body: { ok: false },
+            logOutcome: "error",
+            squads: null,
+            retried: false,
+          };
+        }
+        return doneExecution();
+      },
+      workers: 1,
+      models: ["test-model"],
+      timeoutMs: 180_000,
     });
-    try {
-      await expect(generateSquads(IMAGES, 1)).rejects.toThrow("MODEL_FAILED");
-    } finally {
-      spy.mockRestore();
-    }
-    expect(logs).toHaveLength(1);
-    const { records } = parseTelemetryLines(logs);
-    expect(records[0]).toMatchObject({ kind: "ocr_call", model: "test-model", outcome: "provider_error" });
-    expect(records[0]).toHaveProperty("tokensIn", null);
-    expect(records[0]).toHaveProperty("tokensOut", null);
+    const { jobId } = queue.enqueue({ userId: "u", orgId: "o", payload: null, imageBytes: 1 });
+    await queue.whenSettled(jobId);
+    queue.dispose();
+
+    expect(calls).toBe(0); // deadline short-circuits the provider
+    const raw = lines.filter((l) => (JSON.parse(l) as { kind: string }).kind === "ocr_job");
+    expect(raw).toHaveLength(1);
+    expect(JSON.parse(raw[0])).toMatchObject({ reason: "job_deadline" });
+    const { records, skipped } = parseTelemetryLines(lines);
+    expect(skipped).toBe(0);
+    expect(records.some((r) => r.kind === "ocr_job")).toBe(true);
+    // The B12 exception is not in the frozen v1 whitelist — dropped, never emitted.
+    expect(JSON.stringify(records)).not.toContain("job_deadline");
+    expect(aggregateTelemetry(records).window.jobs).toBe(1);
   });
 });
