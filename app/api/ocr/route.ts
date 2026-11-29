@@ -18,7 +18,18 @@ import {
   runSquadsExtraction,
   type IngestError,
   type IngestErrorCode,
+  type IngestTarget,
 } from "@/lib/ocr/ingest";
+import { defaultCallModel, runWithUsageSink } from "@/lib/gemini/client";
+import type { ImageInput } from "@/lib/gemini/client";
+import {
+  getOcrQueue,
+  QueueBusyError,
+  setOcrQueueExecutor,
+  setOcrQueueTransport,
+  type ExecContext,
+  type JobExecution,
+} from "@/lib/gemini/queue";
 
 const STATUS_BY_CODE: Record<IngestErrorCode | "BAD_REQUEST", number> = {
   BAD_REQUEST: 400,
@@ -33,12 +44,175 @@ const STATUS_BY_CODE: Record<IngestErrorCode | "BAD_REQUEST", number> = {
   VALIDATION_FAILED: 502,
 };
 
+const QUOTA_409 = {
+  ok: false as const,
+  error: {
+    code: "QUOTA_EXCEEDED",
+    message:
+      "You've used every AI scan in your current plan period. Contact us to renew or upgrade.",
+    quota: "monthly_ocr_calls",
+  },
+};
+
+type Entitlement = ReturnType<typeof resolveEntitlement>;
+type ResolvedTarget = Extract<IngestTarget, { ok: true }>;
+
+type OcrJobPayload = {
+  userId: string;
+  matchNo: number;
+  images: ImageInput[];
+  target: ResolvedTarget;
+  entitlement: Entitlement;
+};
+
+// Register the REAL seams once per module load. The queue owns pacing/deadline
+// logging; this module owns the pinned tx2 write logic and the transport.
+setOcrQueueTransport((model, parts, sink) =>
+  runWithUsageSink(sink, () => defaultCallModel(model, parts)),
+);
+setOcrQueueExecutor(executeOcrJob);
+
 /**
- * POST /api/ocr — the match pipeline's front door (C5.2).
+ * The worker's job body — tx2 is UNCHANGED from the pre-queue route: tenant
+ * re-derive, pg_advisory_xact_lock(user), write-time re-count, meter-on-success
+ * and over-cap discard. runSquadsExtraction receives the queue's paced
+ * `callModel`, so every provider attempt (including the corrective retry)
+ * gets RPM/odometer/deadline checks and an ocr_call log line.
+ */
+async function executeOcrJob(ctx: ExecContext): Promise<JobExecution> {
+  const payload = ctx.payload as OcrJobPayload;
+  const { userId, matchNo, images, target, entitlement } = payload;
+
+  // NO transaction here: the model call touches no DB (M1 review C1).
+  const extraction = await runSquadsExtraction(target.session, matchNo, images, {
+    callModel: ctx.callModel,
+  });
+  const retried = extraction.ok ? (extraction.retried ?? false) : false;
+  if (!extraction.ok) {
+    return {
+      state: "failed",
+      body: { ok: false, error: extraction.error },
+      error: extraction.error,
+      logOutcome:
+        extraction.error.code === "VALIDATION_FAILED"
+          ? "validation_failed"
+          : "error",
+      squads: null,
+      retried,
+    };
+  }
+
+  // tx 2 — short: re-derive tenant context inside its OWN transaction,
+  // then the WRITE-TIME quota re-check (QA M1) + draft upsert + usage row,
+  // RLS-scoped (WITH CHECK passes only for member-visible sessions even if
+  // guard state drifted since tx 1).
+  const ingest = await withUserDb({ sub: userId }, async (userDb) => {
+    const stillMember =
+      (
+        await userDb
+          .select({ id: sessions.id, orgId: sessions.orgId })
+          .from(sessions)
+          .where(
+            and(eq(sessions.id, target.session.id), orgMemberPredicate(userId)),
+          )
+          .limit(1)
+      )[0] ?? null;
+    if (!stillMember) {
+      const gone: IngestError = {
+        code: "SESSION_NOT_FOUND",
+        message: "No session with this id.",
+      };
+      return { ok: false as const, error: gone };
+    }
+
+    // Phase B widened the tx1→tx2 gap to the whole queue wait + ~15s model
+    // call. Re-derive the ingest target inside tx2 (RLS-scoped) so another tab
+    // confirming the match in the meantime is NOT silently reverted to draft:
+    // MATCH_CONFIRMED / SESSION_COMPLETED / matchNo guards all re-run here.
+    const freshTarget = await resolveIngestTarget(
+      userDb,
+      target.session.id,
+      matchNo,
+    );
+    if (!freshTarget.ok) {
+      return { ok: false as const, error: freshTarget.error };
+    }
+
+    // Meter integrity at write time (QA M1): tx1's count is up to ~15s
+    // stale (the model call runs outside any transaction), so N concurrent
+    // uploads that all passed tx1 could each append a usage row. Serialize
+    // per user with a transaction-scoped advisory lock, re-count, and
+    // refuse when over — the extraction is DISCARDED (no draft row, no
+    // usage row: this success is never stored, so meter-on-success stays
+    // exact and the monthly cap is hard). Unlimited callers (admin, null
+    // allowance) skip the check entirely.
+    const allowance = entitlement.ocrAllowance;
+    const windowStart = entitlement.ocrWindowStart;
+    if (allowance !== null && windowStart !== null) {
+      await userDb.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${userId}, 0))`,
+      );
+      const used = await countUserOcrSince(userDb, userId, windowStart);
+      if (used >= allowance) {
+        return { ok: false as const, overQuota: true as const, error: null };
+      }
+    }
+
+    const done = await persistDraftMatch(userDb, freshTarget, extraction);
+    // Usage is recorded only after a successful ingest.
+    if (done.ok) {
+      await recordUsage(userDb, stillMember.orgId, userId);
+    }
+    return done;
+  });
+
+  if (ingest.ok) {
+    return {
+      state: "done",
+      body: ingest,
+      logOutcome: "persisted",
+      squads: extraction.squads.length,
+      retried,
+    };
+  }
+  if ("overQuota" in ingest) {
+    // Same envelope as the tx1 gate (QA M1): the race loser gets the
+    // quota 409 via status, never a silent overage.
+    return {
+      state: "failed",
+      body: QUOTA_409,
+      error: QUOTA_409.error,
+      logOutcome: "quota_discarded",
+      squads: extraction.squads.length,
+      retried,
+    };
+  }
+  const { error } = ingest;
+  const body: Record<string, unknown> = {
+    code: error.code,
+    message: error.message,
+  };
+  if (error.matchId !== undefined) body.matchId = error.matchId;
+  if (error.failure !== undefined) body.failure = error.failure;
+  return {
+    state: "failed",
+    body: { ok: false, error: body },
+    error: body,
+    logOutcome: "error",
+    squads: null,
+    retried,
+  };
+}
+
+/**
+ * POST /api/ocr — the match pipeline's front door (C5.2), Phase B edition.
  * Guarded by withTenantRoute: same-origin (403) → verified user (401) →
  * per-user rate limit (429). FormData (images, sessionId, matchNo) →
- * membership check + entitlement probe + quota gate + ONE Gemini call with
- * all images → validated squads → draft match row upsert → typed JSON.
+ * membership check + entitlement probe + quota gate + ingest guards, ALL
+ * SYNCHRONOUS — a free (403) or over-quota (409) caller never enqueues and
+ * never occupies a worker slot. The model work moves to the paced queue;
+ * POST replies 202 {ok, jobId, position} and the browser polls
+ * GET /api/ocr/status.
  *
  * Transaction shape (M1 review C1 re-applied around the M2 quota gate at
  * wave1(5) — the Gemini round trip takes ~15s and must never pin a pooled
@@ -51,20 +225,17 @@ const STATUS_BY_CODE: Record<IngestErrorCode | "BAD_REQUEST", number> = {
  *                 call, no usage row) → the per-USER entitlement quota gate
  *                 (409 BEFORE the model call) → the ingest state guards, all
  *                 inside the RLS-scoped withUserDb transaction.
- *   no-tx:        the model call / sample fixtures (no DB access at all).
- *   tx 2 (short): tenant context re-derived inside its own tx, then the
+ *   no-tx:        the model call / sample fixtures run in the worker (no DB
+ *                 access, never inside a transaction).
+ *   tx 2 (short): tenant context re-derived inside its OWN tx, then the
  *                 draft row upsert and — only on success — the usage row.
- *                 Failed attempts never consume quota; the guard→write race
- *                 (another tab confirming the match between tx1 and tx2)
- *                 degrades to a benign extra draft upsert; the confirm
- *                 endpoint re-checks state. RLS WITH CHECK scopes every
- *                 write even if membership drifted since tx 1.
  *
  * A foreign or missing sessionId is indistinguishable: 404 {"error":"not
  * found"} with zero existence leakage. Free tier (post-trial): 403
  * {"ok":false,"error":{"code":"SUBSCRIPTION_REQUIRED",…}} — the no-Gemini-
  * call-during-403 property is load-bearing. Raw images are never persisted
- * and never logged.
+ * and never logged; they live in job memory only until the call completes,
+ * at which point the queue drops the payload reference.
  */
 export const POST = withTenantRoute(async (request, { user }) => {
   // Platform-admin override (D12): resolved from profiles via withUserDb
@@ -118,12 +289,10 @@ export const POST = withTenantRoute(async (request, { user }) => {
         return { notFound: false as const, subscriptionRequired: true as const };
       }
 
-      // Entitlement quota gate BEFORE the model call: a cheap COUNT inside
-      // this request tx (M1 lesson: nothing slow goes near the quota check) +
-      // one usage row AFTER a successful ingest (failed attempts never
-      // consume quota). Per-USER meter (0014) over the entitlement window:
-      // the subscription period for paid users, the calendar month for
-      // trials — a fresh org cannot restart the meter.
+      // Entitlement quota gate BEFORE enqueue: a cheap COUNT inside this
+      // request tx (M1 lesson: nothing slow goes near the quota check) + one
+      // usage row AFTER a successful ingest (failed attempts never consume
+      // quota). Per-USER meter (0014) over the entitlement window.
       try {
         await assertEntitledOcrQuota(userDb, user.id, entitlement);
       } catch (err) {
@@ -163,18 +332,7 @@ export const POST = withTenantRoute(async (request, { user }) => {
 
     if ("quotaExceeded" in target) {
       // Envelope stays intact: ok/error.code/message + quota field.
-      return noStore(
-        {
-          ok: false as const,
-          error: {
-            code: "QUOTA_EXCEEDED",
-            message:
-              "You've used every AI scan in your current plan period. Contact us to renew or upgrade.",
-            quota: target.quotaExceeded,
-          },
-        },
-        { status: 409 },
-      );
+      return noStore(QUOTA_409, { status: 409 });
     }
 
     const resolved = target.resolved;
@@ -186,98 +344,42 @@ export const POST = withTenantRoute(async (request, { user }) => {
     }
     const targetOk = resolved;
 
-    // NO transaction here: the model call touches no DB and takes ~15s
-    // (M1 review C1).
-    const extraction = await runSquadsExtraction(
-      targetOk.session,
-      parsed.matchNo,
-      parsed.images,
+    // All synchronous guards passed — NOW the caller may occupy a queue slot.
+    // Image bytes are estimated from the base64 payloads so the registry can
+    // cap total retained bytes (40 jobs / 400MB) before holding them.
+    const imageBytes = parsed.images.reduce(
+      (sum, image) => sum + Math.ceil((image.dataBase64.length * 3) / 4),
+      0,
     );
-    if (!extraction.ok) {
-      return noStore(
-        { ok: false, error: extraction.error },
-        { status: STATUS_BY_CODE[extraction.error.code] },
-      );
-    }
-
-    // tx 2 — short: re-derive tenant context inside its OWN transaction,
-    // then the WRITE-TIME quota re-check (QA M1) + draft upsert + usage row,
-    // RLS-scoped (WITH CHECK passes only for member-visible sessions even if
-    // guard state drifted since tx 1).
-    const ingest = await withUserDb({ sub: user.id }, async (userDb) => {
-      const stillMember =
-        (
-          await userDb
-            .select({ id: sessions.id, orgId: sessions.orgId })
-            .from(sessions)
-            .where(
-              and(eq(sessions.id, parsed.sessionId), orgMemberPredicate(user.id)),
-            )
-            .limit(1)
-        )[0] ?? null;
-      if (!stillMember) {
-        const gone: IngestError = {
-          code: "SESSION_NOT_FOUND",
-          message: "No session with this id.",
-        };
-        return { ok: false as const, error: gone };
-      }
-
-      // Meter integrity at write time (QA M1): tx1's count is up to ~15s
-      // stale (the model call runs outside any transaction), so N concurrent
-      // uploads that all passed tx1 could each append a usage row. Serialize
-      // per user with a transaction-scoped advisory lock, re-count, and
-      // refuse when over — the extraction is DISCARDED (no draft row, no
-      // usage row: this success is never stored, so meter-on-success stays
-      // exact and the monthly cap is hard). Unlimited callers (admin, null
-      // allowance) skip the check entirely.
-      const allowance = target.entitlement.ocrAllowance;
-      const windowStart = target.entitlement.ocrWindowStart;
-      if (allowance !== null && windowStart !== null) {
-        await userDb.execute(
-          sql`select pg_advisory_xact_lock(hashtextextended(${user.id}, 0))`,
-        );
-        const used = await countUserOcrSince(userDb, user.id, windowStart);
-        if (used >= allowance) {
-          return { ok: false as const, overQuota: true as const, error: null };
-        }
-      }
-
-      const done = await persistDraftMatch(userDb, targetOk, extraction);
-      // Usage is recorded only after a successful ingest.
-      if (done.ok) {
-        await recordUsage(userDb, stillMember.orgId, user.id);
-      }
-      return done;
-    });
-
-    if (ingest.ok) {
-      return noStore(ingest, { status: 200 });
-    }
-    if ("overQuota" in ingest) {
-      // Same envelope as the tx1 gate (QA M1): the race loser gets the
-      // quota 409, never a silent overage.
-      return noStore(
-        {
-          ok: false as const,
-          error: {
-            code: "QUOTA_EXCEEDED",
-            message:
-              "You've used every AI scan in your current plan period. Contact us to renew or upgrade.",
-            quota: "monthly_ocr_calls",
+    try {
+      const { jobId, position } = getOcrQueue().enqueue({
+        userId: user.id,
+        orgId: targetOk.session.orgId,
+        imageBytes,
+        payload: {
+          userId: user.id,
+          matchNo: parsed.matchNo,
+          images: parsed.images,
+          target: targetOk,
+          entitlement: target.entitlement,
+        } satisfies OcrJobPayload,
+      });
+      return noStore({ ok: true, jobId, position }, { status: 202 });
+    } catch (err) {
+      if (err instanceof QueueBusyError) {
+        return noStore(
+          {
+            ok: false as const,
+            error: {
+              code: "QUEUE_BUSY",
+              message: "OCR queue is busy — retry shortly.",
+            },
           },
-        },
-        { status: 409 },
-      );
+          { status: 503 },
+        );
+      }
+      throw err;
     }
-    const { error } = ingest;
-    const body: Record<string, unknown> = {
-      code: error.code,
-      message: error.message,
-    };
-    if (error.matchId !== undefined) body.matchId = error.matchId;
-    if (error.failure !== undefined) body.failure = error.failure;
-    return noStore({ ok: false, error: body }, { status: STATUS_BY_CODE[error.code] });
   } catch (err) {
     // Catch-all: detail goes to the server log only, never the client.
     console.error("POST /api/ocr: unexpected failure", err);

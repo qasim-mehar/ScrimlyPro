@@ -380,7 +380,8 @@ describe("generateSquads", () => {
 
       await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
         code: "MODEL_FAILED",
-        detail: message,
+        // B13 also covers fail-fast errors: model + status class + message.
+        detail: `all models unavailable [model-a: ${status} ${message}]`,
       });
       expect(callModel).toHaveBeenCalledTimes(1);
     },
@@ -412,7 +413,7 @@ describe("generateSquads", () => {
 
     await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
       code: "MODEL_FAILED",
-      detail: message,
+      detail: expect.stringContaining(`model-a: `),
     });
     expect(callModel).toHaveBeenCalledTimes(1);
   });
@@ -425,7 +426,7 @@ describe("generateSquads", () => {
 
     await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
       code: "MODEL_FAILED",
-      detail: "unauthorized",
+      detail: "all models unavailable [model-a: 401 unauthorized]",
     });
     expect(callModel).toHaveBeenCalledTimes(1);
   });
@@ -455,12 +456,12 @@ describe("generateSquads", () => {
     expect(callModel).toHaveBeenCalledTimes(1);
   });
 
-  it("every model retryable-errored → MODEL_FAILED naming the LAST tried model", async () => {
+  it("every model retryable-errored → MODEL_FAILED with a PER-MODEL status summary (B13)", async () => {
     stubModelEnv();
     const messages = [
-      "429 quota exceeded",
+      "429 RESOURCE_EXHAUSTED",
       "403 Forbidden",
-      "503 Service Unavailable",
+      "503 unhealthy",
     ];
     const callModel = vi.fn(async (model: string) => {
       const index = ["model-a", "model-b", "model-c"].indexOf(model);
@@ -469,7 +470,11 @@ describe("generateSquads", () => {
 
     await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
       code: "MODEL_FAILED",
-      detail: "all models unavailable (last tried: model-c)",
+      // Phase A's "last tried" pin is replaced: chain-wide diagnosis needs
+      // EVERY model's status class, not just the final name.
+      detail: expect.stringContaining(
+        "all models unavailable [model-a: 429 429 RESOURCE_EXHAUSTED; model-b: 403 403 Forbidden; model-c: 503 503 unhealthy]",
+      ),
     });
     expect(callModel).toHaveBeenCalledTimes(3);
     expect(mockCalls(callModel)[2][0]).toBe("model-c");
