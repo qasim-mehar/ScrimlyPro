@@ -2,7 +2,9 @@
 // eval-run.mjs). Nothing here may reimplement the prompt or the pipeline:
 // lib/gemini owns the prompt/schema/validation and this file only
 // (a) teaches plain Node to resolve the repo's "@/..." alias so the REAL
-//     production modules load unmodified (E4),
+//     production modules load unmodified (E4) — done LAZILY in
+//     ensurePipeline() so --help / usage errors work on any Node version
+//     without ever touching the pipeline or the network,
 // (b) wraps the @google/genai SDK in an instrumented callModel that mirrors
 //     lib/gemini/client.ts defaultCallModel call-for-call while recording
 //     usageMetadata + latency into a side-channel the scripts aggregate,
@@ -10,10 +12,13 @@
 //
 // Node support: the pipeline modules are plain .ts loaded via Node's native
 // type stripping — Node ≥ 22.18 (recommended; stripping on by default),
-// 22.6–22.17 with --experimental-strip-types. The "@/..." alias uses
+// 22.10–22.17 with --experimental-strip-types. The "@/..." alias uses
 // module.registerHooks (≥ 22.15) with a module.register() loader-thread
-// fallback (≥ 22.6) so both bands work; anything older is refused with
-// instructions instead of a cryptic SyntaxError.
+// fallback (≥ 22.10) so both bands work; anything older is refused with
+// instructions instead of a cryptic SyntaxError — but only once a real run
+// starts (ensurePipeline), never on the --help path. (The detection uses
+// process.features.typescript, which exists from 22.10 on — 22.6–22.9 can't
+// be detected reliably, so they are refused even with the flag.)
 //
 // Law: never log or persist raw image bytes; reports carry counts and names
 // ONLY from label comparisons. GEMINI_API_KEY is read, never printed.
@@ -35,50 +40,72 @@ const IMAGE_MIME_BY_EXT = new Map([
 ]);
 
 // ---------------------------------------------------------------------------
-// "@/..." alias resolution. ESM resolves a module's static imports before any
-// of its code runs, so the hook must be registered before the dynamic imports
-// below — that is why lib/gemini is imported with await import() here.
+// "@/..." alias resolution + production module loading — LAZY (see header).
+// ensurePipeline() refuses unsupported Node versions, registers the alias
+// hook, then dynamic-imports the REAL lib/gemini + lib/eval modules through
+// it, all on first use. The scripts call it only after --help/usage errors
+// have been handled, so `--help` works everywhere with zero side effects.
+// The promise is cached: repeat calls (per-match runs, every callModel
+// invocation) reuse the same loaded modules.
 // ---------------------------------------------------------------------------
-const moduleApi = await import("node:module");
+let pipelinePromise = null;
 
-function refuseNode(reason) {
-  console.error(
-    `REFUSING: ${reason}\n` +
-      `The eval scripts load the TypeScript pipeline with Node's native type\n` +
-      `stripping, which needs Node >= 22.18 (or 22.6-22.17 with\n` +
-      `--experimental-strip-types). Found Node ${process.versions.node}.\n` +
-      `Switch Node (e.g. "nvm use <version>") and rerun.`,
-  );
-  process.exit(1);
+export function ensurePipeline() {
+  if (!pipelinePromise) {
+    pipelinePromise = loadPipeline().catch((err) => {
+      pipelinePromise = null; // don't cache failures — rerun must retry cleanly
+      throw err;
+    });
+  }
+  return pipelinePromise;
 }
 
-if (!process.features.typescript) {
-  refuseNode("this Node cannot load .ts modules directly");
+async function loadPipeline() {
+  const moduleApi = await import("node:module");
+
+  function refuseNode(reason) {
+    console.error(
+      `REFUSING: ${reason}\n` +
+        `The eval scripts load the TypeScript pipeline with Node's native type\n` +
+        `stripping, which needs Node >= 22.18 (or 22.10-22.17 with\n` +
+        `--experimental-strip-types). Found Node ${process.versions.node}.\n` +
+        `Switch Node (e.g. "nvm use <version>") and rerun.`,
+    );
+    process.exit(1);
+  }
+
+  if (!process.features.typescript) {
+    refuseNode("this Node cannot load .ts modules directly");
+  }
+
+  const { createResolveHook } = await import("./eval-alias-hook.mjs");
+  if (typeof moduleApi.registerHooks === "function") {
+    moduleApi.registerHooks({
+      resolve: createResolveHook({ repoRoot: REPO_ROOT, explicitFormat: true }),
+    });
+  } else if (typeof moduleApi.register === "function") {
+    // Loader-thread fallback for Node 22.10-22.14 (registerHooks is 22.15+;
+    // process.features.typescript exists from 22.10, so older never gets here).
+    moduleApi.register(
+      new URL("./eval-alias-hook.mjs", import.meta.url),
+      import.meta.url,
+      { data: { repoRoot: REPO_ROOT } },
+    );
+  } else {
+    refuseNode("this Node has no module.registerHooks or module.register");
+  }
+
+  // Production modules (resolve through the hook above, unmodified). ESM
+  // resolves a module's static imports before any of its code runs, so the
+  // hook must be registered before these dynamic imports — same reason the
+  // original version imported lib/gemini with await import().
+  const { parseMatchSquads } = await import("@/lib/gemini/parse");
+  const { GeminiError, RESPONSE_SCHEMA } = await import("@/lib/gemini/client");
+  const { validateSquads } = await import("@/lib/gemini/validate");
+  const { scoreExtraction, pairNames } = await import("@/lib/eval/score");
+
+  return { parseMatchSquads, GeminiError, RESPONSE_SCHEMA, validateSquads, scoreExtraction, pairNames };
 }
-
-const { createResolveHook } = await import("./eval-alias-hook.mjs");
-if (typeof moduleApi.registerHooks === "function") {
-  moduleApi.registerHooks({
-    resolve: createResolveHook({ repoRoot: REPO_ROOT, explicitFormat: true }),
-  });
-} else if (typeof moduleApi.register === "function") {
-  // Loader-thread fallback for Node 22.6-22.14 (registerHooks is 22.15+).
-  moduleApi.register(
-    new URL("./eval-alias-hook.mjs", import.meta.url),
-    import.meta.url,
-    { data: { repoRoot: REPO_ROOT } },
-  );
-} else {
-  refuseNode("this Node has no module.registerHooks or module.register");
-}
-
-// ---- production modules (resolve through the hook above, unmodified) ----
-const { parseMatchSquads } = await import("@/lib/gemini/parse");
-const { GeminiError, RESPONSE_SCHEMA } = await import("@/lib/gemini/client");
-const { validateSquads } = await import("@/lib/gemini/validate");
-const { scoreExtraction, pairNames } = await import("@/lib/eval/score");
-
-export { parseMatchSquads, GeminiError, RESPONSE_SCHEMA, validateSquads, scoreExtraction, pairNames };
 
 /**
  * Per-match mismatch list for the report (names ONLY from label
@@ -87,7 +114,8 @@ export { parseMatchSquads, GeminiError, RESPONSE_SCHEMA, validateSquads, scoreEx
  * drift from scoreExtraction's semantics. Verdicts other than "exact" are
  * listed; "exact" is omitted.
  */
-export function collectNameMismatches(actual, expected) {
+export async function collectNameMismatches(actual, expected) {
+  const { pairNames } = await ensurePipeline();
   const actualByPlacement = new Map();
   for (const squad of Array.isArray(actual) ? actual : []) {
     if (squad && typeof squad.placement === "number") {
@@ -126,6 +154,7 @@ export function createInstrumentedCallModel() {
   const calls = [];
 
   const callModel = async (model, parts) => {
+    const { GeminiError, RESPONSE_SCHEMA } = await ensurePipeline();
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new GeminiError("GEMINI_NO_KEY");
     const { GoogleGenAI } = await import("@google/genai");

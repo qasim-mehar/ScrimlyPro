@@ -50,7 +50,9 @@ export function createResolveHook({ repoRoot, explicitFormat }) {
   return resolveWithRoot(repoRoot, explicitFormat);
 }
 
-// ---- module.register() thread entry (Node 20.6–22.14) ----
+// ---- module.register() thread entry (Node 22.10–22.14; registerHooks is
+// 22.15+ and process.features.typescript only exists from 22.10, so the eval
+// scripts only ever reach this path on that band) ----
 let threadRepoRoot = null;
 
 export function initialize(arg) {

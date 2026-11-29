@@ -75,6 +75,14 @@ describe("classifyNamePair", () => {
     expect(classifyNamePair("A😀B", "A😂B")).toBe("symbol");
   });
 
+  it("compares per code point, not per UTF-16 unit (surrogate pairs)", () => {
+    // 😀 = U+1F600 spans two UTF-16 units while • = U+2022 is one: a UTF-16
+    // implementation would see a unit-length mismatch and report "different".
+    // The character-for-character law compares code points, so this is a
+    // single non-alphanumeric swap → "symbol".
+    expect(classifyNamePair("A😀B", "A•B")).toBe("symbol");
+  });
+
   it("treats symbol→letter swaps and letter changes as different names", () => {
     // × (symbol) → x (letter): name content changed, not a near miss
     expect(classifyNamePair("TFxMAₛOOR", "TF×MAₛOOR")).toBe("different");

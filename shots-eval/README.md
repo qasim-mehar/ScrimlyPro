@@ -77,6 +77,7 @@ No default model may change based on anything but a passing grade here.
 
 ## Requirements
 
-Node ≥ 22.18 (native TypeScript loading; on 22.6–22.17 pass
+Node ≥ 22.18 (native TypeScript loading; on 22.10–22.17 pass
 `--experimental-strip-types`). The scripts refuse older Node versions with
-instructions instead of a cryptic SyntaxError.
+instructions instead of a cryptic SyntaxError — but only when a real run
+starts; `--help` works on any Node version (no key, no network).

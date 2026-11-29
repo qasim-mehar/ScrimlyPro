@@ -16,11 +16,10 @@ import {
   EvalUsageError,
   assertSafeMatchId,
   createInstrumentedCallModel,
+  ensurePipeline,
   loadScreens,
   matchDir,
   parseArgs,
-  parseMatchSquads,
-  GeminiError,
   resolveTeamCount,
   requireApiKeyOrExit,
   sumCalls,
@@ -65,12 +64,26 @@ async function main() {
   assertSafeMatchId(matchId);
   requireApiKeyOrExit("scripts/eval-draft-labels.mjs");
 
+  // Drafts are supposed to reflect PRODUCTION behavior. The script itself
+  // never sets GEMINI_MODEL, but an ambient value (env or --env-file) would
+  // silently pick the chain — surface that loudly instead of hiding it.
+  if (process.env.GEMINI_MODEL) {
+    console.error(
+      `note: ambient GEMINI_MODEL=${process.env.GEMINI_MODEL} — these drafts will use that chain, ` +
+        `not the repo default. Unset it for true production behavior.`,
+    );
+  }
+
   const teamCount = resolveTeamCount(matchId, flags.teams);
   if (teamCount === null) {
     throw new EvalUsageError(
       `no teamCount for "${matchId}". Add shots-eval/${matchId}/match.json with {"teamCount":N} or pass --teams N — the prompt and V1 validation are squad-count driven`,
     );
   }
+
+  // Real run: only now load the pipeline (Node-version gate + lib/gemini).
+  // --help and usage errors above never get here, so they work on any Node.
+  const { parseMatchSquads } = await ensurePipeline();
 
   const images = loadScreens(matchId);
   const { callModel, calls } = createInstrumentedCallModel();
@@ -121,7 +134,9 @@ try {
   if (err instanceof EvalUsageError) {
     console.error(`error: ${err.message}\n\n${USAGE}`);
     process.exitCode = 1;
-  } else if (err instanceof GeminiError) {
+  } else if (err?.name === "GeminiError") {
+    // Checked by name, not instanceof: the class lives behind ensurePipeline()
+    // and usage errors can surface before it loads.
     console.error(`pipeline failed: ${err.code}${err.detail ? `: ${err.detail}` : ""}`);
     if (err.failure) console.error(JSON.stringify(err.failure));
     console.error("No draft was written. Check the screenshots (count/legibility) and teamCount, then rerun.");

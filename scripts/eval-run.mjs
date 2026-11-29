@@ -16,24 +16,21 @@ import path from "node:path";
 
 import {
   EvalUsageError,
-  GeminiError,
   REPO_ROOT,
   assertSafeMatchId,
   collectNameMismatches,
   createInstrumentedCallModel,
+  ensurePipeline,
   listMatchIds,
   listScreenFiles,
   loadLabels,
   loadScreens,
   parseArgs,
-  parseMatchSquads,
   pct,
   requireApiKeyOrExit,
   resolveTeamCount,
-  scoreExtraction,
   squadsOf,
   sumCalls,
-  validateSquads,
   writeJson,
   reportFilePath,
 } from "./eval-shared.mjs";
@@ -110,7 +107,7 @@ function totalsLine(label, totals) {
   ];
 }
 
-async function runMatch(matchId, flags) {
+async function runMatch(matchId, flags, pipeline) {
   const started = performance.now();
   let calls = [];
   try {
@@ -130,14 +127,14 @@ async function runMatch(matchId, flags) {
 
     const instrumented = createInstrumentedCallModel();
     calls = instrumented.calls;
-    const result = await parseMatchSquads(loadScreens(matchId), teamCount, {
+    const result = await pipeline.parseMatchSquads(loadScreens(matchId), teamCount, {
       callModel: instrumented.callModel,
     });
     const wallMs = Math.round(performance.now() - started);
     // The pipeline only returns on V1–V3 success; re-running the validator
     // here records that fact (and the soft V4 warning) in the report.
-    const validation = validateSquads(result.squads, teamCount);
-    const score = scoreExtraction(result.squads, expectedSquads);
+    const validation = pipeline.validateSquads(result.squads, teamCount);
+    const score = pipeline.scoreExtraction(result.squads, expectedSquads);
     return {
       matchId,
       ok: true,
@@ -147,7 +144,7 @@ async function runMatch(matchId, flags) {
       result,
       validation,
       score,
-      nameMismatches: collectNameMismatches(result.squads, expectedSquads),
+      nameMismatches: await collectNameMismatches(result.squads, expectedSquads),
       calls,
       usage: sumCalls(calls),
       wallMs,
@@ -161,8 +158,9 @@ async function runMatch(matchId, flags) {
     // detail embeds the model's own extraction (validate's failureReason
     // quotes model-read player names), so the report keeps the code only;
     // the full detail stays console-only.
-    const error = err instanceof GeminiError ? err.code : String(err?.message ?? err);
-    const errorDetail = err instanceof GeminiError ? `${err.code}${err.detail ? ": " + err.detail : ""}` : error;
+    const isGeminiError = err instanceof pipeline.GeminiError;
+    const error = isGeminiError ? err.code : String(err?.message ?? err);
+    const errorDetail = isGeminiError ? `${err.code}${err.detail ? ": " + err.detail : ""}` : error;
     console.error(`${matchId}: FAILED — ${errorDetail}`);
     return {
       matchId,
@@ -176,7 +174,7 @@ async function runMatch(matchId, flags) {
 }
 
 async function main() {
-  const { flags } = parseArgs(process.argv.slice(2), {
+  const { flags, positionals } = parseArgs(process.argv.slice(2), {
     model: "value",
     match: "value",
     teams: "value",
@@ -185,12 +183,21 @@ async function main() {
     console.log(USAGE);
     return;
   }
+  if (positionals.length > 0) {
+    // `eval-run m01` (forgotten --match) must not silently run the whole set
+    // against the real API — same positional strictness as the draft script.
+    throw new EvalUsageError(
+      `unexpected argument "${positionals[0]}" — to run a single match, pass --match ${positionals[0]}`,
+    );
+  }
   requireApiKeyOrExit("scripts/eval-run.mjs");
 
   const chainNote =
     flags.model !== undefined
       ? `candidate model "${flags.model}" (GEMINI_MODEL set for this run only)`
-      : "default production chain (GEMINI_MODEL unset)";
+      : process.env.GEMINI_MODEL
+        ? `chain from ambient GEMINI_MODEL=${process.env.GEMINI_MODEL} (unset it for the repo default)`
+        : "default production chain (GEMINI_MODEL unset)";
   if (flags.model !== undefined) {
     process.env.GEMINI_MODEL = flags.model;
   }
@@ -212,10 +219,14 @@ async function main() {
     );
   }
 
+  // Real run: only now load the pipeline (Node-version gate + lib/gemini).
+  // --help and usage errors above never get here, so they work on any Node.
+  const pipeline = await ensurePipeline();
+
   const rows = [];
   for (const matchId of matchIds) {
     console.error(`running shots-eval/${matchId} ...`);
-    rows.push(await runMatch(matchId, flags));
+    rows.push(await runMatch(matchId, flags, pipeline));
   }
 
   const report = {
