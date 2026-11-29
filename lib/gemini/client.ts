@@ -115,16 +115,19 @@ function numericStatus(err: unknown): number | undefined {
 function isRetryableProviderError(err: unknown): boolean {
   const message = errorMessage(err);
   const timedOut = /timeout|timed\s*out|abort(?:ed)?/i.test(message);
+  // A bad-key phrase cannot be incidental: it fails fast on any status.
+  if (/api\s*key\s*(?:is\s*)?not\s*valid|invalid\s*api\s*key/i.test(message))
+    return false;
   const status = numericStatus(err);
-  // A numeric status from the SDK is authoritative over incidental numbers in
-  // its message body; 401 is always fail-fast, timeout stays retryable.
+  // A numeric status from the SDK outranks bare status-like numbers in its
+  // message body; 401 is always fail-fast, timeout stays retryable. Any other
+  // status falls through to the message match below.
   if (status !== undefined) {
     if (status === 401) return false;
     if ([403, 404, 429, 500, 502, 503, 504].includes(status) || timedOut)
       return true;
   }
-  if (/\b401\b|api\s*key\s*(?:is\s*)?not\s*valid|invalid\s*api\s*key/i.test(message))
-    return false;
+  if (/\b401\b/.test(message)) return false;
   return (
     /\b404\b|not\s*found/i.test(message) ||
     /\b403\b/.test(message) ||

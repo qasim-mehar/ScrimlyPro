@@ -226,6 +226,27 @@ describe("generateSquads", () => {
     });
   });
 
+  it.each([
+    ["non-JSON", "I could not read the screenshot"],
+    ["non-array", JSON.stringify({ squads: [] })],
+  ])(
+    "%s from the fallback model → PARSE_FAILED there, no third call",
+    async (_label, text) => {
+      stubModelEnv();
+      const callModel = vi.fn(async (model: string) => {
+        if (model === "model-a") throw new Error("429 quota exceeded");
+        if (model === "model-b") return text;
+        return VALID_TEXT;
+      });
+
+      await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
+        code: "PARSE_FAILED",
+        detail: expect.stringContaining("model-b"),
+      });
+      expect(callModel).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it("404 on models 1 and 2 → falls back to model 3, called 3×", async () => {
     stubModelEnv();
     const callModel = vi.fn(async (model: string) => {
@@ -345,6 +366,26 @@ describe("generateSquads", () => {
     expect(callModel).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    [400, "API key not valid. Please pass a valid API key."],
+    [429, "API key not valid"],
+    [403, "Invalid API key"],
+  ])(
+    "numeric status %s + bad-key phrase → MODEL_FAILED after exactly 1 call (fail fast)",
+    async (status, message) => {
+      stubModelEnv();
+      const callModel = vi.fn(async () => {
+        throw Object.assign(new Error(message), { status });
+      });
+
+      await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
+        code: "MODEL_FAILED",
+        detail: message,
+      });
+      expect(callModel).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("unrecognized numeric status with a timeout message → falls through", async () => {
     stubModelEnv();
     const callModel = vi.fn(async (model: string) => {
@@ -401,10 +442,10 @@ describe("generateSquads", () => {
   });
 
   it.each([
-    ["middle", "model-b", "model-c"],
-    ["last", "model-c", "model-a"],
-    ["unknown", "model-z", "model-a"],
-  ])("skipModel %s → retry chain starts on %s", async (_label, skipModel, expected) => {
+    ["model-b", "model-c"],
+    ["model-c", "model-a"],
+    ["model-z", "model-a"],
+  ])("skipModel %s → retry chain starts on %s", async (skipModel, expected) => {
     stubModelEnv();
     const callModel = vi.fn(async () => VALID_TEXT);
 
