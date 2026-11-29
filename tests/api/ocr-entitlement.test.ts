@@ -5,6 +5,7 @@ import * as schema from "@/lib/db/schema";
 import { POST } from "@/app/api/ocr/route";
 import { GET as STATUS } from "@/app/api/ocr/status/route";
 import { resetOcrQueueForTests } from "@/lib/gemini/queue";
+import { resetOcrCacheForTests } from "@/lib/ocr/cache";
 
 import { testDb } from "../helpers/pg";
 import { ensureOrg } from "../helpers/orgs";
@@ -75,10 +76,18 @@ const SESSION = "aaaaa001-0000-4000-8000-000000000001";
 // 1x1 transparent PNG.
 const PNG_B64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+// Same valid PNG header with a 2px width — a DIFFERENT cache key for tests
+// that intentionally need two live (un-cached) scans in one case.
+const PNG_ALT_BYTES = (() => {
+  const bytes = Buffer.from(PNG_B64, "base64");
+  bytes[19] = 2; // IHDR width, low byte
+  return bytes;
+})();
 
 beforeEach(async () => {
-  // Each test gets a fresh in-memory registry (no workers leak between tests).
+  // Each test gets a fresh queue AND result cache (no cross-test cache hits).
   resetOcrQueueForTests();
+  resetOcrCacheForTests();
   const t = await testDb();
   state.db = t.db;
   state.cleanup = t.cleanup;
@@ -112,11 +121,11 @@ afterAll(async () => {
   delete process.env.GEMINI_API_KEY;
 });
 
-function ocrRequest(sessionId = SESSION, matchNo = 1) {
+function ocrRequest(sessionId = SESSION, matchNo = 1, variant = 0) {
   const form = new FormData();
   form.set("sessionId", sessionId);
   form.set("matchNo", String(matchNo));
-  const bytes = Buffer.from(PNG_B64, "base64");
+  const bytes = variant === 0 ? Buffer.from(PNG_B64, "base64") : PNG_ALT_BYTES;
   form.append("images", new File([bytes], "shot.png", { type: "image/png" }));
   return POST(
     new Request("http://localhost:3054/api/ocr", {
@@ -146,8 +155,8 @@ async function waitForJob(jobId: string): Promise<Record<string, unknown>> {
   throw new Error(`job ${jobId} never settled`);
 }
 
-async function completedOcrRequest(sessionId = SESSION, matchNo = 1) {
-  const res = await ocrRequest(sessionId, matchNo);
+async function completedOcrRequest(sessionId = SESSION, matchNo = 1, variant = 0) {
+  const res = await ocrRequest(sessionId, matchNo, variant);
   expect(res.status).toBe(202);
   const body = (await res.json()) as {
     ok: boolean;
@@ -345,8 +354,9 @@ describe("POST /api/ocr — subscription entitlement gate", () => {
   });
 
   it("successful ingest appends exactly ONE usage row per success (meter-on-success, R10)", async () => {
-    await completedOcrRequest(SESSION, 1);
-    await completedOcrRequest(SESSION, 2);
+    await completedOcrRequest(SESSION, 1, 0);
+    // Different screenshot bytes → a cache miss → a second live, metered scan.
+    await completedOcrRequest(SESSION, 2, 1);
     expect(state.modelCalls).toBe(2);
     expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(2);
     expect((await state.db!.select().from(schema.usageEvents)).every((r) => r.kind === "ocr")).toBe(true);
@@ -359,5 +369,97 @@ describe("POST /api/ocr — subscription entitlement gate", () => {
     // The gate DID pass (trial, count 0) and the model never ran for the
     // failed guard — the ingest-state guard precedes the model call.
     expect(state.modelCalls).toBe(0);
+  });
+});
+
+describe("POST /api/ocr — Phase C result cache", () => {
+  it("identical re-upload → 200 model:cache, no new model call, no usage row, draft persisted", async () => {
+    await completedOcrRequest(); // 202 → done, one metered provider call
+    expect(state.modelCalls).toBe(1);
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(1);
+
+    const res = await ocrRequest();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const body = (await res.json()) as {
+      ok: boolean;
+      matchId: string;
+      matchNo: number;
+      status: string;
+      model: string;
+      retried: boolean;
+      squads: unknown[];
+      warnings: unknown[];
+    };
+    expect(body.ok).toBe(true);
+    expect(body.status).toBe("draft");
+    expect(body.model).toBe("cache");
+    expect(body.retried).toBe(false);
+    expect(body.matchNo).toBe(1);
+    expect(typeof body.matchId).toBe("string");
+    expect(body.squads).toHaveLength(4);
+    expect(body.warnings).toEqual([]);
+
+    // Zero new tokens and zero new metering on the hit.
+    expect(state.modelCalls).toBe(1);
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(1);
+    const drafts = await state.db!.select().from(schema.matches);
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]!.status).toBe("draft");
+    expect(drafts[0]!.matchNo).toBe(1);
+  });
+
+  it("same images with a different matchNo (same teamCount) hit the cache and persist that match", async () => {
+    await completedOcrRequest(SESSION, 1);
+    const res = await ocrRequest(SESSION, 2);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { model: string; matchNo: number };
+    expect(body.model).toBe("cache");
+    expect(body.matchNo).toBe(2);
+    expect(state.modelCalls).toBe(1);
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(1);
+
+    const rows = await state.db!.select().from(schema.matches);
+    expect(rows.map((r) => r.matchNo).sort()).toEqual([1, 2]);
+    expect(rows.every((r) => r.status === "draft")).toBe(true);
+  });
+
+  it("cached images still get 403 SUBSCRIPTION_REQUIRED for a free caller (guards before cache)", async () => {
+    await completedOcrRequest(); // cache is warm
+    const now = new Date();
+    await insertSubscription({
+      userId: MEMBER,
+      status: "revoked",
+      periodStartedAt: new Date(now.getTime() - 10 * 86_400_000),
+      expiresAt: new Date(now.getTime() + 20 * 86_400_000),
+      ocrQuota: 500,
+    });
+
+    const res = await ocrRequest();
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("SUBSCRIPTION_REQUIRED");
+    expect(state.modelCalls).toBe(1);
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(1);
+  });
+
+  it("cached images still get 409 QUOTA_EXCEEDED for an over-quota caller", async () => {
+    await completedOcrRequest(); // cache is warm
+    const orgId = await orgIdFor();
+    const monthStart = new Date();
+    monthStart.setUTCDate(1);
+    monthStart.setUTCHours(0, 0, 0, 0);
+    await insertUsage(MEMBER, orgId, monthStart, 500);
+
+    const res = await ocrRequest();
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as {
+      error: { code: string; quota: string };
+    };
+    expect(body.error.code).toBe("QUOTA_EXCEEDED");
+    expect(body.error.quota).toBe("monthly_ocr_calls");
+    expect(state.modelCalls).toBe(1);
+    // The blocked cache attempt wrote no usage row of its own.
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(501);
   });
 });

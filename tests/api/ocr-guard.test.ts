@@ -5,6 +5,7 @@ import * as schema from "@/lib/db/schema";
 import { POST } from "@/app/api/ocr/route";
 import { GET as STATUS } from "@/app/api/ocr/status/route";
 import { resetOcrQueueForTests } from "@/lib/gemini/queue";
+import { resetOcrCacheForTests } from "@/lib/ocr/cache";
 
 import { testDb } from "../helpers/pg";
 import { ensureOrg } from "../helpers/orgs";
@@ -134,6 +135,7 @@ async function settledJob(res: Response): Promise<Record<string, unknown>> {
 
 beforeEach(async () => {
   resetOcrQueueForTests();
+  resetOcrCacheForTests();
   const { db, cleanup: c } = await testDb();
   state.cleanup = c;
   state.db = db;

@@ -9,6 +9,7 @@ import {
   setOcrQueueExecutor,
   type JobExecution,
 } from "@/lib/gemini/queue";
+import { resetOcrCacheForTests } from "@/lib/ocr/cache";
 
 import { testDb } from "../helpers/pg";
 import { ensureOrg } from "../helpers/orgs";
@@ -42,9 +43,16 @@ vi.mock("@/lib/db/client", () => ({ getDb: () => state.db }));
 
 const PNG_B64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+// A distinct valid PNG header (2px wide) for tests needing a cache MISS.
+const PNG_ALT_BYTES = (() => {
+  const bytes = Buffer.from(PNG_B64, "base64");
+  bytes[19] = 2;
+  return bytes;
+})();
 
 beforeEach(async () => {
   resetOcrQueueForTests();
+  resetOcrCacheForTests();
   const t = await testDb();
   state.db = t.db;
   state.cleanup = t.cleanup;
@@ -83,11 +91,12 @@ function statusRequest(jobId: string, headers?: HeadersInit): Promise<Response> 
   );
 }
 
-async function postOcr(): Promise<string> {
+async function postOcr(alt = false): Promise<string> {
   const form = new FormData();
   form.set("sessionId", SESSION);
   form.set("matchNo", "1");
-  form.append("images", new File([Buffer.from(PNG_B64, "base64")], "shot.png", { type: "image/png" }));
+  const bytes = alt ? PNG_ALT_BYTES : Buffer.from(PNG_B64, "base64");
+  form.append("images", new File([bytes], "shot.png", { type: "image/png" }));
   const res = await POST(
     new Request("http://localhost:3054/api/ocr", {
       method: "POST",
@@ -162,9 +171,10 @@ describe("GET /api/ocr/status — state machine (B7)", () => {
     expect(typeof done.matchId).toBe("string");
     expect(done.model).toBe("sample");
 
-    // A second job with no key and no fixtures fails in the worker.
+    // A second job with no key and no fixtures fails in the worker. Different
+    // image bytes keep it a cache MISS (a hit would return 200, not a job).
     process.env.SAMPLE_OCR = "";
-    const failedId = await postOcr();
+    const failedId = await postOcr(true);
     const failed = await settled(failedId);
     expect(failed.state).toBe("failed");
     expect((failed.error as { code: string }).code).toBe("GEMINI_NO_KEY");
