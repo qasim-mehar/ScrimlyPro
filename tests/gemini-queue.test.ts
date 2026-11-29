@@ -466,6 +466,147 @@ describe("deadline (B12)", () => {
   });
 });
 
+describe("QA regressions", () => {
+  it("daily cap is not crossed by workers waking from the RPM window (QA M1)", async () => {
+    const clock = new FakeClock();
+    const seen: string[] = [];
+    const queue = createOcrQueue({
+      now: clock.now,
+      sleep: clock.sleep,
+      log: () => {},
+      transport: async (model) => {
+        seen.push(model);
+        return VALID_TEXT;
+      },
+      execute: async (ctx) => {
+        try {
+          await ctx.callModel("model-a", []);
+        } catch {
+          await ctx.callModel("model-b", []);
+        }
+        return doneExecution();
+      },
+      workers: 3,
+      rpm: [1, 100],
+      rpd: [1, 100],
+      models: ["model-a", "model-b"],
+    });
+
+    const ids = Array.from({ length: 3 }, () =>
+      queue.enqueue({ userId: "u", orgId: "o", payload: null, imageBytes: 1 }).jobId,
+    );
+    await Promise.all(ids.map((id) => queue.whenSettled(id)));
+
+    // Exactly ONE dispatch to the at-cap model, even though three workers
+    // passed the gate before the RPM window forced them to sleep.
+    expect(seen.filter((m) => m === "model-a")).toHaveLength(1);
+    expect(seen.filter((m) => m === "model-b")).toHaveLength(2);
+    queue.dispose();
+  });
+
+  it("queueWaitMs is latched at first dispatch, not inflated by backoff (QA m3)", async () => {
+    const clock = new FakeClock();
+    const rawLines: string[] = [];
+    let aFailed = false;
+    const queue = createOcrQueue({
+      now: clock.now,
+      sleep: clock.sleep,
+      log: (line) => rawLines.push(line),
+      transport: async (model) => {
+        if (model === "model-a" && !aFailed) {
+          aFailed = true;
+          throw new Error("429 RESOURCE_EXHAUSTED Retry-After: 1");
+        }
+        return VALID_TEXT;
+      },
+      execute: async (ctx) => {
+        try {
+          await ctx.callModel("model-a", []);
+        } catch {
+          await ctx.callModel("model-b", []);
+        }
+        return doneExecution();
+      },
+      workers: 1,
+      rpm: [100, 100],
+      models: ["model-a", "model-b"],
+    });
+    const { jobId } = queue.enqueue({ userId: "u", orgId: "o", payload: null, imageBytes: 1 });
+    await queue.whenSettled(jobId);
+    const waits = linesOf(rawLines)
+      .filter((l) => l.kind === "ocr_call")
+      .map((l) => l.queueWaitMs);
+    expect(waits).toHaveLength(2);
+    expect(waits[0]).toBe(waits[1]); // backoff is not "queue wait"
+    queue.dispose();
+  });
+
+  it("no GEMINI_NO_KEY failure emits no ocr_call line (QA m6)", async () => {
+    const clock = new FakeClock();
+    const rawLines: string[] = [];
+    const queue = createOcrQueue({
+      now: clock.now,
+      sleep: clock.sleep,
+      log: (line) => rawLines.push(line),
+      transport: async () => {
+        throw Object.assign(new Error("no key"), { code: "GEMINI_NO_KEY" });
+      },
+      execute: async (ctx) => {
+        await ctx.callModel("model-a", []);
+        return doneExecution();
+      },
+      workers: 1,
+    });
+    const { jobId } = queue.enqueue({ userId: "u", orgId: "o", payload: null, imageBytes: 1 });
+    await queue.whenSettled(jobId);
+    expect(linesOf(rawLines).filter((l) => l.kind === "ocr_call")).toHaveLength(0);
+    expect(linesOf(rawLines).filter((l) => l.kind === "ocr_job")).toHaveLength(1);
+    queue.dispose();
+  });
+
+  it("backoff is clamped to the remaining job budget (QA m2)", async () => {
+    const clock = new FakeClock();
+    let calls = 0;
+    const queue = createOcrQueue({
+      now: clock.now,
+      sleep: clock.sleep,
+      log: () => {},
+      transport: async () => {
+        calls += 1;
+        throw new Error("429 RESOURCE_EXHAUSTED Retry-After: 100");
+      },
+      execute: async (ctx) => {
+        try {
+          await ctx.callModel("model-a", []);
+        } catch {
+          try {
+            await ctx.callModel("model-b", []);
+          } catch {
+            return {
+              state: "failed" as const,
+              body: { ok: false, error: { code: "MODEL_FAILED" } },
+              error: { code: "MODEL_FAILED" },
+              logOutcome: "error" as const,
+              squads: null,
+              retried: false,
+            };
+          }
+        }
+        return doneExecution();
+      },
+      workers: 1,
+      timeoutMs: 1000,
+      rpm: [100, 100],
+      models: ["model-a", "model-b"],
+    });
+    const { jobId } = queue.enqueue({ userId: "u", orgId: "o", payload: null, imageBytes: 1 });
+    await queue.whenSettled(jobId);
+    expect(calls).toBe(1); // no provider call after the deadline
+    expect(clock.now() - clock.t0).toBeLessThanOrEqual(1000);
+    queue.dispose();
+  });
+});
+
 describe("log contract (B10)", () => {
   it("emits exactly the specified fields for ocr_call and ocr_job", async () => {
     const clock = new FakeClock();

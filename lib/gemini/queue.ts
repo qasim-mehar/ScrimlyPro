@@ -126,6 +126,8 @@ type Job = {
   deadlineAt: number;
   state: "queued" | "running" | "done" | "failed";
   attempts: number;
+  /** Latency from enqueue to the FIRST dispatch, reused on every attempt. */
+  firstDispatchWaitMs: number | null;
   deadlineHit: boolean;
   result: JobExecution | null;
 };
@@ -203,6 +205,14 @@ function deadlineError(): Error {
     __queueDeadline: true,
     status: 503,
   });
+}
+
+function isNoKey(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { code?: unknown }).code === "GEMINI_NO_KEY"
+  );
 }
 
 function isProviderRateLimit(err: unknown): boolean {
@@ -312,6 +322,7 @@ export class OcrQueue {
       deadlineAt: now + this.timeoutMs,
       state: "queued",
       attempts: 0,
+      firstDispatchWaitMs: null,
       deadlineHit: false,
       result: null,
     };
@@ -406,6 +417,7 @@ export class OcrQueue {
         return job;
       }
       this.userOrder.splice(i, 1);
+      this.byUser.delete(userId); // reclaim per-user bookkeeping (QA m7)
       i -= 1;
     }
     return null;
@@ -474,14 +486,21 @@ export class OcrQueue {
       }
       this.modelGate(model); // may throw a synthetic decline
       await this.acquireSlot(model);
-      // A paced wait can itself exhaust the budget — re-check before dispatch.
+      // A paced wait can itself exhaust the budget or let OTHER workers fill
+      // the daily odometer — re-check BOTH before dispatch (QA M1).
       if (this.now() >= job.deadlineAt) {
         job.deadlineHit = true;
         throw deadlineError();
       }
+      this.modelGate(model); // re-check after the await — hard cap is atomic
 
       const attempt = ++job.attempts;
-      const queueWaitMs = Math.max(0, this.now() - job.enqueuedAt);
+      // Latch once: later retries/chain fallbacks must not report backoff as
+      // "queue wait" (Phase D's parser averages this field).
+      if (job.firstDispatchWaitMs === null) {
+        job.firstDispatchWaitMs = Math.max(0, this.now() - job.enqueuedAt);
+      }
+      const queueWaitMs = job.firstDispatchWaitMs;
       const started = this.now();
       this.odometerFor(model).count += 1; // count DISPATCHED calls (B3)
 
@@ -500,12 +519,22 @@ export class OcrQueue {
         return text;
       } catch (err) {
         outcome = "provider_error";
-        this.emitCall(job, model, outcome, attempt, started, queueWaitMs, usage);
+        // No provider was contacted when the key is missing — the contract is
+        // one line PER PROVIDER CALL, so don't fabricate one (QA m6).
+        if (!isNoKey(err)) {
+          this.emitCall(job, model, outcome, attempt, started, queueWaitMs, usage);
+        }
         // Back off BEFORE the chain's next attempt; a backed-off slot sleeps,
         // it never busy-loops. Synthetic declines/deadlines are not provider
-        // signals and must not add jitter.
+        // signals and must not add jitter. Clamp to the remaining job budget
+        // so a long Retry-After cannot hold a worker past the deadline (m2).
         if (isProviderRateLimit(err)) {
-          await this.sleep(backoffMs(err, attempt, this.random));
+          const remaining = Math.max(0, job.deadlineAt - this.now());
+          await this.sleep(Math.min(backoffMs(err, attempt, this.random), remaining));
+          if (this.now() >= job.deadlineAt) {
+            job.deadlineHit = true;
+            throw deadlineError();
+          }
         }
         throw err;
       }

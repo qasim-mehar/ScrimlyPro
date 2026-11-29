@@ -84,18 +84,27 @@ export function UploadPanel({
   const [busyLabel, setBusyLabel] = useState("");
   const [dragging, setDragging] = useState(false);
   const pollAbort = useRef<AbortController | null>(null);
+  const activeJobId = useRef<string | null>(null);
 
-  // Stop polling on unmount or when the tab is hidden — no background churn
-  // (and no stale setState when the user navigates away mid-scan).
+  // Stop polling on unmount or when the tab is hidden — no background churn.
+  // Coming back to a VISIBLE tab resumes the in-flight scan instead of
+  // stranding the user into uploading (and being metered for) it twice.
   useEffect(() => {
     const onVisibility = () => {
-      if (document.hidden) pollAbort.current?.abort();
+      if (document.hidden) {
+        pollAbort.current?.abort();
+      } else if (activeJobId.current && !pollAbort.current) {
+        startPolling(activeJobId.current);
+      }
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       pollAbort.current?.abort();
     };
+    // startPolling is a component-local function with no changing captures
+    // (refs + stable setState/router); mounting it once is intentional.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (aiLocked) {
@@ -162,8 +171,24 @@ export function UploadPanel({
     addFiles(Array.from(event.dataTransfer.files));
   }
 
+  /** Abortable gap — no timers left running after unmount/hide. */
+  function pollGap(signal: AbortSignal, ms = POLL_MS): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      signal.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        { once: true },
+      );
+    });
+  }
+
   /** Poll every ~2s until the job settles. Aborts on unmount/tab-hidden. */
   async function pollJob(jobId: string, signal: AbortSignal): Promise<void> {
+    let transient = 0;
     while (!signal.aborted && !document.hidden) {
       let body: OcrStatus | null = null;
       try {
@@ -179,6 +204,19 @@ export function UploadPanel({
           });
           return;
         }
+        if (!res.ok) {
+          // 429 (shared api limiter) or 5xx is transient: back off instead of
+          // silently spinning forever with a dead busy label (QA m4).
+          if (res.status === 429 || res.status >= 500) {
+            await pollGap(signal, POLL_MS * 2);
+            continue;
+          }
+          setError({
+            code: "STATUS_FAILED",
+            message: `Couldn't check the scan status (${res.status}). Please retry.`,
+          });
+          return;
+        }
         body = (await res.json()) as OcrStatus;
       } catch (err) {
         if (signal.aborted || document.hidden) return;
@@ -186,8 +224,10 @@ export function UploadPanel({
       }
 
       if (body.state === "queued") {
+        transient = 0;
         setBusyLabel(`Scanning… position #${body.position} in queue`);
       } else if (body.state === "running") {
+        transient = 0;
         setBusyLabel("Reading screenshots…");
       } else if (body.state === "done") {
         // The draft row now exists — refresh renders the review form.
@@ -204,21 +244,48 @@ export function UploadPanel({
             "This scan was lost when the server restarted. Please upload the screenshots again.",
         });
         return;
+      } else {
+        // Unknown shape (proxy/provider error page): bounded, then surface it.
+        if (++transient > 10) {
+          setError({
+            code: "STATUS_FAILED",
+            message: "Status checks are failing. Please retry the scan.",
+          });
+          return;
+        }
       }
 
-      // Abortable 2s gap — no timers left running after unmount/hide.
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, POLL_MS);
-        signal.addEventListener(
-          "abort",
-          () => {
-            clearTimeout(timer);
-            resolve();
-          },
-          { once: true },
-        );
-      });
+      await pollGap(signal);
     }
+  }
+
+  /** Start (or resume after tab-hidden) a poll for a live job ticket. */
+  function startPolling(jobId: string, position?: number): void {
+    const controller = new AbortController();
+    pollAbort.current = controller;
+    setBusy(true);
+    setBusyLabel(
+      position === undefined
+        ? "Resuming scan…"
+        : `Scanning… position #${position} in queue`,
+    );
+    void (async () => {
+      try {
+        await pollJob(jobId, controller.signal);
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setError({
+            code: "NETWORK",
+            message: err instanceof Error ? err.message : "Status check failed.",
+          });
+        }
+      } finally {
+        if (pollAbort.current === controller) pollAbort.current = null;
+        if (activeJobId.current === jobId) activeJobId.current = null;
+        setBusy(false);
+        setBusyLabel("");
+      }
+    })();
   }
 
   async function handleParse(): Promise<void> {
@@ -229,6 +296,7 @@ export function UploadPanel({
     }
     setBusy(true);
     setError(null);
+    let deferred = false; // 202 hands the busy state to startPolling()
     try {
       const form = new FormData();
       form.set("sessionId", sessionId);
@@ -256,16 +324,9 @@ export function UploadPanel({
         | { ok: false; error: OcrError };
       if (res.ok && json.ok && "jobId" in json) {
         // 202: the ticket is in the waiting room. Watch its position tick down.
-        setBusyLabel(
-          `Scanning… position #${json.position} in queue`,
-        );
-        const controller = new AbortController();
-        pollAbort.current = controller;
-        try {
-          await pollJob(json.jobId, controller.signal);
-        } finally {
-          if (pollAbort.current === controller) pollAbort.current = null;
-        }
+        deferred = true;
+        activeJobId.current = json.jobId;
+        startPolling(json.jobId, json.position);
         return;
       }
       if (json.ok) {
@@ -283,8 +344,10 @@ export function UploadPanel({
             : "Upload failed. Check your connection and retry.",
       });
     } finally {
-      setBusy(false);
-      setBusyLabel("");
+      if (!deferred) {
+        setBusy(false);
+        setBusyLabel("");
+      }
     }
   }
 

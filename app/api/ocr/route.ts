@@ -125,6 +125,19 @@ async function executeOcrJob(ctx: ExecContext): Promise<JobExecution> {
       return { ok: false as const, error: gone };
     }
 
+    // Phase B widened the tx1→tx2 gap to the whole queue wait + ~15s model
+    // call. Re-derive the ingest target inside tx2 (RLS-scoped) so another tab
+    // confirming the match in the meantime is NOT silently reverted to draft:
+    // MATCH_CONFIRMED / SESSION_COMPLETED / matchNo guards all re-run here.
+    const freshTarget = await resolveIngestTarget(
+      userDb,
+      target.session.id,
+      matchNo,
+    );
+    if (!freshTarget.ok) {
+      return { ok: false as const, error: freshTarget.error };
+    }
+
     // Meter integrity at write time (QA M1): tx1's count is up to ~15s
     // stale (the model call runs outside any transaction), so N concurrent
     // uploads that all passed tx1 could each append a usage row. Serialize
@@ -145,7 +158,7 @@ async function executeOcrJob(ctx: ExecContext): Promise<JobExecution> {
       }
     }
 
-    const done = await persistDraftMatch(userDb, target, extraction);
+    const done = await persistDraftMatch(userDb, freshTarget, extraction);
     // Usage is recorded only after a successful ingest.
     if (done.ok) {
       await recordUsage(userDb, stillMember.orgId, userId);

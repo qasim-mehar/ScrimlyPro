@@ -380,7 +380,8 @@ describe("generateSquads", () => {
 
       await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
         code: "MODEL_FAILED",
-        detail: message,
+        // B13 also covers fail-fast errors: model + status class + message.
+        detail: `all models unavailable [model-a: ${status} ${message}]`,
       });
       expect(callModel).toHaveBeenCalledTimes(1);
     },
@@ -412,7 +413,7 @@ describe("generateSquads", () => {
 
     await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
       code: "MODEL_FAILED",
-      detail: message,
+      detail: expect.stringContaining(`model-a: `),
     });
     expect(callModel).toHaveBeenCalledTimes(1);
   });
@@ -425,7 +426,7 @@ describe("generateSquads", () => {
 
     await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
       code: "MODEL_FAILED",
-      detail: "unauthorized",
+      detail: "all models unavailable [model-a: 401 unauthorized]",
     });
     expect(callModel).toHaveBeenCalledTimes(1);
   });

@@ -217,7 +217,7 @@ export async function defaultCallModel(
   } finally {
     if (sink) {
       sink({ tokensIn, tokensOut });
-
+    }
   }
 }
 
@@ -253,7 +253,12 @@ export async function generateSquads(
         failures.push({ model, err });
         continue;
       }
-      throw new GeminiError("MODEL_FAILED", errorMessage(err));
+      // B13 applies to the fail-fast path too: name the model and its status
+      // class instead of leaking a bare provider message.
+      throw new GeminiError(
+        "MODEL_FAILED",
+        `all models unavailable [${providerSummaries([{ model, err }])}]`,
+      );
     }
     let parsed: unknown;
     try {
