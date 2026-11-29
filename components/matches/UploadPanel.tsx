@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import clsx from "clsx";
 
 import {
@@ -24,6 +24,18 @@ type QueuedFile = {
 };
 
 type OcrError = { code: string; message: string };
+
+/** Phase B: POST is a 202 ticket; the result arrives from /api/ocr/status. */
+type OcrStatus =
+  | { state: "queued"; position: number; ahead: number }
+  | { state: "running" }
+  | { state: "done"; ok: true; matchId: string }
+  | { state: "failed"; error: OcrError }
+  | { state: "lost" };
+
+type EnqueueResult = { ok: true; jobId: string; position: number };
+
+const POLL_MS = 2000;
 
 const ACCEPT = "image/jpeg,image/png";
 
@@ -71,6 +83,20 @@ export function UploadPanel({
   const [busy, setBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState("");
   const [dragging, setDragging] = useState(false);
+  const pollAbort = useRef<AbortController | null>(null);
+
+  // Stop polling on unmount or when the tab is hidden — no background churn
+  // (and no stale setState when the user navigates away mid-scan).
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) pollAbort.current?.abort();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      pollAbort.current?.abort();
+    };
+  }, []);
 
   if (aiLocked) {
     return (
@@ -136,6 +162,65 @@ export function UploadPanel({
     addFiles(Array.from(event.dataTransfer.files));
   }
 
+  /** Poll every ~2s until the job settles. Aborts on unmount/tab-hidden. */
+  async function pollJob(jobId: string, signal: AbortSignal): Promise<void> {
+    while (!signal.aborted && !document.hidden) {
+      let body: OcrStatus | null = null;
+      try {
+        const res = await fetch(
+          `/api/ocr/status?jobId=${encodeURIComponent(jobId)}`,
+          { signal, cache: "no-store" },
+        );
+        if (res.status === 404) {
+          setError({
+            code: "JOB_LOST",
+            message:
+              "This scan was lost when the server restarted. Please upload the screenshots again.",
+          });
+          return;
+        }
+        body = (await res.json()) as OcrStatus;
+      } catch (err) {
+        if (signal.aborted || document.hidden) return;
+        throw err;
+      }
+
+      if (body.state === "queued") {
+        setBusyLabel(`Scanning… position #${body.position} in queue`);
+      } else if (body.state === "running") {
+        setBusyLabel("Reading screenshots…");
+      } else if (body.state === "done") {
+        // The draft row now exists — refresh renders the review form.
+        // LOBBY_KILLS_HIGH re-derives from the squads, so it survives refresh.
+        router.refresh();
+        return;
+      } else if (body.state === "failed") {
+        setError(body.error ?? { code: "UNKNOWN", message: "Scan failed." });
+        return;
+      } else if (body.state === "lost") {
+        setError({
+          code: "JOB_LOST",
+          message:
+            "This scan was lost when the server restarted. Please upload the screenshots again.",
+        });
+        return;
+      }
+
+      // Abortable 2s gap — no timers left running after unmount/hide.
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, POLL_MS);
+        signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+          { once: true },
+        );
+      });
+    }
+  }
+
   async function handleParse(): Promise<void> {
     const problem = validateQueue(queue.map((q) => q.file));
     if (problem) {
@@ -166,11 +251,25 @@ export function UploadPanel({
       setBusyLabel(`Reading ${queue.length} screenshots…`);
       const res = await fetch("/api/ocr", { method: "POST", body: form });
       const json = (await res.json()) as
+        | EnqueueResult
         | { ok: true }
         | { ok: false; error: OcrError };
+      if (res.ok && json.ok && "jobId" in json) {
+        // 202: the ticket is in the waiting room. Watch its position tick down.
+        setBusyLabel(
+          `Scanning… position #${json.position} in queue`,
+        );
+        const controller = new AbortController();
+        pollAbort.current = controller;
+        try {
+          await pollJob(json.jobId, controller.signal);
+        } finally {
+          if (pollAbort.current === controller) pollAbort.current = null;
+        }
+        return;
+      }
       if (json.ok) {
-        // The draft row now exists — refresh renders the review form.
-        // LOBBY_KILLS_HIGH re-derives from the squads, so it survives refresh.
+        // Legacy synchronous success (pre-Queue builds) — still refresh.
         router.refresh();
         return;
       }

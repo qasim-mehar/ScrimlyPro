@@ -287,6 +287,15 @@ systemctl status scrimlypro --no-pager
 
 `enable --now` = start now **and** auto-start on reboot.
 
+> **Phase B — keep this ONE process.** The OCR waiting room (RPM windows, daily
+> odometer, job registry, position polling) is intentionally in-process. Do **not**
+> switch `ExecStart` to `pm2 cluster` or run multiple replicas: each process would
+> get its own unpaced pool and its own job registry, so a status poll could land
+> on a replica that never saw the job and the per-model limits would multiply by
+> the replica count. The systemd unit above is the supported deployment. A
+> Postgres jobs table + polling is the documented future option if replicas ever
+> become necessary.
+
 ✅ Checkpoint: `curl -s http://127.0.0.1:3000/api/health` returns `{"status":"ok",...}` even after `sudo reboot` (`/` returns 200 — the public landing page — for anonymous visitors).
 
 ---
