@@ -11,6 +11,7 @@ import { getOwnSubscription } from "@/lib/subscriptions/queries";
 import { resolveEntitlement } from "@/lib/subscriptions/entitlement";
 import { QuotaExceededError } from "@/lib/orgs/quotas";
 import { noStore } from "@/lib/http";
+import { CACHE_MODEL, ocrCache, ocrCacheKey } from "@/lib/ocr/cache";
 import { parseOcrFormData } from "@/lib/ocr/form";
 import {
   persistDraftMatch,
@@ -63,6 +64,8 @@ type OcrJobPayload = {
   images: ImageInput[];
   target: ResolvedTarget;
   entitlement: Entitlement;
+  /** Phase C: populated on a cache miss so the worker can remember its result. */
+  cacheKey: string;
 };
 
 // Register the REAL seams once per module load. The queue owns pacing/deadline
@@ -81,7 +84,7 @@ setOcrQueueExecutor(executeOcrJob);
  */
 async function executeOcrJob(ctx: ExecContext): Promise<JobExecution> {
   const payload = ctx.payload as OcrJobPayload;
-  const { userId, matchNo, images, target, entitlement } = payload;
+  const { userId, matchNo, images, target, entitlement, cacheKey } = payload;
 
   // NO transaction here: the model call touches no DB (M1 review C1).
   const extraction = await runSquadsExtraction(target.session, matchNo, images, {
@@ -167,6 +170,13 @@ async function executeOcrJob(ctx: ExecContext): Promise<JobExecution> {
   });
 
   if (ingest.ok) {
+    // Phase C: remember ONLY the parsed extraction (squads + warnings) for an
+    // identical future upload. No image bytes, no base64, no usage row here —
+    // metering already happened in tx2 above.
+    ocrCache.set(cacheKey, {
+      squads: extraction.squads,
+      warnings: extraction.warnings,
+    });
     return {
       state: "done",
       body: ingest,
@@ -344,6 +354,72 @@ export const POST = withTenantRoute(async (request, { user }) => {
     }
     const targetOk = resolved;
 
+    // Phase C — RESULT CACHE. All synchronous guards (404 → 403 → 409 →
+    // ingest state) have ALREADY run, so free, over-quota and locked callers
+    // can never reach the cache, let alone a remembered extraction. A hit
+    // returns 200 with the ingest payload directly: no job, no queue wait,
+    // no provider call, and NO usage row.
+    const cacheKey = ocrCacheKey(parsed.images, targetOk.session.teamCount);
+    const cached = ocrCache.get(cacheKey);
+    if (cached) {
+      const hit = await withUserDb({ sub: user.id }, async (userDb) => {
+        const stillMember =
+          (
+            await userDb
+              .select({ id: sessions.id, orgId: sessions.orgId })
+              .from(sessions)
+              .where(
+                and(eq(sessions.id, parsed.sessionId), orgMemberPredicate(user.id)),
+              )
+              .limit(1)
+          )[0] ?? null;
+        if (!stillMember) {
+          const gone: IngestError = {
+            code: "SESSION_NOT_FOUND",
+            message: "No session with this id.",
+          };
+          return { ok: false as const, error: gone };
+        }
+        // Same per-user serialization + target re-check as tx2: a match
+        // confirmed in another tab while this request was in flight is never
+        // silently reverted to draft by a cached read.
+        await userDb.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${user.id}, 0))`,
+        );
+        const fresh = await resolveIngestTarget(
+          userDb,
+          parsed.sessionId,
+          parsed.matchNo,
+        );
+        if (!fresh.ok) return { ok: false as const, error: fresh.error };
+        return persistDraftMatch(userDb, fresh, {
+          squads: cached.squads,
+          warnings: cached.warnings,
+          model: CACHE_MODEL,
+          retried: false,
+        });
+      });
+      if (!hit.ok) {
+        return noStore(
+          { ok: false, error: hit.error },
+          { status: STATUS_BY_CODE[hit.error.code] },
+        );
+      }
+      return noStore(
+        {
+          ok: true,
+          matchId: hit.matchId,
+          matchNo: targetOk.matchNo,
+          status: "draft",
+          model: CACHE_MODEL,
+          retried: false,
+          squads: hit.squads,
+          warnings: hit.warnings,
+        },
+        { status: 200 },
+      );
+    }
+
     // All synchronous guards passed — NOW the caller may occupy a queue slot.
     // Image bytes are estimated from the base64 payloads so the registry can
     // cap total retained bytes (40 jobs / 400MB) before holding them.
@@ -362,6 +438,7 @@ export const POST = withTenantRoute(async (request, { user }) => {
           images: parsed.images,
           target: targetOk,
           entitlement: target.entitlement,
+          cacheKey,
         } satisfies OcrJobPayload,
       });
       return noStore({ ok: true, jobId, position }, { status: 202 });
