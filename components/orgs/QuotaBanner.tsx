@@ -61,7 +61,7 @@ export function QuotaBanner({
 
       <dl className="mt-3 grid grid-cols-2 gap-2">
         <div className="rounded-dash-sm bg-dash-bg px-3 py-2.5">
-          <dt className="text-[11px] font-medium text-dash-ink3">Scrims / org</dt>
+          <dt className="text-[11px] font-medium text-dash-ink3">Scrims / month</dt>
           <dd className="mt-0.5 text-lg font-bold tabular-nums text-dash-ink">
             {maxSessions}
           </dd>

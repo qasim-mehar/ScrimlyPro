@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, gte, sql } from "drizzle-orm";
 
 import type { Db } from "@/lib/db/client";
 import { orgQuotas, sessions, usageEvents } from "@/lib/db/schema";
@@ -15,13 +15,19 @@ import { orgQuotas, sessions, usageEvents } from "@/lib/db/schema";
  * invocation is the thing being limited. The meter is per-USER (month-total
  * across all orgs); the LIMIT is read from the org that owns the resource.
  * See M2 report §6 and the 0014 hardening migration.
+ *
+ * The session cap is a CALENDAR-MONTH cap (200/month by default), mirroring
+ * the OCR meter's window: gte(createdAt, date_trunc('month', now())) on the
+ * server clock, COUNTed at check time — no aggregate columns (ERD §5).
+ * Still per-org, write-path-only; last month's sessions never count.
+ * Migration 0041 bumps only untouched 100-defaults to 200.
  */
 
 export type QuotaName = "max_sessions" | "monthly_ocr_calls";
 
 /** Pilot upgrade copy (M2 brief): friendly, non-blocking, support contact. */
 export const QUOTA_UPGRADE_COPY =
-  "You've reached this organization's scrim limit. Contact support to raise limits.";
+  "You've reached this organization's scrim limit for this month. Contact support to raise limits.";
 
 export class QuotaExceededError extends Error {
   constructor(public quota: QuotaName) {
@@ -34,7 +40,7 @@ export type OrgQuota = {
   monthlyOcrCalls: number;
 };
 
-const DEFAULTS: OrgQuota = { maxSessions: 100, monthlyOcrCalls: 300 };
+const DEFAULTS: OrgQuota = { maxSessions: 200, monthlyOcrCalls: 300 };
 
 /**
  * The org's quota row (defaults when missing — pilot quotas are uniform;
@@ -54,7 +60,7 @@ export async function getOrgQuota(db: Db, orgId: string): Promise<OrgQuota> {
   return row ?? { ...DEFAULTS };
 }
 
-/** Session-create gate: COUNT sessions for the org, reject at the limit. */
+/** Session-create gate: COUNT this calendar month's sessions for the org, reject at the limit. */
 export async function assertSessionQuota(
   db: Db,
   orgId: string,
@@ -63,7 +69,12 @@ export async function assertSessionQuota(
   const rows = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(sessions)
-    .where(eq(sessions.orgId, orgId));
+    .where(
+      and(
+        eq(sessions.orgId, orgId),
+        gte(sessions.createdAt, sql`date_trunc('month', now())`),
+      ),
+    );
   if ((rows[0]?.n ?? 0) >= quota.maxSessions) {
     throw new QuotaExceededError("max_sessions");
   }
