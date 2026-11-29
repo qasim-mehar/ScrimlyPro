@@ -4,6 +4,34 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { LogOutIcon } from "@/components/app/icons";
+import { StatusChip } from "@/components/app/ui";
+
+/**
+ * S1/D11 viewer plan as the account menu receives it (server-computed —
+ * the client never fetches entitlement state).
+ */
+export type AccountPlan = {
+  tier: "trial" | "paid" | "free" | "admin";
+  label: string;
+  /** Optional detail line (e.g. "until 12/24" or scans left). */
+  detail?: string | null;
+  /** Remaining scans this period (paid tier; null = unknown/unlimited). */
+  callsLeft?: number | null;
+};
+
+/**
+ * Neon ring styles per tier (D11): paid = neon lime glow, trial = neon cyan,
+ * free/admin = current style (no ring). STATIC box-shadow accents only — no
+ * animation, so prefers-reduced-motion is respected by construction.
+ */
+const PLAN_RING: Record<AccountPlan["tier"], string> = {
+  paid:
+    "shadow-[0_0_0_2px_var(--color-dash-neon-lime),0_0_10px_rgba(163,230,53,0.55)]",
+  trial:
+    "shadow-[0_0_0_2px_var(--color-dash-neon-cyan),0_0_10px_rgba(34,211,238,0.45)]",
+  free: "",
+  admin: "",
+};
 
 /**
  * Avatar account menu for the app shells (dashboard top bar, admin shell).
@@ -11,7 +39,14 @@ import { LogOutIcon } from "@/components/app/icons";
  * to /login. Closes on outside click and Escape, mirrors the dash-* light
  * world, and sizes its hit areas to the 40px touch floor.
  */
-export function AccountMenu({ email }: { email: string | null }) {
+export function AccountMenu({
+  email,
+  plan,
+}: {
+  email: string | null;
+  /** Optional S1 plan chip (dashboard mounts it; the admin shell does not). */
+  plan?: AccountPlan | null;
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -55,7 +90,9 @@ export function AccountMenu({ email }: { email: string | null }) {
         onClick={() => {
           setOpen((v) => !v);
         }}
-        className="flex size-10 items-center justify-center rounded-full bg-dash-ink text-sm font-bold text-white transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-dash-ink"
+        className={`flex size-10 items-center justify-center rounded-full bg-dash-ink text-sm font-bold text-white transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-dash-ink ${
+          plan ? PLAN_RING[plan.tier] : ""
+        }`}
       >
         {initial ?? (
           <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -78,6 +115,27 @@ export function AccountMenu({ email }: { email: string | null }) {
             <p className="mt-0.5 truncate text-sm font-semibold text-dash-ink">
               {email ?? "Account"}
             </p>
+            {/* S1/D11 plan chip row: server-computed, display-only. */}
+            {plan ? (
+              <div className="mt-1.5 flex items-center gap-1.5">
+                <StatusChip
+                  tone={
+                    plan.tier === "paid"
+                      ? "live"
+                      : plan.tier === "trial"
+                        ? "draft"
+                        : "neutral"
+                  }
+                >
+                  {plan.label}
+                </StatusChip>
+                {plan.detail ? (
+                  <span className="truncate text-[11px] text-dash-ink3">
+                    {plan.detail}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
           </div>
           <button
             type="button"

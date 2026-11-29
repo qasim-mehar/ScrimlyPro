@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 
 import { clientIpKey } from "@/lib/auth/rate-limit";
 
@@ -36,8 +36,18 @@ export type AuditEntry = {
   ipHash?: string | null;
 };
 
-export async function insertAuditRow(entry: AuditEntry): Promise<void> {
-  const db = getAdminDb();
+/**
+ * Minimal client shape so the audit insert can join the CALLER's transaction
+ * (QA m2: the admin write pipeline commits row + audit atomically). Defaults
+ * to the pooled admin client when no client is passed.
+ */
+type AuditClient = { execute: (stmt: SQL) => Promise<unknown> };
+
+export async function insertAuditRow(
+  entry: AuditEntry,
+  client?: AuditClient,
+): Promise<void> {
+  const db = client ?? getAdminDb();
   await db.execute(sql`
     insert into audit_log
       (id, actor_user_id, effective_user_id, action, target_type, target_id, metadata, ip_hash)

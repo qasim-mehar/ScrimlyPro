@@ -137,3 +137,85 @@ M1 (`m1-multitenancy-foundation`, see docs/reports/M1-implementation-report.md) 
   probes it. The one audited disable path is the user kill switch via the
   Tenants console; `/admin/flags` REFUSES `('user','disabled')` (tested) —
   an org-subject `disabled` flag would be inert until M4 wires the probe.
+
+## 8. S1 subscriptions (manual licensing — campaign S1)
+
+S1 adds one table. Every rule below is product law (owner-locked decisions
+D1–D12); the migration is `db/migrations/0040_subscriptions.sql`.
+
+```sql
+CREATE TABLE public.subscriptions (
+  user_id           uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  plan              text NOT NULL DEFAULT 'monthly_paid',
+  status            text NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked')),
+  period_started_at timestamptz NOT NULL,
+  expires_at        timestamptz NOT NULL,
+  ocr_quota         integer NOT NULL DEFAULT 500,  -- this period's TOTAL allowance (incl. carry-in)
+  credit_days       integer,                       -- frozen leftover days at revoke; restored on resume
+  credit_ocr        integer,                       -- frozen unused calls at revoke; restored on resume
+  granted_by        uuid NOT NULL,
+  note              text,
+  updated_at        timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.subscriptions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.subscriptions FORCE ROW LEVEL SECURITY;
+CREATE POLICY subscriptions_self_select ON public.subscriptions
+  FOR SELECT TO authenticated USING (user_id = auth.uid());
+CREATE INDEX subscriptions_active_expiry_idx
+  ON public.subscriptions (expires_at) WHERE status = 'active';
+```
+
+- **Renewal carry-over** (D5): continue/resume use calendar `addMonths` with
+  month-end clamping (Jan 31 → Feb 28). The clamp shifts the anchor day for
+  subsequent months (Feb 28 + 1 month = Mar 28, not Mar 31) — inherent to
+  clamping, deliberate, and pinned by tests. Continue STACKS on the row's own
+  expiry (remaining days preserved) and carries `max(0, ocr_quota − used)`
+  into the new allowance; resume-after-revoke also restores frozen
+  `credit_days`/`credit_ocr` and clears them. `continue` is defined for
+  ACTIVE rows only — a lapsed (expired) row must go through resume.
+- **Derived-status law.** `'expired'` is NEVER a stored status — it is derived
+  from `expires_at ≤ now` (`deriveSubscriptionStatus` in
+  `lib/subscriptions/entitlement.ts`). Stored statuses are exactly
+  `active | revoked` (SQL CHECK). Expiry = the user silently becomes free;
+  nothing mutates the row at expiry. The nightly cron
+  (`scripts/subscription-expiry-audit.mjs`) ONLY writes idempotent
+  `subscription.expired` audit events for the admin bell (dedup:
+  same action + target + `metadata->>'expiresAt'`); it never touches the
+  subscription rows.
+- **No aggregate columns.** `ocr_quota` is the admin-authored TOTAL allowance
+  for the current period (carry-in included); usage is always a live COUNT
+  over `usage_events` since `period_started_at` (append-only, one row per
+  successful ingest — the R10 meter-on-success law is untouched). `credit_days`
+  / `credit_ocr` are admin-authored frozen state written by revoke and cleared
+  by resume — never derived counters.
+- **RLS policy set.** Self-SELECT only (own row via `auth.uid()`); NO
+  member INSERT/UPDATE/DELETE policies (default deny). ALL writes go through
+  the service-role client in `lib/admin/subscriptions.ts`, importable ONLY
+  from `app/admin/**` / `app/api/admin/**` (the existing ESLint perimeter —
+  no new exceptions). Member surfaces read their own row via `withUserDb`
+  (`lib/subscriptions/queries.ts`).
+- **Quota supersession.** `subscriptions.ocr_quota` supersedes
+  `org_quotas.monthly_ocr_calls` for the AI OCR gate. `org_quotas` is NOT
+  dropped: `max_sessions` stays enforced on session create and
+  `monthly_ocr_calls` becomes vestigial (kept for query stability; the
+  dashboard's org quota-pressure widgets are historical context only). The
+  per-user meter is still per-USER across ALL orgs (0014 law) — the COUNT
+  window is now the subscription's `period_started_at` instead of the calendar
+  month.
+- **Entitlement precedence chain** (`resolveEntitlement`): platform-admin
+  override (D12 — unlimited AI, all graphics, no subscription row needed) →
+  paid (row `active` AND `expires_at > now`) → trial (**no subscription row**
+  AND now < `TRIAL_ENDS_AT` = `2027-01-01T00:00:00+05:00` Asia/Karachi; 500
+  successful calls per calendar month) → free (no AI at all — 403
+  `SUBSCRIPTION_REQUIRED` on `/api/ocr`; graphics limited to
+  `FREE_AESTHETIC_IDS`). A row that is NOT active-and-future — expired or
+  revoked — is a CANCEL under D4 ("silence at expiry = cancel — the user
+  becomes free"): lapsed users land in the free tier even before the trial
+  ends, never back in the trial (resume/renew restores them). Existing
+  sessions with paid aesthetics keep rendering forever (legacy-row law).
+- **One-user-one-org doctrine** (D10): every user holds exactly ONE
+  auto-created "Personal" org (`ensurePersonalOrg` remains the tenancy
+  anchor on the dashboard and `/sessions/new`). Org mutations (create org,
+  create/revoke invite, remove member) are platform-admin-only server-side;
+  member-facing org management UI is removed from navigation. Existing
+  multi-org users stay untouched; org-table RLS is unchanged.

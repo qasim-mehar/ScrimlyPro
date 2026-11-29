@@ -35,6 +35,7 @@ export default async function AdminLayout({
         users: nav.users,
         flags: nav.flags,
         activeImpersonations: nav.activeImpersonations,
+        subscriptionsExpiring: nav.subscriptionsExpiring,
       }}
       system={{ aiOn: nav.aiOn, reads7d: nav.reads7d, usersFlagged: nav.usersFlagged }}
       events={events}

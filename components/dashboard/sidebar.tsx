@@ -1,11 +1,9 @@
 import Link from "next/link";
 
-import type { ActiveOrg } from "@/lib/orgs/orgs";
 import {
   AlertIcon,
   CameraIcon,
   ChartIcon,
-  ChevronDownIcon,
   FolderIcon,
   GridIcon,
   LinkIcon,
@@ -113,19 +111,19 @@ function GroupHeader({ children }: { children: React.ReactNode }) {
 }
 
 export function Sidebar({
-  orgs,
-  activeOrg,
   counts,
   readsLeft,
+  aiLocked = false,
   className,
 }: {
-  orgs: ActiveOrg[];
-  activeOrg: ActiveOrg | null;
   counts: NavCounts;
-  /** Real OCR reads left this month (org limit − user meter); null hides
-   *  the count (quota unknown is not representable today — the org quota
-   *  row always exists — but the prop keeps the honest fallback open). */
+  /** S1 entitlement-based reads left (allowance − period usage); null for
+   *  unlimited (admin) or when AI is locked — the superseded org-quota
+   *  number is no longer displayed (QA M2). */
   readsLeft: number | null;
+  /** S1/D8: a free-tier (post-trial) viewer's AI is off — the card says so
+   *  instead of advertising a count. */
+  aiLocked?: boolean;
   /** Layout hook: "hidden lg:flex" on the page keeps it off small screens
    *  (the SidebarDrawer mounts its own copy). */
   className?: string;
@@ -146,59 +144,12 @@ export function Sidebar({
         </span>
       </div>
 
-      {/* Org switcher — reuses the explicit-org pattern (lib/dashboard/org.ts):
-          each entry links /dashboard?org=<id>; foreign ids 404 on the page. */}
-      <details className="group mt-5">
-        <summary
-          className="flex min-h-[52px] cursor-pointer list-none items-center gap-3 rounded-dash-sm bg-dash-bg p-2 [&::-webkit-details-marker]:hidden"
-          aria-label={
-            activeOrg
-              ? `Active organization ${activeOrg.name} (${activeOrg.role})`
-              : "Choose organization"
-          }
-        >
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-dash-line bg-dash-surface text-dash-ink2">
-            <UsersIcon width="16" height="16" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-semibold text-dash-ink">
-              {activeOrg ? activeOrg.name : "No organization"}
-            </span>
-            <span className="block truncate text-[13px] capitalize text-dash-ink3">
-              {activeOrg ? activeOrg.role : "not a member yet"}
-            </span>
-          </span>
-          <span className="text-dash-ink3 transition-transform group-open:rotate-180">
-            <ChevronDownIcon width="16" height="16" />
-          </span>
-        </summary>
-        <div className="mt-2 rounded-dash-sm border border-dash-line bg-dash-surface p-1">
-          {orgs.map((org) => (
-            <Link
-              key={org.id}
-              href={`/dashboard?org=${org.id}`}
-              className={`flex min-h-[40px] items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm hover:bg-dash-subtle ${
-                activeOrg?.id === org.id
-                  ? "font-semibold text-dash-ink"
-                  : "text-dash-ink2"
-              }`}
-            >
-              <span className="truncate">{org.name}</span>
-              <span className="text-[11px] capitalize text-dash-ink3">
-                {org.role}
-              </span>
-            </Link>
-          ))}
-          <Link
-            href="/orgs/new"
-            className="flex min-h-[40px] items-center rounded-lg px-3 py-2 text-sm font-medium text-dash-lime-ink hover:bg-dash-subtle"
-          >
-            + New organization
-          </Link>
-        </div>
-      </details>
+      {/* S1/D10 one-user-one-org: the org switcher is GONE from member
+          navigation. Tenancy stays anchored to the automatic Personal org
+          (ensurePersonalOrg on the dashboard / /sessions/new); /orgs/** is
+          a platform-admin-only surface now. */}
 
-      <nav aria-label="Dashboard" className="mt-3 flex-1 overflow-y-auto">
+      <nav aria-label="Dashboard" className="mt-5 flex-1 overflow-y-auto">
         <NavItem
           icon={<GridIcon />}
           label="Dashboard"
@@ -222,15 +173,7 @@ export function Sidebar({
           count={counts.attention}
         />
         <SoonItem icon={<SparklesIcon />} label="AI reader" />
-        {activeOrg ? (
-          <NavItem
-            icon={<UsersIcon />}
-            label="Team"
-            href={`/orgs/${activeOrg.id}`}
-          />
-        ) : (
-          <SoonItem icon={<UsersIcon />} label="Team" />
-        )}
+        <SoonItem icon={<UsersIcon />} label="Team" />
         <SoonItem icon={<ChartIcon />} label="Reports" />
         <SoonItem icon={<SettingsIcon />} label="Settings" />
       </nav>
@@ -256,7 +199,9 @@ export function Sidebar({
           </span>
         </div>
         <p className="mt-1.5 text-[13px] font-medium text-dash-lime-ink">
-          On{readsLeft !== null ? ` · ${readsLeft} reads left` : ""}
+          {aiLocked
+            ? "AI scanning is a Pro feature"
+            : `On${readsLeft !== null ? ` · ${readsLeft} reads left` : ""}`}
         </p>
       </div>
     </aside>

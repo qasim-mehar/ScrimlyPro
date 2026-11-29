@@ -22,6 +22,8 @@ type AnnouncementPreviewProps = {
   teams: ReadonlyArray<Pick<TeamRow, "id" | "name" | "logoUrl" | "slotNumber">>;
   /** Dev-fixture preset: boot the picker on a specific art-backed template. */
   initialAestheticId?: AestheticId;
+  /** S1/D8: server-computed locked skins (dimmed + PRO badge). */
+  lockedAestheticIds?: AestheticId[];
 };
 
 export function AnnouncementPreview({
@@ -30,15 +32,21 @@ export function AnnouncementPreview({
   organizer,
   teams,
   initialAestheticId,
+  lockedAestheticIds,
 }: AnnouncementPreviewProps) {
   const variant = "announcement" as const;
-  const [aestheticId, setAestheticId] = useState<AestheticId>(() =>
-    initialAestheticId ?? defaultAestheticId(variant),
-  );
   const available = selectableAestheticIds(variant);
+  const locked = new Set(lockedAestheticIds ?? []);
+  const [aestheticId, setAestheticId] = useState<AestheticId>(() => {
+    if (initialAestheticId && available.includes(initialAestheticId) && !locked.has(initialAestheticId)) {
+      return initialAestheticId;
+    }
+    // S1/D8: never boot a free viewer into a locked skin — first unlocked.
+    return available.find((id) => !locked.has(id)) ?? defaultAestheticId(variant);
+  });
   const effectiveId = available.includes(aestheticId)
     ? aestheticId
-    : available[0]!;
+    : (available.find((id) => !locked.has(id)) ?? available[0]!);
   const stageRef = useRef<HTMLDivElement | null>(null);
   // Start disabled when the first paint already needs art: GraphicCanvas only
   // reports loading from an effect, which would leave one enabled window.
@@ -55,6 +63,7 @@ export function AnnouncementPreview({
         variant={variant}
         activeId={effectiveId}
         onSelect={setAestheticId}
+        lockedIds={lockedAestheticIds}
       />
       <div className="overflow-hidden rounded-dash bg-dash-bg p-2 sm:p-3">
         <GraphicCanvas

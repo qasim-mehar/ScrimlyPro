@@ -14,6 +14,8 @@ import {
   type SessionDraft,
   type ValidationIssue,
 } from "@/lib/sessions/input";
+import { getViewerEntitlement } from "@/lib/subscriptions/queries";
+import { selectableAestheticIds } from "@/lib/graphics/availability";
 
 export type CreateSessionResult =
   | { ok: true; sessionId: string }
@@ -28,13 +30,25 @@ export type CreateSessionResult =
  * (fetchOrgRole) — request input can never set the owner or a foreign org.
  * The session-quota COUNT runs inside that same tx (cheap, no external
  * calls anywhere near it).
+ *
+ * S1/D8: the template check narrows to the caller's entitlement — a free-tier
+ * caller cannot create a session with a paid skin even by hand-crafting the
+ * POST (the wizard prop is convenience; this check is the boundary).
  */
 export async function createSessionAction(
   draft: SessionDraft,
 ): Promise<CreateSessionResult> {
   const user = await requireUser();
 
-  const issues = validateSessionDraft(draft);
+  // Entitlement-derived allowed list (server-side; trial/paid/admin = all
+  // art-backed skins, free = FREE_AESTHETIC_IDS ∩ art-backed).
+  const entitlement = await getViewerEntitlement(user);
+  const allowedTemplates =
+    entitlement && !entitlement.allGraphics
+      ? selectableAestheticIds(undefined, "free")
+      : undefined;
+
+  const issues = validateSessionDraft(draft, allowedTemplates);
   if (issues.length > 0) return { ok: false, issues };
 
   try {

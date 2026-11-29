@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 
 import { requireUser } from "@/lib/auth/action-guard";
+import { isPlatformAdmin } from "@/lib/auth/platform-role";
 import { withUserDb } from "@/lib/db/user";
 import { getActiveOrgs } from "@/lib/orgs/orgs";
 import {
@@ -22,9 +24,12 @@ const ROLE_LABEL: Record<string, string> = {
 /**
  * /orgs — the user's organizations (server-loaded under withUserDb).
  * Navigation home for the org badge in the header.
+ * S1/D10 one-user-one-org: members are redirected to /dashboard; the org
+ * module is a platform-admin testing surface now.
  */
 export default async function OrgsPage() {
   const user = await requireUser();
+  if (!(await isPlatformAdmin(user.id))) redirect("/dashboard");
   const orgs = await withUserDb({ sub: user.id }, (userDb) =>
     getActiveOrgs(userDb, user.id),
   );

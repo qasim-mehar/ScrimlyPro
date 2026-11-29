@@ -135,7 +135,23 @@ const SCHEMA = { type: "ARRAY", items: { type: "OBJECT", properties: {
 
 M1 was executed from the standalone master prompt (not a numbered chunk). See `docs/reports/M1-implementation-report.md` for the full record: commits `17dff70`→`49fd6da`+, Postgres port (§6 as-built now in ERD.md), Supabase auth (email+password, server-mediated), RLS on all 7 tables, route/action guard sweep, adversarial suites, legacy-DB migration with golden check. Conventions added: `withUserDb` for all tenant queries (eslint-enforced), `proxy.ts` (Next 16 middleware rename), architecture meta-test enforcing guards on future routes (`tests/architecture/guards.test.ts`), `verify:secrets` + `verify-auth-matrix.sh` gates. Cut-over to a hosted Supabase project: report §9.
 
-## 6. Future phases (separate plans — do not start)
+## 10. S1 — manual subscription licensing (campaign, branch `s1-subscriptions`)
+
+Admin-controlled per-user monthly licensing with a global free trial to
+2027-01-01 (Asia/Karachi), executed as one campaign of five commits:
+`S1(data)` subscriptions table (migration `0040`) + ERD §8 + the pure
+entitlement/renewal core (`lib/subscriptions/**`) → `S1(gate)` the `/api/ocr`
+entitlement probe (403 SUBSCRIPTION_REQUIRED / 409 QUOTA_EXCEEDED) + per-
+subscription quota superseding the org OCR quota + graphics PRO locking →
+`S1(admin)` the /admin/subscriptions console, tenants plan chip, expiring-soon
+card + attention modal, five new audit actions + bell humanizer → `S1(member)`
+trial banner, plan card, neon account menu, upload lock, one-user-one-org →
+`S1(ops)` the expiry-audit cron + runbook line + dev seed subscription + docs
+sync. Owner decisions D1–D12 are product law (ERD §8, README Assumptions,
+PROJECT-CONTEXT §15b). QA subagent review ran between the commits and the PR
+per the campaign's fixed work order.
+
+## 11. Future phases (separate plans — do not start)
 
 P1 Supabase + auth port (ERD §6) · P2 share links/OG · P3 entitlements + manual PK payments · P4 real template PNGs + geometry recalibration · P5 landing page (owner-coded) · P6 per-match graphic (data already supports it).
 ## 7. Wave 1 — parallel lanes + integration (COMPLETE)

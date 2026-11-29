@@ -345,6 +345,12 @@ Add:
 10 3 * * * mkdir -p /home/ubuntu/backups && BACKUP_DIR=/home/ubuntu/backups /usr/bin/node --env-file=/home/ubuntu/scrimlypro/.env.local /home/ubuntu/scrimlypro/scripts/backup-db.mjs >> /home/ubuntu/backups/backup.log 2>&1
 # 03:20 UTC daily: prune backup FOLDERS older than 14 days (keep the log)
 20 3 * * * find /home/ubuntu/backups -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +
+# 03:30 UTC daily (S1/D4): write subscription.expired audit events for
+# subscriptions whose expires_at passed. Observability only — it NEVER mutates
+# subscription rows; idempotent (dedup on action + user + metadata expiresAt);
+# exits 0 unless the DB is unreachable. Manual check:
+#   node --env-file=/home/ubuntu/scrimlypro/.env.local /home/ubuntu/scrimlypro/scripts/subscription-expiry-audit.mjs --dry-run
+30 3 * * * /usr/bin/node --env-file=/home/ubuntu/scrimlypro/.env.local /home/ubuntu/scrimlypro/scripts/subscription-expiry-audit.mjs >> /home/ubuntu/backups/subscription-expiry-audit.log 2>&1
 ```
 
 `BACKUP_DIR` tells the now cross-platform backup script where to write (it used

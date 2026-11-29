@@ -20,12 +20,11 @@ import {
   setMemberRole,
 } from "@/lib/orgs/roles";
 import {
-  assertOcrQuota,
   assertSessionQuota,
   getOrgQuota,
-  monthlyOcrCount,
   recordUsage,
 } from "@/lib/orgs/quotas";
+import { countUserOcrSince, assertEntitledOcrQuota } from "@/lib/subscriptions/quotas";
 import {
   acceptInvite,
   createInvite,
@@ -204,35 +203,44 @@ describe("orgs: quotas", () => {
     });
   });
 
-  it("OCR meter is per-USER: month-total across orgs; limit from the owning org", async () => {
-    // MEMBER belongs to OWNER's org (quota 2 for this test) AND creates their
-    // own second org — the classic multi-org evasion the per-org meter allowed.
+  it("OCR meter is per-USER across orgs and the entitlement gate rejects at the allowance (S1)", async () => {
+    // MEMBER belongs to OWNER's org AND creates their own second org — the
+    // classic multi-org evasion the old per-org meter allowed. The S1 gate
+    // counts per-USER (orgs are irrelevant to the meter) over the
+    // entitlement window.
     const orgA = await orgIdOf(OWNER);
     const orgB = await asUser(MEMBER, (userDb) =>
       createOrg(userDb, "Member Own", MEMBER),
     );
-    await db
-      .update(schema.orgQuotas)
-      .set({ monthlyOcrCalls: 2 })
-      .where(eq(schema.orgQuotas.orgId, orgA));
 
-    expect(await monthlyOcrCount(db, MEMBER)).toBe(0);
+    const windowStart = new Date("2000-01-01T00:00:00.000Z"); // everything counts
+    expect(await countUserOcrSince(db, MEMBER, windowStart)).toBe(0);
     await recordUsage(db, orgA, MEMBER);
     // One call in org A: MEMBER still under the limit, OWNER untouched.
-    await expect(assertOcrQuota(db, orgA, MEMBER)).resolves.toBeDefined();
-    await expect(assertOcrQuota(db, orgA, OWNER)).resolves.toBeDefined();
+    const trialGate = {
+      tier: "trial",
+      aiEnabled: true,
+      ocrAllowance: 2,
+      ocrWindowStart: windowStart,
+      expiringAt: null,
+      allGraphics: true,
+    } as const;
+    await expect(
+      assertEntitledOcrQuota(db, MEMBER, trialGate),
+    ).resolves.toBeUndefined();
 
     // Second call — but recorded in MEMBER's OWN org: a per-org meter would
     // leave org A's count at 1. The per-user count sees both.
     await recordUsage(db, orgB, MEMBER);
-    await expect(assertOcrQuota(db, orgA, MEMBER)).rejects.toMatchObject({
+    expect(await countUserOcrSince(db, MEMBER, windowStart)).toBe(2);
+    await expect(assertEntitledOcrQuota(db, MEMBER, trialGate)).rejects.toMatchObject({
       quota: "monthly_ocr_calls",
     });
-    // The limit is the owning org's: MEMBER's own org (default 300) still
-    // admits the same month-total against its own budget surface.
-    await expect(assertOcrQuota(db, orgB, MEMBER)).resolves.toBeDefined();
-    // Other members of org A are not charged for MEMBER's usage.
-    await expect(assertOcrQuota(db, orgA, OWNER)).resolves.toBeDefined();
+    // Other members are not charged for MEMBER's usage.
+    expect(await countUserOcrSince(db, OWNER, windowStart)).toBe(0);
+    await expect(
+      assertEntitledOcrQuota(db, OWNER, trialGate),
+    ).resolves.toBeUndefined();
   });
 });
 

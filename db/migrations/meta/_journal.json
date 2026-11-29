@@ -78,6 +78,13 @@
       "when": 1793872991574,
       "tag": "0021_teams-slot-number",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1793872991575,
+      "tag": "0040_subscriptions",
+      "breakpoints": true
     }
   ]
 }

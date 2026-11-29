@@ -107,14 +107,18 @@ describe("architecture: every request path is auth-guarded (A2)", () => {
       readFileSync(f, "utf8").includes('"use server"'),
     );
     expect(serverFiles.length).toBeGreaterThan(0);
-    const unguarded = serverFiles
-      .map(rel)
-      .filter((r) => {
-        const src = readFileSync(join(ROOT, r), "utf8");
-        // requireOrgRole/requireSessionAccess added for M2 (Lane B) —
-        // verified user + org-membership guards on server actions.
-        return !["assertSessionOwner", "requireUser", "requireOrgRole", "requireSessionAccess"].some((m) => src.includes(m));
-      });
+      const unguarded = serverFiles
+        .map(rel)
+        .filter((r) => {
+          const src = readFileSync(join(ROOT, r), "utf8");
+          // requireOrgRole/requireSessionAccess added for M2 (Lane B) —
+          // verified user + org-membership guards on server actions.
+          // S1: requireAdmin joins the list — admin server actions
+          // (app/admin/subscriptions/actions.ts) run on REAL identity, the
+          // same 404 gate the admin pages use (an additive, legitimate edit;
+          // the guard is equal-or-stronger to requireUser for these files).
+          return !["assertSessionOwner", "requireUser", "requireOrgRole", "requireSessionAccess", "requireAdmin"].some((m) => src.includes(m));
+        });
     expect(unguarded).toEqual([]);
   });
 
@@ -266,12 +270,20 @@ describe("M2 guard coverage (B stand-in, folded at WP6)", () => {
     expect(links).toMatch(/tokenHash: hashToken\(token\)/);
   });
 
-  it("OCR route: quota gate runs inside the request tx with the membership predicate", () => {
+  it("OCR route: entitlement gate runs inside the request tx with the membership predicate", () => {
     const ocr = read("app/api/ocr/route.ts");
-    expect(ocr).toContain("assertOcrQuota");
+    // S1: the OCR quota gate moved to the entitlement-driven
+    // assertEntitledOcrQuota (per-subscription allowance); the pin moved
+    // with it in the SAME commit (legitimate meta-test edit — the gate
+    // moved, the guarantee did not weaken: the probe still runs inside the
+    // request tx, after the membership predicate, before the model call).
+    expect(ocr).toContain("assertEntitledOcrQuota");
+    expect(ocr).toContain("resolveEntitlement");
     expect(ocr).toContain("recordUsage");
     expect(ocr).toContain("orgMemberPredicate");
     expect(ocr).toContain("withUserDb");
+    // The old org-quota gate must not linger anywhere on the route.
+    expect(ocr).not.toContain("assertOcrQuota(");
   });
 });
 

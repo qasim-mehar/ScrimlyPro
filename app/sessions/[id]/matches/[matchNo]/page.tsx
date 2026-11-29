@@ -8,6 +8,7 @@ import { matches, rosters, sessions, teams, type RawSquad } from "@/lib/db/schem
 import { orgMemberPredicate } from "@/lib/orgs/orgs";
 import { sanitizeSquads } from "@/lib/matches/mapping";
 import { suggestMappings } from "@/lib/matching";
+import { getViewerEntitlement } from "@/lib/subscriptions/queries";
 import { ReviewForm, type ReviewSuggestion } from "@/components/matches/ReviewForm";
 import { UploadPanel } from "@/components/matches/UploadPanel";
 
@@ -105,6 +106,10 @@ export default async function MatchPage({
     redirect(`/sessions/${sessionId}`);
   }
 
+  // S1/D8: server-computed AI lock — the drop zone is replaced (no fetch is
+  // attempted) for a free-tier viewer; /api/ocr remains the real gate.
+  const entitlement = await getViewerEntitlement(user);
+
   return (
     <main className="mx-auto w-full max-w-[920px] px-4 py-6 sm:px-6 lg:py-8">
       <PageHeader
@@ -139,7 +144,11 @@ export default async function MatchPage({
             rosters={data.rosterRows}
           />
         ) : (
-          <UploadPanel sessionId={sessionId} matchNo={matchNo} />
+          <UploadPanel
+            sessionId={sessionId}
+            matchNo={matchNo}
+            aiLocked={entitlement ? !entitlement.aiEnabled : false}
+          />
         )}
       </div>
     </main>

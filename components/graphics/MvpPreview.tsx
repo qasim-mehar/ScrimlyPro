@@ -20,6 +20,8 @@ type MvpPreviewProps = {
   subtitle: string;
   organizer?: string | null;
   entries: MvpDisplayEntry[];
+  /** S1/D8: server-computed locked skins (dimmed + PRO badge). */
+  lockedAestheticIds?: AestheticId[];
 };
 
 export function MvpPreview({
@@ -27,15 +29,18 @@ export function MvpPreview({
   subtitle,
   organizer,
   entries,
+  lockedAestheticIds,
 }: MvpPreviewProps) {
   const variant = "mvp" as const;
-  const [aestheticId, setAestheticId] = useState<AestheticId>(() =>
-    defaultAestheticId(variant),
-  );
   const available = selectableAestheticIds(variant);
+  const locked = new Set(lockedAestheticIds ?? []);
+  const [aestheticId, setAestheticId] = useState<AestheticId>(() =>
+    // S1/D8: never boot a free viewer into a locked skin — first unlocked.
+    available.find((id) => !locked.has(id)) ?? defaultAestheticId(variant),
+  );
   const effectiveId = available.includes(aestheticId)
     ? aestheticId
-    : available[0]!;
+    : (available.find((id) => !locked.has(id)) ?? available[0]!);
   const stageRef = useRef<HTMLDivElement | null>(null);
   // Start disabled when the first paint already needs art: GraphicCanvas only
   // reports loading from an effect, which would leave one enabled window.
@@ -52,6 +57,7 @@ export function MvpPreview({
         variant={variant}
         activeId={effectiveId}
         onSelect={setAestheticId}
+        lockedIds={lockedAestheticIds}
       />
       <div className="overflow-hidden rounded-dash bg-dash-bg p-2 sm:p-3">
         <GraphicCanvas

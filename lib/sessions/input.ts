@@ -48,8 +48,15 @@ const LOGO_MAX_CHARS = 300_000;
 /**
  * Field-scoped validation, shared by the client wizard (live) and the
  * server action (authoritative). Empty array = valid.
+ *
+ * `allowedTemplateIds` (S1/D8) optionally narrows the selectable template
+ * set for the caller's entitlement tier; when omitted the base art-backed
+ * registry check alone applies.
  */
-export function validateSessionDraft(draft: SessionDraft): ValidationIssue[] {
+export function validateSessionDraft(
+  draft: SessionDraft,
+  allowedTemplateIds?: readonly string[],
+): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
 
   const name = draft.name.trim();
@@ -81,8 +88,21 @@ export function validateSessionDraft(draft: SessionDraft): ValidationIssue[] {
 
   // Derived from the registered art-backed aesthetics, so no second list to
   // keep in sync (and gradient-only skins are rejected on new sessions).
+  // S1/D8: `allowedTemplateIds` narrows the base set to the caller's
+  // entitlement (free tier ∩ FREE_AESTHETIC_IDS) — server-computed in the
+  // session-create action so a hand-crafted POST cannot create a session
+  // with a paid skin. The default (undefined) keeps every existing caller
+  // identical.
   if (!VALID_TEMPLATE_IDS.includes(draft.templateId)) {
     issues.push({ field: "templateId", message: "Pick one of the available aesthetics." });
+  } else if (
+    allowedTemplateIds !== undefined &&
+    !allowedTemplateIds.includes(draft.templateId)
+  ) {
+    issues.push({
+      field: "templateId",
+      message: "That aesthetic is a Pro feature — pick one of the free ones.",
+    });
   }
 
   // Org context: format-checked here; MEMBERSHIP is verified inside the
