@@ -370,6 +370,37 @@ deletes whole timestamped backup folders, not the log file.
 
 ✅ Checkpoint after the first night: `find ~/backups -name db.dump` shows a dump and `~/backups/<stamp>/manifest.json` exists; Supabase dashboard shows the project **Active**. Note the dump covers the `public` schema only — `auth.users` and Storage are **not** included (see the backup-boundary note in `docs/deploy/cut-over.md`), so a restore requires users to re-sign-up/reset.
 
+### 8.1 OCR daily report (Phase D)
+
+Every provider call and OCR job writes one anonymous JSON line to stdout → journald (unit `scrimlypro`). `scripts/ocr-report.mjs` reads those lines and prints one screen: model calls / outcomes / retry rate / tokens / latency p95, per-org scans and failures, plus global validation and queue stats. The parser whitelists the frozen v1 fields — ids, counts, tokens, latencies only; **never** names, image data, or prompt text.
+
+```bash
+cd /home/ubuntu/scrimlypro
+node scripts/ocr-report.mjs                                   # last 24h (default)
+node scripts/ocr-report.mjs --since 7d                        # last week
+node scripts/ocr-report.mjs --since 2026-11-29T00:00:00.000Z --json > /tmp/ocr.json
+node scripts/ocr-report.mjs --unit scrimlypro-staging         # other systemd unit
+node scripts/ocr-report.mjs --file /tmp/ocr-lines.txt         # ad-hoc plain text lines
+```
+
+Sample output:
+
+```text
+OCR telemetry — window 24h (2026-11-29T09:58:10.000Z → 2026-11-29T10:00:05.000Z)
+parsed 5 line(s), skipped 0  |  calls 3  jobs 2
+
+MODEL                                CALLS    OK   ERR   PARSE    RETRY     TOK_IN    TOK_OUT    AVG_IN   AVG_OUT    LAT_AVG    LAT_P95
+gemini-3.1-flash-lite                    3     2     1       0    33.3%      17223       3100      5741    1033.3    31110ms    55890ms
+
+ORG                                       SCANS   FAILED
+a1b2c3d4                                      1        0
+e5f6a7b8                                      0        1
+
+GLOBAL  validation_failed 50% (1/2)  |  quota_discarded 0  |  queue_wait 65ms avg / 112.5ms p95
+```
+
+`--json` prints the same aggregates for dashboards. Non-JSON / non-contract lines are skipped silently and counted in the header. Node ≥ 22.18 loads the TypeScript core directly; 22.6–22.17 are re-executed with `--experimental-strip-types` automatically (harmless stderr warnings). No extra packages are installed.
+
 ---
 
 ## 9. Phase 8 — Redeploying updates
