@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import { GoogleGenAI, type Part } from "@google/genai";
 
 import type { RawSquad } from "@/lib/db/schema";
@@ -7,6 +9,20 @@ export type ImageInput = {
   mimeType: "image/jpeg" | "image/png";
   dataBase64: string;
 };
+
+/**
+ * Phase B (B10): per-call token usage side-channel. CallModel stays
+ * `Promise<string>` (tests and lib/ocr/ingest.ts are unchanged) — the queue
+ * installs a sink around each transport call and reads tokensIn/tokensOut from
+ * it. AsyncLocalStorage keeps concurrent workers' sinks separate.
+ */
+export type ModelUsage = { tokensIn: number | null; tokensOut: number | null };
+type UsageSink = (usage: ModelUsage) => void;
+const usageSinks = new AsyncLocalStorage<UsageSink>();
+
+export function runWithUsageSink<T>(sink: UsageSink, fn: () => Promise<T>): Promise<T> {
+  return usageSinks.run(sink, fn);
+}
 
 /** Injectable transport — tests pass fakes; default uses @google/genai. */
 export type CallModel = (
@@ -97,6 +113,35 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/**
+ * B13: Phase A discarded provider messages and reported only the last model,
+ * so chain-wide 403 vs 429 was undiagnosable. Summarize EVERY model as
+ * `model: STATUS first-120-chars` — status class + a bounded message slice.
+ * Provider messages never contain image data (the transport only sees base64
+ * payloads; the SDK error message is status/quota text).
+ */
+function statusClass(err: unknown): string {
+  const numeric = numericStatus(err);
+  if (numeric !== undefined) return String(numeric);
+  const message = errorMessage(err);
+  const match = message.match(/\b(401|403|404|429|500|502|503|504)\b/);
+  if (match) return match[1]!;
+  if (/RESOURCE_EXHAUSTED|quota/i.test(message)) return "429";
+  if (/timeout|timed\s*out|abort/i.test(message)) return "TIMEOUT";
+  return "UNKNOWN";
+}
+
+function providerSummaries(
+  failures: Array<{ model: string; err: unknown }>,
+): string {
+  return failures
+    .map(
+      ({ model, err }) =>
+        `${model}: ${statusClass(err)} ${errorMessage(err).slice(0, 120)}`,
+    )
+    .join("; ");
+}
+
 function numericStatus(err: unknown): number | undefined {
   if (typeof err !== "object" || err === null) return undefined;
   const { status, code } = err as { status?: unknown; code?: unknown };
@@ -137,7 +182,7 @@ function isRetryableProviderError(err: unknown): boolean {
   );
 }
 
-async function defaultCallModel(
+export async function defaultCallModel(
   model: string,
   parts: Array<Record<string, unknown>>,
 ): Promise<string> {
@@ -145,15 +190,35 @@ async function defaultCallModel(
   if (!apiKey) throw new GeminiError("GEMINI_NO_KEY");
   // 60s timeout via the SDK's httpOptions (supported in @google/genai 2.21).
   const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: TIMEOUT_MS } });
-  const response = await ai.models.generateContent({
-    model,
-    contents: [{ role: "user", parts: parts as unknown as Part[] }],
-    config: {
-      responseMimeType: "application/json",
-      responseSchema: RESPONSE_SCHEMA,
-    },
-  });
-  return response.text ?? "";
+  // Phase B (B10) installs a per-call sink and owns the FULL ocr_call line
+  // (org/user/job/queue/attempt). Without a sink (direct generateSquads calls,
+  // e.g. Phase D's D5 suite) keep the minimal v1 fallback line so the parser
+  // still sees a contract-valid record. Never log names/prompts/image data.
+  const sink = usageSinks.getStore();
+  const started = Date.now();
+  let outcome: "ok" | "provider_error" = "ok";
+  let tokensIn: number | null = null;
+  let tokensOut: number | null = null;
+  try {
+    const response = await ai.models.generateContent({
+      model,
+      contents: [{ role: "user", parts: parts as unknown as Part[] }],
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: RESPONSE_SCHEMA,
+      },
+    });
+    tokensIn = response.usageMetadata?.promptTokenCount ?? null;
+    tokensOut = response.usageMetadata?.candidatesTokenCount ?? null;
+    return response.text ?? "";
+  } catch (err) {
+    outcome = "provider_error";
+    throw err;
+  } finally {
+    if (sink) {
+      sink({ tokensIn, tokensOut });
+
+  }
 }
 
 export async function generateSquads(
@@ -177,13 +242,17 @@ export async function generateSquads(
   ];
 
   const chain = modelChain(opts?.skipModel);
+  const failures: Array<{ model: string; err: unknown }> = [];
   for (const model of chain) {
     let text: string;
     try {
       text = await callModel(model, parts);
     } catch (err) {
       if (err instanceof GeminiError) throw err;
-      if (isRetryableProviderError(err)) continue;
+      if (isRetryableProviderError(err)) {
+        failures.push({ model, err });
+        continue;
+      }
       throw new GeminiError("MODEL_FAILED", errorMessage(err));
     }
     let parsed: unknown;
@@ -205,6 +274,6 @@ export async function generateSquads(
   }
   throw new GeminiError(
     "MODEL_FAILED",
-    `all models unavailable (last tried: ${chain[chain.length - 1]})`,
+    `all models unavailable [${providerSummaries(failures)}]`,
   );
 }

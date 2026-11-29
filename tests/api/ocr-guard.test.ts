@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as schema from "@/lib/db/schema";
 import { POST } from "@/app/api/ocr/route";
+import { GET as STATUS } from "@/app/api/ocr/status/route";
+import { resetOcrQueueForTests } from "@/lib/gemini/queue";
 
 import { testDb } from "../helpers/pg";
 import { ensureOrg } from "../helpers/orgs";
@@ -108,7 +110,25 @@ async function expectNoStore(res: Response) {
   expect(res.headers.get("cache-control")).toBe("no-store");
 }
 
+/** Phase B: POST is a 202 ticket; terminal results arrive via status. */
+async function settledJob(res: Response): Promise<Record<string, unknown>> {
+  expect(res.status).toBe(202);
+  const ticket = (await res.json()) as { jobId: string };
+  for (let i = 0; i < 300; i++) {
+    const status = await STATUS(
+      new Request(
+        `http://localhost:3000/api/ocr/status?jobId=${encodeURIComponent(ticket.jobId)}`,
+      ),
+    );
+    const body = (await status.json()) as Record<string, unknown>;
+    if (body.state === "done" || body.state === "failed") return body;
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("job never settled");
+}
+
 beforeEach(async () => {
+  resetOcrQueueForTests();
   const { db, cleanup: c } = await testDb();
   state.cleanup = c;
   state.db = db;
@@ -187,28 +207,26 @@ describe("POST /api/ocr guard stack", () => {
     vi.stubEnv("SAMPLE_OCR", "");
 
     // Attacker's id smuggled in the form; the owned session is still accepted
-    // and the pipeline proceeds to the (key-less) Gemini branch.
+    // and the worker's key-less Gemini branch fails the job (never 401/404).
     const res = await POST(
       post(buildForm({ userId: ATTACKER, matchNo: "1" })),
     );
-    expect(res.status).toBe(500); // GEMINI_NO_KEY — NOT 401/404
     await expectNoStore(res);
-    const body = await res.json();
-    expect(body.ok).toBe(false);
-    expect(body.error.code).toBe("GEMINI_NO_KEY");
+    const body = await settledJob(res);
+    expect(body.state).toBe("failed");
+    expect((body.error as { code: string }).code).toBe("GEMINI_NO_KEY");
   });
 
-  it("owner + SAMPLE_OCR fixture mode → 200 and the draft match row is inserted under RLS", async () => {
+  it("owner + SAMPLE_OCR fixture mode → 202/done and the draft match row is inserted under RLS", async () => {
     mockedGetAuthedUser.mockResolvedValue({ id: OWNER, email: null });
     await seedSessions();
     vi.stubEnv("GEMINI_API_KEY", "");
     vi.stubEnv("SAMPLE_OCR", "1");
 
     const res = await POST(post(buildForm({ matchNo: "1" })));
-    expect(res.status).toBe(200);
     await expectNoStore(res);
-    const body = await res.json();
-    expect(body.ok).toBe(true);
+    const body = await settledJob(res);
+    expect(body.state).toBe("done");
     expect(body.model).toBe("sample");
 
     const rows = await state

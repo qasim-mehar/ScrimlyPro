@@ -116,6 +116,7 @@ type QueueOptions = {
 };
 
 type Job = {
+  seq: number;
   jobId: string;
   userId: string;
   orgId: string;
@@ -243,6 +244,7 @@ export class OcrQueue {
   private terminalOrder: string[] = [];
   private activeCount = 0;
   private queuedBytes = 0;
+  private nextSeq = 0;
   private stopped = false;
 
   private readonly now: () => number;
@@ -300,6 +302,7 @@ export class OcrQueue {
     }
     const now = this.now();
     const job: Job = {
+      seq: this.nextSeq++,
       jobId: crypto.randomUUID(),
       userId: input.userId,
       orgId: input.orgId,
@@ -373,15 +376,20 @@ export class OcrQueue {
 
   /* ------------------------------ fairness ------------------------- */
 
+  /**
+   * Position counts EVERY job ahead of this one that has not settled yet —
+   * including jobs already handed to a worker. Showing "#1" while six scans
+   * are in flight would be a lie; the UI wants the real place in line.
+   */
   private positionOf(job: Job): number {
     let ahead = 0;
-    for (const userId of this.userOrder) {
-      const queue = this.byUser.get(userId) ?? [];
-      if (userId === job.userId) {
-        ahead += Math.max(0, queue.indexOf(job));
-        break;
+    for (const other of this.jobs.values()) {
+      if (
+        other.seq < job.seq &&
+        (other.state === "queued" || other.state === "running")
+      ) {
+        ahead += 1;
       }
-      ahead += queue.length;
     }
     return ahead;
   }

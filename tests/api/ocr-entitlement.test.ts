@@ -3,6 +3,8 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as schema from "@/lib/db/schema";
 import { POST } from "@/app/api/ocr/route";
+import { GET as STATUS } from "@/app/api/ocr/status/route";
+import { resetOcrQueueForTests } from "@/lib/gemini/queue";
 
 import { testDb } from "../helpers/pg";
 import { ensureOrg } from "../helpers/orgs";
@@ -63,6 +65,10 @@ vi.mock("@/lib/gemini/client", () => ({
   GeminiError: class GeminiError extends Error {},
   OCR_PROMPT_TEMPLATE: "",
   RESPONSE_SCHEMA: {},
+  // Phase B registers these at route-module load; the fake generateSquads
+  // above never calls the transport, but the seams must exist.
+  defaultCallModel: vi.fn(async () => ""),
+  runWithUsageSink: vi.fn(async (_sink: unknown, fn: () => Promise<string>) => fn()),
 }));
 
 const SESSION = "aaaaa001-0000-4000-8000-000000000001";
@@ -71,6 +77,8 @@ const PNG_B64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 beforeEach(async () => {
+  // Each test gets a fresh in-memory registry (no workers leak between tests).
+  resetOcrQueueForTests();
   const t = await testDb();
   state.db = t.db;
   state.cleanup = t.cleanup;
@@ -119,6 +127,41 @@ function ocrRequest(sessionId = SESSION, matchNo = 1) {
   );
 }
 
+/**
+ * Phase B: the POST returns 202 with a ticket; the terminal ingest result is
+ * delivered by GET /api/ocr/status. Poll with short real sleeps (this suite
+ * exercises DB + queue integration, not the fake-clock queue suite).
+ */
+async function waitForJob(jobId: string): Promise<Record<string, unknown>> {
+  for (let i = 0; i < 300; i++) {
+    const res = await STATUS(
+      new Request(
+        `http://localhost:3054/api/ocr/status?jobId=${encodeURIComponent(jobId)}`,
+      ),
+    );
+    const body = (await res.json()) as Record<string, unknown>;
+    if (body.state === "done" || body.state === "failed") return body;
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`job ${jobId} never settled`);
+}
+
+async function completedOcrRequest(sessionId = SESSION, matchNo = 1) {
+  const res = await ocrRequest(sessionId, matchNo);
+  expect(res.status).toBe(202);
+  const body = (await res.json()) as {
+    ok: boolean;
+    jobId: string;
+    position: number;
+  };
+  expect(body.ok).toBe(true);
+  expect(typeof body.jobId).toBe("string");
+  expect(body.position).toBeGreaterThanOrEqual(1);
+  const result = await waitForJob(body.jobId);
+  expect(result.state).toBe("done");
+  return { jobId: body.jobId, result };
+}
+
 async function insertSubscription(row: {
   userId: string;
   status: "active" | "revoked";
@@ -161,16 +204,15 @@ async function orgIdFor(): Promise<string> {
 }
 
 describe("POST /api/ocr — subscription entitlement gate", () => {
-  it("trial (no row, pre-2027): within 500 → 200 sample ingest metered, model called once", async () => {
-    const res = await ocrRequest();
-    expect(res.status).toBe(200);
+  it("trial (no row, pre-2027): 202 ticket → done with one metered ingest, model called once", async () => {
+    await completedOcrRequest();
     const rows = await state.db!.select().from(schema.usageEvents);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.userId).toBe(MEMBER);
     expect(state.modelCalls).toBe(1);
   });
 
-  it("trial at the 500 cap → 409 QUOTA_EXCEEDED envelope intact; no usage row, no model call", async () => {
+  it("trial at the 500 cap → 409 QUOTA_EXCEEDED before enqueue; no job, no usage row, no model call", async () => {
     const orgId = await orgIdFor();
     const monthStart = new Date();
     monthStart.setUTCDate(1);
@@ -191,7 +233,7 @@ describe("POST /api/ocr — subscription entitlement gate", () => {
     expect(state.modelCalls).toBe(0);
   });
 
-  it("paid within allowance → 200 and metered", async () => {
+  it("paid within allowance → 202 ticket then done, metered", async () => {
     const now = new Date();
     await insertSubscription({
       userId: MEMBER,
@@ -200,8 +242,7 @@ describe("POST /api/ocr — subscription entitlement gate", () => {
       expiresAt: new Date(now.getTime() + 30 * 86_400_000),
       ocrQuota: 3,
     });
-    const res = await ocrRequest();
-    expect(res.status).toBe(200);
+    await completedOcrRequest();
     expect(state.modelCalls).toBe(1);
     expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(1);
   });
@@ -254,8 +295,7 @@ describe("POST /api/ocr — subscription entitlement gate", () => {
     });
     // Three PRE-period reads (5 days ago — before the subscription existed).
     await insertUsage(MEMBER, orgId, new Date(now.getTime() - 5 * 86_400_000), 3);
-    const first = await ocrRequest();
-    expect(first.status).toBe(200); // pre-period usage doesn't count
+    await completedOcrRequest(); // pre-period usage doesn't count
     // Now the single period slot is consumed → 409.
     const second = await ocrRequest(SESSION, 2);
     expect(second.status).toBe(409);
@@ -265,13 +305,12 @@ describe("POST /api/ocr — subscription entitlement gate", () => {
     expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(4);
   });
 
-  it("platform-admin override → 200 unlimited, no subscription row needed (D12)", async () => {
+  it("platform-admin override → 202/done unlimited, no subscription row needed (D12)", async () => {
     state.currentUser = OWNER;
     await state.db!.execute(
       sql`update profiles set role = 'admin' where id = ${OWNER}`,
     );
-    const res = await ocrRequest();
-    expect(res.status).toBe(200);
+    await completedOcrRequest();
     expect(state.modelCalls).toBe(1);
     // Usage is still metered (analytics), but never limits an admin.
     expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(1);
@@ -306,10 +345,8 @@ describe("POST /api/ocr — subscription entitlement gate", () => {
   });
 
   it("successful ingest appends exactly ONE usage row per success (meter-on-success, R10)", async () => {
-    const res1 = await ocrRequest(SESSION, 1);
-    const res2 = await ocrRequest(SESSION, 2);
-    expect(res1.status).toBe(200);
-    expect(res2.status).toBe(200);
+    await completedOcrRequest(SESSION, 1);
+    await completedOcrRequest(SESSION, 2);
     expect(state.modelCalls).toBe(2);
     expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(2);
     expect((await state.db!.select().from(schema.usageEvents)).every((r) => r.kind === "ocr")).toBe(true);
