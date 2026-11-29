@@ -15,7 +15,7 @@ import { buttonStyles, EmptyState, StatusChip } from "@/components/app/ui";
 import { CameraIcon } from "@/components/dashboard/icons";
 import { MAX_IMAGES, MAX_IMAGE_BYTES, TOTAL_PAYLOAD_BYTES } from "@/lib/ocr/form";
 
-import { selectFrames, type FrameSelection } from "./dedup";
+import { rawIndexAt, selectFrames, type FrameSelection } from "./dedup";
 import { prepareImageFile, type PreparedFrame } from "./resize-images";
 
 type QueuedFile = {
@@ -105,6 +105,7 @@ export function UploadPanel({
   /** Explicit "Include anyway" frame indices (upload-order indices). */
   const [overridden, setOverridden] = useState<ReadonlySet<number>>(new Set());
   const prepCount = useRef(0);
+  const nextId = useRef(0); // monotonic: rapid drops can't collide on name+size
   const pollAbort = useRef<AbortController | null>(null);
   const activeJobId = useRef<string | null>(null);
 
@@ -155,6 +156,43 @@ export function UploadPanel({
     );
   }
 
+  /** Decode/resize/hash a set of frames; null means a prep failure was surfaced. */
+  async function runPrep(
+    entries: QueuedFile[],
+  ): Promise<Map<string, PreparedFrame> | null> {
+    if (entries.length === 0) return new Map();
+    setPreparing(true);
+    prepCount.current += 1;
+    try {
+      const prepared = await Promise.all(
+        entries.map((q) => prepareImageFile(q.file)),
+      );
+      return new Map(entries.map((q, i) => [q.id, prepared[i]!]));
+    } catch (err) {
+      setError({
+        code: "PREP_FAILED",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Could not read that screenshot.",
+      });
+      return null;
+    } finally {
+      prepCount.current -= 1;
+      if (prepCount.current === 0) setPreparing(false);
+    }
+  }
+
+  function withPrepared(
+    source: readonly QueuedFile[],
+    byId: ReadonlyMap<string, PreparedFrame>,
+  ): QueuedFile[] {
+    return source.map((q) => {
+      const next = byId.get(q.id);
+      return next ? { ...q, prepared: next } : q;
+    });
+  }
+
   async function addFiles(files: File[]): Promise<void> {
     if (files.length === 0) return;
     setError(null);
@@ -165,9 +203,8 @@ export function UploadPanel({
       return;
     }
     setNotice(null);
-    const start = queue.length;
-    const added: QueuedFile[] = files.map((file, i) => ({
-      id: `${file.name}-${file.size}-${start + i}`,
+    const added: QueuedFile[] = files.map((file) => ({
+      id: `frame-${nextId.current++}`,
       file,
       previewUrl: URL.createObjectURL(file),
       prepared: null,
@@ -176,31 +213,37 @@ export function UploadPanel({
     // indices into the current upload order, not identities of files.
     setOverridden(new Set());
     setQueue((prev) => [...prev, ...added]);
-    setPreparing(true);
-    prepCount.current += 1;
-    try {
-      const prepared = await Promise.all(added.map((q) => prepareImageFile(q.file)));
-      const byId = new Map(added.map((q, i) => [q.id, prepared[i]!]));
-      setQueue((prev) =>
-        prev.map((q) => {
-          const next = byId.get(q.id);
-          return next ? { ...q, prepared: next } : q;
-        }),
-      );
-    } catch (err) {
-      setError({
-        code: "PREP_FAILED",
-        message: err instanceof Error ? err.message : "Could not read that screenshot.",
-      });
-    } finally {
-      prepCount.current -= 1;
-      if (prepCount.current === 0) setPreparing(false);
-    }
+    const byId = await runPrep(added);
+    if (!byId) return;
+    setQueue((prev) => withPrepared(prev, byId));
+  }
+
+  /** Retry after a PREP_FAILED: re-decode ONLY the not-yet-prepared frames. */
+  async function retryWithSameFiles(): Promise<void> {
+    setError(null);
+    const missing = queue.filter((q) => q.prepared === null);
+    const byId = await runPrep(missing);
+    if (!byId) return;
+    const snapshot = withPrepared(queue, byId);
+    setQueue(snapshot);
+    await handleParse(snapshot);
+  }
+
+  /** Let the user escape a genuinely unreadable file after repeated prep fails. */
+  function dropUnreadable(): void {
+    setQueue((prev) => {
+      for (const q of prev) {
+        if (q.prepared === null) URL.revokeObjectURL(q.previewUrl);
+      }
+      return prev.filter((q) => q.prepared !== null);
+    });
+    setOverridden(new Set());
+    setError(null);
   }
 
   /** `index` is an ACTIVE-list position, not a raw upload-order index. */
   function removeAt(index: number): void {
-    const rawIndex = selection.keptIndices[index];
+    const rawIndex = rawIndexAt(selection, index);
     if (rawIndex === undefined) return;
     setQueue((prev) => {
       const next = [...prev];
@@ -213,8 +256,8 @@ export function UploadPanel({
   }
 
   function move(index: number, delta: -1 | 1): void {
-    const rawA = selection.keptIndices[index];
-    const rawB = selection.keptIndices[index + delta];
+    const rawA = rawIndexAt(selection, index);
+    const rawB = rawIndexAt(selection, index + delta);
     if (rawA === undefined || rawB === undefined) return;
     setQueue((prev) => {
       const next = [...prev];
@@ -361,9 +404,20 @@ export function UploadPanel({
     })();
   }
 
-  async function handleParse(): Promise<void> {
-    if (preparing || !allPrepared) return; // never upload half-planned frames
-    const problem = validateQueue(activeFiles.map((q) => q.file));
+  async function handleParse(frames?: readonly QueuedFile[]): Promise<void> {
+    // The normal button relies on committed state; a PREP_FAILED retry passes
+    // the freshly-prepared snapshot so it does not hit a stale `allPrepared`.
+    if (frames === undefined && (preparing || !allPrepared)) return;
+    const source = frames ?? queue;
+    if (source.length === 0 || source.some((q) => q.prepared === null)) return;
+    const plan = selectFrames(
+      source.map((q) => q.prepared!.hash),
+      overridden,
+    );
+    const uploadFiles = plan.keptIndices
+      .map((i) => source[i])
+      .filter((q): q is QueuedFile => q !== undefined);
+    const problem = validateQueue(uploadFiles.map((q) => q.file));
     if (problem) {
       setNotice(problem);
       return;
@@ -375,11 +429,11 @@ export function UploadPanel({
       const form = new FormData();
       form.set("sessionId", sessionId);
       form.set("matchNo", String(matchNo));
-      for (let j = 0; j < activeFiles.length; j++) {
-        const queued = activeFiles[j]!;
+      for (let j = 0; j < uploadFiles.length; j++) {
+        const queued = uploadFiles[j]!;
         const prepared = queued.prepared;
         if (!prepared) throw new Error("Still preparing screenshots — try again.");
-        setBusyLabel(`Reading screenshots… ${j + 1}/${activeFiles.length}`);
+        setBusyLabel(`Reading screenshots… ${j + 1}/${uploadFiles.length}`);
         // Client downscale (R10) was already done when the file was added;
         // the cached data URL is the exact frame whose hash we planned from.
         const blob = await (await fetch(prepared.dataUrl)).blob();
@@ -388,7 +442,7 @@ export function UploadPanel({
           (prepared.mimeType === "image/png" ? ".png" : ".jpg");
         form.append("images", new File([blob], name, { type: prepared.mimeType }));
       }
-      setBusyLabel(`Reading ${activeFiles.length} screenshots…`);
+      setBusyLabel(`Reading ${uploadFiles.length} screenshots…`);
       const res = await fetch("/api/ocr", { method: "POST", body: form });
       const json = (await res.json()) as OcrResponse;
       if (!res.ok || json.ok !== true) {
@@ -451,17 +505,31 @@ export function UploadPanel({
         <div className="flex flex-col gap-2 sm:flex-row">
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || preparing}
             onClick={() => {
-              void handleParse();
+              void retryWithSameFiles();
             }}
             className={buttonStyles.primary}
           >
-            {busy && busyLabel ? busyLabel : "Retry with the same files"}
+            {busy && busyLabel
+              ? busyLabel
+              : preparing
+                ? "Reading screenshots…"
+                : "Retry with the same files"}
           </button>
+          {queue.some((q) => q.prepared === null) ? (
+            <button
+              type="button"
+              disabled={busy || preparing}
+              onClick={dropUnreadable}
+              className={buttonStyles.secondary}
+            >
+              Remove unreadable screenshots
+            </button>
+          ) : null}
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || preparing}
             onClick={() => setError(null)}
             className={buttonStyles.secondary}
           >
@@ -544,61 +612,66 @@ export function UploadPanel({
             </p>
           </div>
           <ul className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-            {activeFiles.map((queued, index) => (
-              <li
-                key={queued.id}
-                className="overflow-hidden rounded-dash border border-dash-line bg-dash-surface"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={queued.previewUrl}
-                  alt={`Screenshot ${index + 1}`}
-                  className="aspect-[4/3] w-full bg-dash-bg object-cover"
-                />
-                <div className="p-2">
-                  <div className="flex items-center gap-1.5">
-                    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-dash-ink text-[11px] font-bold tabular-nums text-white">
-                      {index + 1}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-dash-ink2">
-                      {queued.file.name}
-                    </span>
+            {activeFiles.map((queued, index) => {
+              // Label BOTH lists by original upload position so a skipped
+              // "Original #2" never collides with an active "2".
+              const raw = rawIndexAt(selection, index) ?? index;
+              return (
+                <li
+                  key={queued.id}
+                  className="overflow-hidden rounded-dash border border-dash-line bg-dash-surface"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={queued.previewUrl}
+                    alt={`Original screenshot ${raw + 1}`}
+                    className="aspect-[4/3] w-full bg-dash-bg object-cover"
+                  />
+                  <div className="p-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-dash-ink text-[11px] font-bold tabular-nums text-white">
+                        {raw + 1}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-dash-ink2">
+                        {queued.file.name}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 pl-7 text-[11px] text-dash-ink3">
+                      {formatMB(queued.file.size)}
+                    </p>
+                    <div className="mt-1.5 flex items-center justify-end gap-0.5">
+                      <button
+                        type="button"
+                        aria-label={`Move original screenshot ${raw + 1} up`}
+                        disabled={busy || index === 0}
+                        onClick={() => move(index, -1)}
+                        className="flex size-11 items-center justify-center rounded-full text-dash-ink2 transition-colors hover:bg-dash-bg hover:text-dash-ink disabled:opacity-25"
+                      >
+                        <ArrowUpIcon width="17" height="17" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Move original screenshot ${raw + 1} down`}
+                        disabled={busy || index === activeFiles.length - 1}
+                        onClick={() => move(index, 1)}
+                        className="flex size-11 items-center justify-center rounded-full text-dash-ink2 transition-colors hover:bg-dash-bg hover:text-dash-ink disabled:opacity-25"
+                      >
+                        <ArrowDownIcon width="17" height="17" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove original screenshot ${raw + 1}`}
+                        disabled={busy}
+                        onClick={() => removeAt(index)}
+                        className="flex size-11 items-center justify-center rounded-full text-dash-ink3 transition-colors hover:bg-dash-danger-bg hover:text-dash-danger-ink disabled:opacity-25"
+                      >
+                        <XIcon width="18" height="18" />
+                      </button>
+                    </div>
                   </div>
-                  <p className="mt-0.5 pl-7 text-[11px] text-dash-ink3">
-                    {formatMB(queued.file.size)}
-                  </p>
-                  <div className="mt-1.5 flex items-center justify-end gap-0.5">
-                    <button
-                      type="button"
-                      aria-label={`Move screenshot ${index + 1} up`}
-                      disabled={busy || index === 0}
-                      onClick={() => move(index, -1)}
-                      className="flex size-11 items-center justify-center rounded-full text-dash-ink2 transition-colors hover:bg-dash-bg hover:text-dash-ink disabled:opacity-25"
-                    >
-                      <ArrowUpIcon width="17" height="17" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Move screenshot ${index + 1} down`}
-                      disabled={busy || index === activeFiles.length - 1}
-                      onClick={() => move(index, 1)}
-                      className="flex size-11 items-center justify-center rounded-full text-dash-ink2 transition-colors hover:bg-dash-bg hover:text-dash-ink disabled:opacity-25"
-                    >
-                      <ArrowDownIcon width="17" height="17" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Remove screenshot ${index + 1}`}
-                      disabled={busy}
-                      onClick={() => removeAt(index)}
-                      className="flex size-11 items-center justify-center rounded-full text-dash-ink3 transition-colors hover:bg-dash-danger-bg hover:text-dash-danger-ink disabled:opacity-25"
-                    >
-                      <XIcon width="18" height="18" />
-                    </button>
-                  </div>
-                </div>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         </section>
         {selection.droppedIndices.length > 0 ? (

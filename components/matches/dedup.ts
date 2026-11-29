@@ -59,6 +59,14 @@ export type FrameSelection = {
   droppedIndices: number[];
 };
 
+/** Map an active-list position back to its original upload-order index. */
+export function rawIndexAt(
+  selection: FrameSelection,
+  activePosition: number,
+): number | undefined {
+  return selection.keptIndices[activePosition];
+}
+
 /**
  * Plan which frames to upload.
  *

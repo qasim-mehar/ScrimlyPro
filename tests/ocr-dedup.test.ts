@@ -5,6 +5,7 @@ import {
   dHash,
   DHASH_SAMPLE_CELLS,
   hammingDistance,
+  rawIndexAt,
   selectFrames,
 } from "@/components/matches/dedup";
 
@@ -111,6 +112,18 @@ describe("selectFrames — adjacent-frame rule", () => {
     const overrideMiddle = selectFrames([BigInt(0), BigInt(0), BigInt(0), BigInt(0), BigInt(0)], new Set([1]));
     expect(overrideMiddle.keptIndices).toEqual([0, 1, 4]);
     expect(overrideMiddle.droppedIndices).toEqual([2, 3]);
+  });
+
+  it("rawIndexAt maps active positions back to original upload order", () => {
+    const plan = selectFrames([
+      BigInt(0),
+      BigInt(0),
+      withBitsHash(7),
+      withBitsHash(7),
+    ]);
+    expect(plan.keptIndices).toEqual([0, 2, 3]);
+    expect([0, 1, 2].map((i) => rawIndexAt(plan, i))).toEqual([0, 2, 3]);
+    expect(rawIndexAt(plan, 3)).toBeUndefined();
   });
 
   it("a dropped frame never becomes the anchor for the next frame", () => {

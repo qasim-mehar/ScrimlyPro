@@ -88,6 +88,17 @@ function pngFile(): File {
   return new File([PNG_1X1], "shot.png", { type: "image/png" });
 }
 
+/** Valid PNG IHDR declaring 4001×1000 — must be rejected before tx1. */
+function oversizedPng(): File {
+  const bytes = new Uint8Array(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  bytes.set([0, 0, 0, 13], 8);
+  bytes.set([0x49, 0x48, 0x44, 0x52], 12);
+  bytes.set([0, 0, 0x0f, 0xa1], 16); // width 4001
+  bytes.set([0, 0, 0x03, 0xe8], 20); // height 1000
+  return new File([bytes], "wide.png", { type: "image/png" });
+}
+
 function buildForm(opts: {
   sessionId?: string;
   matchNo?: string;
@@ -204,6 +215,27 @@ describe("POST /api/ocr guard stack", () => {
     expect(body.error.code).toBe("BAD_REQUEST");
     expect(typeof body.error.message).toBe("string");
 
+    expect(await state.db!.select().from(schema.matches)).toHaveLength(0);
+  });
+
+  it("oversized image header → 400 BAD_REQUEST before any DB/model work (C3)", async () => {
+    mockedGetAuthedUser.mockResolvedValue({ id: OWNER, email: null });
+    await seedSessions();
+    const form = new FormData();
+    form.set("sessionId", OWNED_SESSION);
+    form.set("matchNo", "1");
+    form.append("images", oversizedPng());
+
+    const res = await POST(post(form));
+    await expectNoStore(res);
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as {
+      ok: boolean;
+      error: { code: string; message: string };
+    };
+    expect(body.ok).toBe(false);
+    expect(body.error.code).toBe("BAD_REQUEST");
+    expect(body.error.message).toMatch(/4000|dimension/i);
     expect(await state.db!.select().from(schema.matches)).toHaveLength(0);
   });
 
