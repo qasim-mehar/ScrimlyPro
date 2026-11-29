@@ -13,7 +13,8 @@
 ## 0. First five minutes (do these before anything else)
 
 1. Check the working tree first (`git status --short --branch`). Feature
-   branches here routinely carry **uncommitted graphics/template work** —
+   branches here routinely carry **uncommitted graphics/template or OCR
+   queue/telemetry work** —
    never revert, stash, or "clean up" changes you did not make.
 2. Read `AGENTS.md` (and `CLAUDE.md`, which just points at it). It warns that
    this repo's Next.js APIs/conventions differ from older Next you may know
@@ -129,15 +130,18 @@ wins.**
   lint package, not the runtime version.
 - **Postgres** (Supabase-compatible; `postgres.js` driver) + **Drizzle ORM**
   (`drizzle-orm/pg-core`), migrations versioned in `db/migrations/`
-  (11 SQL migrations; see §5/§9).
+  (13 SQL migrations; see §5/§9).
 - **Supabase auth** (GoTrue) via `@supabase/ssr`; **FORCE RLS** on every table.
 - **`@google/genai` ^2.21.0** for OCR — the API key exists ONLY inside
   `app/api/ocr/route.ts` (server).
 - **`html-to-image`** for client-side PNG graphic export (1080×1620 exact).
-- **Vitest ^4.1.12** — currently **82 test files / ~1,050 `it()`/`test()`
-  declarations** (the old "~600+" figure is badly stale): pure-logic tests +
+- **Vitest ^4.1.12** — currently **105 test files / ~1,748 `it()`/`test()`
+  declarations** (older revisions' "103 files / ~1,418", "82 files / ~1,050"
+  and "~600+" figures are stale): pure-logic tests +
   DB/RLS/API integration tests on throwaway databases. `maxWorkers: 2`,
   `hookTimeout: 180s`, `testTimeout: 30_000` are deliberate reliability levers.
+- The OCR waiting room (`lib/gemini/queue.ts`) is hand-rolled with **zero new
+   dependencies** — keep it that way.
 - Fonts: **Exo 2** (primary graphics face, weights 500–800), **Rajdhani**
   (metric fallback, always loaded), **Noto Sans Symbols 2** (symbol glyphs) —
   all via `@fontsource/*` — plus `next/font` Google fonts (Inter, Inter Tight,
@@ -269,6 +273,18 @@ build failure, not a style nit.
   note in §11 was true only on the now-stale `landing-page` branch).
 - `scripts/check-secrets-in-bundle.mjs` (`npm run verify:secrets`) scans the
   built bundle — run it after builds.
+- **AI entitlement law (S1):** `resolveEntitlement()`
+  (`lib/subscriptions/entitlement.ts`) decides AI access — admin override
+  (unlimited) → paid (active row, `expires_at > now`) → trial (before the
+  Karachi-midnight anchor `2027-01-01T00:00+05:00`, 500 calls per calendar
+  month) → free (no AI, free aesthetics only). An expired/revoked row is a
+  CANCEL, never a trial fallback. `/api/ocr` returns **403
+  `SUBSCRIPTION_REQUIRED`** before any model call or usage row; the quota gate
+  is `lib/subscriptions/quotas.ts` (`org_quotas.monthly_ocr_calls` is now
+  vestigial — see §5).
+- **The OCR queue is single-process only:** its job registry, RPM windows and
+  daily odometers live in module memory. Never run more than one `next start`
+  replica without first moving jobs to a DB-backed queue.
 
 ### 4.6 Robustness doctrine (PRD §8, every change must honor)
 R1 validate-before-trust (OCR never writes results directly) · R2 human
@@ -291,17 +307,21 @@ per ERD §2 — deliberately not SQL CHECKs (the only SQL CHECKs are role-enum
 hardening on `org_members`/`org_invites` in `0014`). **Never change the schema
 without updating ERD.md first.**
 
-**Committed migrations (11 SQL files, journal `version: 7`):**
+**Committed migrations (13 SQL files, journal idx 12, `version: 7`):**
 `0000_absurd_krista_starr`, `0001_sessions-user-id`, `0002_m1-rls-auth-shim`,
 `0003_sessions-user-id-not-null`, `0010_orgs-schema`, `0011_orgs-backfill`,
 `0012_sessions-org-id-not-null`, `0013_org-invite-preview`,
-`0014_quota-role-hardening`, `0020_m3_admin_tables`, and
-`0021_teams-slot-number`. `0013` adds the `public.org_invite_preview(p_token_hash)`
+`0014_quota-role-hardening`, `0020_m3_admin_tables`, `0021_teams-slot-number`,
+`0040_subscriptions`, and
+`0041_session-quota-monthly`. `0013` adds the `public.org_invite_preview(p_token_hash)`
 SECURITY DEFINER function; `0021` adds `teams.slot_number` plus the partial
 unique index `teams_session_slot_uq (session_id, slot_number) WHERE slot_number
 IS NOT NULL`. `0030–0039` remain RESERVED and UNUSED (§9). The drizzle `meta/`
 graph is forked (snapshots exist for `0004` but not `0003`/`0010`–`0014`), so
 follow the reconciliation procedure in LANES-README.md after generating.
+`0040_subscriptions` adds the S1 subscription table (below);
+`0041_session-quota-monthly` converts the session cap from a lifetime count to
+a calendar-month window and bumps the untouched default to 200.
 
 **Core v1 tables (migrations 0000–0003):**
 - `sessions` — one scrim. `user_id` (owner/audit trail), `org_id` (tenancy,
@@ -335,7 +355,8 @@ follow the reconciliation procedure in LANES-README.md after generating.
 - `org_invites` — role bounded `admin|member`, SHA-256 `token_hash` unique,
   expiry, accepted-at. Raw token never stored.
 - `org_quotas` — platform-owned (members SELECT-only; minted by a bootstrap
-  trigger): `max_sessions` (200/month), `monthly_ocr_calls` (300). Raising a limit
+  trigger): `max_sessions` (200 per calendar month since 0041),
+  `monthly_ocr_calls` (300, vestigial for AI gating — §4.5). Raising a limit
   is a platform-side SQL operation.
 - `share_links` — per session, hashed token, creator, expiry/revocation.
 - `usage_events` — append-only OCR meter, **one row per successful ingest
@@ -354,6 +375,15 @@ follow the reconciliation procedure in LANES-README.md after generating.
   `user|org|global`; the `disabled` flag on a user is the kill switch.
 - `impersonation_sessions` — support impersonation ledger (admin, target,
   `target_email` snapshot, reason, expiry, revocation).
+
+**S1 subscription table (migration 0040):**
+- `subscriptions` — PK `user_id` (1:1 with the user); `plan` (`monthly_paid`),
+  `status` (`active|revoked` — **`expired` is derived from `expires_at`, never
+  stored**), `period_started_at`, `expires_at`, `ocr_quota` (default 500,
+  admin-authored), `credit_days`/`credit_ocr` (renewal carry-in), `granted_by`,
+  `note`, `updated_at`, plus a partial index on `expires_at` for active rows.
+  Managed at `/admin/subscriptions` via server actions; entitlement precedence
+  lives in `lib/subscriptions/entitlement.ts` (§4.5).
 
 There is also a `profiles` table (in SQL migrations, not drizzle): `id` =
 `auth.users.id`, `role` default `'user'` (`'admin'` = platform super-admin),
@@ -404,10 +434,14 @@ browser
 3. **Add Match N** → `/sessions/[id]/matches/[matchNo]` —
    `UploadPanel` (multi-select 1–14 images, client downscale ≤1600px longest
    edge JPEG q0.85 stripping EXIF, **≤5MB each and ≤20MB total** — see
-   `lib/ocr/form.ts`, thumbnail strip with remove/reorder) POSTs FormData to
-   **`/api/ocr`**.
-4. **`/api/ocr`** (the only Gemini consumer) → see §6.3. On success the match
-   row is upserted `status='draft'` with `raw_squad_data` persisted.
+   `lib/ocr/form.ts`, thumbnail strip with remove/reorder, adjacent-frame
+    dHash dedup with an "Include anyway" override) POSTs FormData to
+   **`/api/ocr`**, which returns a jobId; `UploadPanel` then polls
+   **`/api/ocr/status?jobId=…`** for queue position and result (a `lost` job
+   means re-upload; polling resumes when a hidden tab becomes visible again).
+4. **`/api/ocr`** (the only Gemini consumer) → see §6.3. The model call runs in
+   the in-process queue worker; on success tx2 upserts the match row
+   as `status='draft'` with `raw_squad_data` persisted.
 5. **Review form** (`ReviewForm`) — rows = squads sorted by placement;
    editable placement/kills/expandable players; team dropdown per row
    (already-chosen teams filtered out); suggestion tiers: strong ≥0.6
@@ -440,28 +474,95 @@ browser
 
 ### 6.3 OCR pipeline internals (`lib/gemini/*`, `lib/ocr/*`, `app/api/ocr/route.ts`)
 
-- Route guard: `withTenantRoute` + org quota probe (`lib/orgs/quotas.ts`,
-   counting `usage_events`) — quota exhaustion returns **409** with
-  `error.code === "QUOTA_EXCEEDED"` and a `quota` field, never a data lockout.
-- Fixture mode: `SAMPLE_OCR=1` and no key → deterministic fixtures for
-  matches 1–3 (`lib/fixtures/sampleMatches.ts`); also gated per-request.
-- `generateSquads(images, teamCount)` (`lib/gemini/client.ts`): **ONE** call
-  with all images; model from `GEMINI_MODEL` (default
-  `gemini-3.1-flash-lite`) with a **404-fallback chain**
-  (`GEMINI_MODEL_FALLBACKS`); 60s timeout via SDK `httpOptions`;
-  `responseMimeType: application/json` + a strict responseSchema. The prompt
-  orders character-for-character name copying and never inventing squads.
-- `validateSquads` (`lib/gemini/validate.ts`): V1 squad count ==
-  team_count (`MISSING_SQUADS`); V2 placements exactly 1..N unique
-  (`BAD_PLACEMENTS`); V3 squad size 1–4 / name 1–30 chars / kills 0–20
-  (`BAD_KILLS`); V4 lobby kills > 99 → soft warning `LOBBY_KILLS_HIGH`
-  (never fails, never retries). Failures V1–V3 trigger exactly ONE corrective
-  retry (appends the failure reason to the prompt); PARSE_FAILED and other
-  Gemini errors propagate without burning the chain.
-- Success → match row upserted as draft with `raw_squad_data` (R6: reopening
-  a draft never re-OCRs). Raw images are never persisted.
-- Every **successful** ingest appends a `usage_events` row (the meter);
-  failures are not metered (§5).
+**Two-phase request + worker (Phase B).** `POST /api/ocr` is now *enqueue +
+status*, not a long synchronous call:
+
+1. **tx 1 (short, in the request):** `withTenantRoute` guard → membership probe
+   (404 for foreign sessions, no existence leak) → `resolveEntitlement()` — a
+   free-tier caller gets **403 `SUBSCRIPTION_REQUIRED`** before any model call
+   or usage row → `assertEntitledOcrQuota()` (`lib/subscriptions/quotas.ts`,
+   per-user `usage_events` COUNT over the entitlement window) → ingest state
+   guards. Quota exhaustion still returns **409** with
+   `error.code === "QUOTA_EXCEEDED"` and a `quota` field, never a data lockout.
+   Only after all guards pass does it enqueue the job and return a `jobId`.
+2. **no-tx (worker):** the Gemini call(s) run outside any DB transaction.
+3. **tx 2 (short, in the worker):** tenant context is re-derived in its OWN
+   transaction; `pg_advisory_xact_lock(hashtextextended(userId, 0))` serializes
+   concurrent uploads, then a **write-time re-count** discards over-cap wins
+   (`quota_discarded`, no draft row, no usage row). The tx2 write path is
+   UNCHANGED from the pre-queue route.
+
+`GET /api/ocr/status?jobId=…` (`app/api/ocr/status/route.ts`, `withTenantRoute`
++ explicit same-origin check on `Origin`) returns `{state:"queued",position,ahead}`,
+`{state:"running"}`, the ingest body on `done`, `{state:"failed",error}`, or
+`{state:"lost"}` (404 — in-memory registry gone after a restart → re-upload).
+Ownership is checked inside the queue: a foreign/unknown jobId is
+indistinguishable from a missing one. Every response is no-store.
+
+**The waiting room** (`lib/gemini/queue.ts`, Phase B, hand-rolled, zero deps,
+**single process only**): sliding 60s RPM windows per model; a per-model daily
+odometer keyed to an `America/Los_Angeles` calendar day via `Intl.DateTimeFormat`
+(DST-safe) with near-cap preference and a hard stop; FIFO with per-user
+round-robin fairness; `Retry-After`/full-jitter backoff before the next model
+attempt; a worker pool that paces EVERY provider call through the `callModel`
+seam handed to `runSquadsExtraction`; bounded registry (`DEFAULT_MAX_JOBS = 40`,
+400 MB image budget, 500 terminal-job history, `OCR_JOB_TIMEOUT_MS = 180_000`
+wall-clock budget including queue wait). Job payloads (raw images) are dropped
+once settled. Two journald lines per job — `ocr_call` (one per PROVIDER call,
+never for a missing key) and `ocr_job` (terminal outcome) — are the telemetry
+contract (§10; Phase D tooling below).
+
+- Fixture mode: `SAMPLE_OCR=1` and no key → deterministic fixtures for matches
+  1–3 (`lib/fixtures/sampleMatches.ts`); also gated per-request.
+- `generateSquads(images, teamCount)` (`lib/gemini/client.ts`): **ONE** call with
+  all images; chain from `GEMINI_MODEL` (default `gemini-3.1-flash-lite`) through
+  `GEMINI_MODEL_FALLBACKS` (default `gemini-3.5-flash-lite`). Provider errors now
+  **fall through the chain**, not just 404s; an invalid-key/bad-credential phrase
+  fails fast instead of retrying. 60s SDK `httpOptions` timeout per call;
+  `responseMimeType: application/json` + strict responseSchema. The prompt orders
+  character-for-character name copying and never inventing squads.
+- `validateSquads` (`lib/gemini/validate.ts`): V1 squad count == team_count
+  (`MISSING_SQUADS`); V2 placements exactly 1..N unique (`BAD_PLACEMENTS`); V3
+  squad size 1–4 / name 1–30 chars / kills 0–20 (`BAD_KILLS`); V4 lobby kills >
+  99 → soft warning `LOBBY_KILLS_HIGH` (never fails, never retries). Failures
+  V1–V3 trigger exactly ONE corrective retry (appends the failure reason to the
+  prompt); PARSE_FAILED and other Gemini errors propagate without burning the
+  chain. Every paced attempt (including the retry) gets RPM/odometer/deadline
+  checks and an `ocr_call` log line.
+- Success → match row upserted as draft with `raw_squad_data` (R6: reopening a
+  draft never re-OCRs). Raw images are never persisted or logged.
+- Every **successful** ingest appends a `usage_events` row (the meter); failures
+  and over-cap discards are not metered (§5).
+
+**OCR eval harness (Phase E):** `lib/eval/score.ts` is a pure, networkless,
+character-for-character scorer — names differing by whitespace/case/symbol go
+into a diagnostic *near-miss* bucket but still count as wrong. Squads pair by
+placement, players by index. `scripts/eval-draft-labels.mjs`, `eval-run.mjs` and
+`eval-shared.mjs` drive labeled `shots-eval/` runs; see `shots-eval/README.md`
+and `tests/eval-score.test.ts`. Merged and deployed (PR #15); use it before
+changing prompts/model pins.
+
+**Phase C — dedup, dimension backstop, result cache (merged and deployed).**
+`components/matches/dedup.ts` is a pure, browser-safe 64-bit dHash over a 9×8
+luminance grid: `selectFrames()` compares a candidate only to the immediately
+PRECEDING KEPT frame (Hamming distance ≤ 6 treats frames as duplicates), always
+keeps the first and last frames, and is a deterministic function of
+`(hashes, overriddenIndices)`. `UploadPanel` shows suppressed adjacent frames
+with an **"Include anyway"** control whose index becomes the next comparison
+anchor. `lib/ocr/form.ts` sets `MAX_IMAGE_EDGE = 4000` and decodes only the
+PNG/JPEG byte header with zero dependencies: either edge over 4000px is
+rejected before any bytes enter the queue (no huge-image decompression in the
+worker). `lib/ocr/cache.ts` is a 200-entry (`DEFAULT_MAX_ENTRIES = 200`) LRU
+keyed by SHA-256 of the sorted per-image content hashes plus team count;
+entries expire at the next Pacific midnight via Phase B's `pacificDayKey`.
+A hit skips the queue and the model call entirely: `/api/ocr` returns **200**
+with `model: "cache"` and **no `usage_events` row** (zero metering). Raw image
+bytes are hashed then dropped — never retained.
+
+**OCR telemetry (Phase D — merged and deployed):**
+`lib/ocr/telemetry.ts` is a frozen-v1 pure parser/aggregator for the two JSONL
+lines above; only whitelisted fields survive (no names/images/prompt text).
+`scripts/ocr-report.mjs` is the thin shell that feeds it lines from journald.
 
 ### 6.4 Suggestion engine (`lib/matching/*`)
 
@@ -502,6 +603,13 @@ browser
   before any state change). `QuotaBanner` surfaces remaining quota.
 - Sessions are created inside an org context (the member dashboard's org
   switcher passes `?org=<id>`, membership-validated).
+- **S1 subscriptions sit above org quotas:** `lib/subscriptions/**` resolves a
+  per-user entitlement (§4.5) that decides AI access, the OCR allowance/window,
+  and graphic access. Free tier (post-trial) has no AI and only
+  `FREE_AESTHETIC_IDS`; paid is an active `subscriptions` row with `expires_at`
+  in the future; trial runs until `2027-01-01T00:00+05:00`. Dashboard chrome
+  (`TrialBanner`, `PlanCard`, `ExpiringSoonCard`) is driven by the same pure
+  resolver — never re-derive plan state in a component.
 
 ### 6.7 Admin panel (super-admin, `/admin`)
 
@@ -516,7 +624,18 @@ browser
   **never invented numbers**.
 - Consoles: `/admin/tenants` (users; enable/disable = kill switch),
   `/admin/flags` (feature flags editor), `/admin/audit` (append-only log),
-  `/admin/orgs` (read-only org directory).
+  `/admin/orgs` (read-only org directory), **`/admin/subscriptions`** (S1:
+  grant/revoke plans, set `ocr_quota`, credit days/OCR — server actions in
+  `app/admin/subscriptions/actions.ts`; `SubscriptionTable` /
+  `SubscriptionActions`; `ExpiringSoonCard` + `SubscriptionAttentionModal`
+  surface renewals; `lib/admin/subscriptions.ts` + `lib/subscriptions/renewal.ts`
+  are the pure/admin logic; `scripts/subscription-expiry-audit.mjs` is the cron).
+- **OCR capacity card** (`components/admin/dashboard/OcrCapacityCard.tsx` +
+  read-only `lib/admin/ocr-capacity.ts`): sums allocated paid `ocr_quota`s plus
+  trial users × 500 against the shared free Gemini pool's sustainable capacity
+  (`OCR_POOL_MONTHLY_CAPACITY`, default 20,800) and alerts at
+  `OCR_CAPACITY_ALERT_PCT` (default 80). It informs, never gates; a
+  misconfigured capacity yields no percentage and no alert (no invented numbers).
 - **Impersonation**: dialog (`ImpersonateDialog`, requires a reason) →
   `/api/admin/impersonate/start` mints the ledger row + signed cookie → the
   admin now experiences the site as the target member (effective identity)
@@ -560,6 +679,13 @@ browser
   rows exist for legacy data and dev tools. `lib/sessions/input.ts` validates
   `VALID_TEMPLATE_IDS = selectableAestheticIds()`. `getTemplate()` falls back
   to dark-gold for unknown/legacy ids so historical rows never crash.
+- **Entitlement-gated skins (S1):** `lib/graphics/availability.ts` also exports
+  `FREE_AESTHETIC_IDS`, `lockedAestheticIds()` and
+  `selectableAestheticIds(variant?, tier)` (tier `"free"`). Non-free skins stay
+  VISIBLE but render dimmed with a PRO badge for free-tier users; they are
+  validated as blocked on `/sessions/new` and re-checked on `/sessions/[id]`
+  (never trusted from the client). Aesthetic count is unchanged — gating is a
+  plan layer, not a removal of art.
 - `TemplateConfig` (engine v3) key ideas: per-variant `backgrounds`;
   `statColumns`; per-variant `labelsBakedIn` / `subtitleBakedIn`;
   `variantHeaders` + `headerFor()`; `singleColumn` (neon's one full-width
@@ -654,7 +780,7 @@ ScrimlyPro/
 │   │   └── [id]/           # session page (+loading), matches/[matchNo]/,
 │   │                       #   mvp/ (+actions) — actions.ts = thin wiring
 │   ├── admin/              # M6 super-admin: page (dashboard), layout,
-│   │   └── tenants|flags|audit|orgs/   # consoles (+ actions/forms)
+│   │   └── tenants|flags|audit|orgs|subscriptions/   # consoles (+ actions/forms)
 │   ├── api/                # route handlers (see §8)
 │   └── dev/                # dev-only fixture pages (404 in production,
 │                           #   requireUser(), force-dynamic);
@@ -674,8 +800,10 @@ ScrimlyPro/
 │   │                       #   AuthShell + login-panel (split-screen shell,
 │   │                       #   ?disabled=1 notice via client Suspense)
 │   ├── forms/              # CreateSessionWizard (3-step; team slot defaults), resize-logo
-│   ├── matches/            # UploadPanel (downscale+thumbnails), ReviewForm
-│   │                       #   (the mapping UI), resize-images
+│   ├── matches/            # UploadPanel (downscale+thumbnails+dHash dedup
+│   │                       #   with "Include anyway"), ReviewForm
+│   │                       #   (the mapping UI), resize-images, dedup;
+│   │                       #   UploadPanel polls /api/ocr/status
 │   ├── session/            # SessionView (tabs), MatchesTab, StandingsTab,
 │   │                       #   GraphicsTab, NudgeBanner, CompleteButton,
 │   │                       #   SharePanel
@@ -690,12 +818,16 @@ ScrimlyPro/
 │   │                       #   stat-cards, pipeline, readiness-gauge,
 │   │                       #   featured-card, attention-table, onboarding,
 │   │                       #   command-palette, notifications, greeting-row,
-│   │                       #   ai-card, sidebar-drawer, icons)
+│   │                       #   ai-card, sidebar-drawer, icons),
+│   │                       #   PlanCard + TrialBanner (S1 entitlement UI)
 │   ├── admin/              # shell/ (AdminShell, SearchField,
 │   │                       #   ImpersonateDialog, NotificationsBell, icons),
 │   │                       #   dashboard/ (M6 widgets + GreetingRow,
-│   │                       #   ImpersonationStrip), ImpersonationBanner,
-│   │                       #   ImpersonationExitButton, GlobalStopButton
+│   │                       #   ImpersonationStrip, OcrCapacityCard,
+│   │                       #   ExpiringSoonCard, SubscriptionAttentionModal),
+│   │                       #   subscriptions/ (SubscriptionTable/Actions),
+│   │                       #   ImpersonationBanner, ImpersonationExitButton,
+│   │                       #   GlobalStopButton
 │   ├── orgs/               # CreateOrgForm, InviteForm, AcceptInviteForm,
 │   │                       #   MemberActions, QuotaBanner, CopyField
 │   └── ui/                 # (empty placeholder)
@@ -718,7 +850,9 @@ ScrimlyPro/
 │   ├── admin/              # require-admin, admin-db (service-role re-export),
 │   │                       #   queries, dashboard-queries (read-only),
 │   │                       #   audit, impersonation (getEffectiveUser),
-│   │                       #   kill-switch (isUserDisabled)
+│   │                       #   kill-switch (isUserDisabled), ocr-capacity
+│   │                       #   (read-only pool-capacity math), subscriptions
+│   │                       #   (admin CRUD helpers)
 │   ├── orgs/               # orgs, roles, invites, tokens (hash mint/verify),
 │   │                       #   quotas (usage_events math), origin
 │   ├── share/              # links (mint/revoke), public-reader (public
@@ -731,10 +865,13 @@ ScrimlyPro/
 │   │                       #   (unlock/complete/reopen), samples
 │   ├── matches/            # mapping (validateMapping), confirm (the atomic
 │   │                       #   confirm pipeline), index (sanitizeSquads)
-│   ├── ocr/                # form (parseOcrFormData), ingest (route-level
-│   │                       #   orchestration), index
+│   ├── ocr/                # form (parseOcrFormData + ≤4000px header backstop),
+│   │                       #   ingest (route-level orchestration), index,
+│   │                       #   cache (Phase C 200-entry Pacific-day LRU),
+│   │                       #   telemetry (frozen v1 JSONL parser/aggregator)
 │   ├── gemini/             # client (transport+fallback chain), parse,
-│   │                       #   validate (V1–V4 + retry), index
+│   │                       #   validate (V1–V4 + retry), queue (Phase B
+│   │                       #   waiting room), index
 │   ├── scoring/            # rules (SUPER_RULES), standings
 │   │                       #   (computeStandings + withRanks), index
 │   ├── matching/           # normalize (the pipeline), suggest (matrix),
@@ -742,6 +879,10 @@ ScrimlyPro/
 │   ├── mvp/                # aggregate (within-team merge), lock
 │   │                       #   (validateMvpEntries + lockMvpList),
 │   │                       #   lifecycle (unlockMvp), index
+│   ├── subscriptions/      # S1 pure core: entitlement (precedence chain),
+│   │                       #   quotas (entitlement-driven OCR gate), queries,
+│   │                       #   renewal (credits/expiry math)
+│   ├── eval/               # Phase E OCR scorer (pure, character-exact names)
 │   ├── graphics/           # types (TemplateConfig/specs, 26 AestheticIds),
 │   │                       #   aesthetics (26 templates), availability
 │   │                       #   (art-only picker), fonts (4 named stacks),
@@ -760,8 +901,10 @@ ScrimlyPro/
 │
 ├── scripts/                # npm-run + ops scripts (§9): deploy.sh,
 │                           #   backup-db.mjs, restore-test.mjs, migrate.mjs,
-│                           #   dev-auth-server.mjs, verify-*.sh, acceptance/
-├── tests/                  # 82 Vitest files (§9), tests/auth/, tests/api/,
+│                           #   dev-auth-server.mjs, verify-*.sh, acceptance/,
+│                           #   eval-*.mjs, subscription-expiry-audit.mjs,
+│                           #   ocr-report.mjs (Phase D)
+├── tests/                  # 105 Vitest files (§9), tests/auth/, tests/api/,
 │                           #   tests/rls/, tests/helpers/, global-setup.ts
 ├── styles/admin-theme.css  # M6 admin light theme
 ├── public/                 # icons, hero art, machine.jpeg, templates/<id>/
@@ -792,13 +935,16 @@ public, rate-limited). Keep additions in this ONE place — a temporary
 `/sessions/[id]/mvp`.
 
 **Admin (platform role)**: `/admin`, `/admin/tenants`, `/admin/flags`,
-`/admin/audit`, `/admin/orgs`.
+`/admin/audit`, `/admin/orgs`, `/admin/subscriptions` (S1 plan/quota editor).
 
 **API route handlers**:
 - `/api/auth/{signup,login,logout,forgot-password,reset-password}` —
   server-mediated credentials; rate-limited; enumeration-safe copy for
   credential mismatch only (§4.5).
-- `/api/ocr` — the Gemini ingest (withTenantRoute + org quota + meter-on-success).
+- `/api/ocr` — POST: entitlement + quota gate, then enqueue the OCR job and
+  return a `jobId` (withTenantRoute; 403 SUBSCRIPTION_REQUIRED / 409 quota).
+  `/api/ocr/status?jobId=…` — GET: queue position/result, no-store, 404 on a
+  lost or foreign job (§6.3). Meter-on-success stays in tx2.
 - `/api/sessions/[id]/share` — mint/revoke share links.
 - `/api/orgs/[id]/invites` — mint/list org invites.
 - `/api/dashboard/search` — member ⌘K search (withTenantRoute).
@@ -819,8 +965,9 @@ public, rate-limited). Keep additions in this ONE place — a temporary
 
 ## 9. Tests, scripts, and quality gates
 
-**Test suite** (`npm test` → Vitest, node env; **82 `*.test.ts` files,
-~1,050 `it()`/`test()` declarations** — the "~600+" figure is stale).
+**Test suite** (`npm test` → Vitest, node env; **105 `*.test.ts` files,
+~1,748 `it()`/`test()` declarations** — the "103 / ~1,418", "82 / ~1,050" and
+"~600+" figures are stale).
 Facts that matter:
 - DB-backed tests build throwaway `m*test_*` databases on the Postgres at
   `SUPABASE_DB_URL` (per-file creation + cleanup in `tests/helpers/pg.ts`);
@@ -839,11 +986,16 @@ Facts that matter:
   mvp-lock, rate-limit, login-errors, db, sqlite, cn); `tests/auth/*`
   (public paths, next-url, origin-guard, **action-guard — note the folder**);
   `tests/api/*` (auth-matrix, admin-guard/search/audit-events,
-  impersonation(+dialog), kill-switch, ocr-guard/quota, org-guard-fold,
+  impersonation(+dialog), kill-switch, ocr-guard/entitlement, org-guard-fold,
   org-invites, role-landing, dashboard-queries); `tests/rls/*`
   (tenant-isolation, org-isolation, admin-tables); `tests/orgs/*`,
   `tests/share/*`, `tests/dashboard/*`; `tests/architecture/guards.test.ts`
-  (the route-guard meta-test); `tests/security/secrets-scan.test.ts`.
+  (the route-guard meta-test); `tests/security/secrets-scan.test.ts`. Newer
+   suites: `subscriptions-entitlement`/`-renewal`, `tests/rls/subscriptions`,
+   `tests/api/admin-subscriptions` + `ocr-entitlement` + `ocr-status`,
+   `graphics-entitlement`, `admin-ocr-capacity`, `gemini-queue` (fake-clock
+   pacing/odometer/fairness — no wall-clock waits), `eval-score`, the Phase C
+   dedup/cache suites, and `ocr-telemetry`.
   `tests/helpers/*` and `tests/global-setup.ts` are support files.
 
 **Green-gate set** (what "done" means here — run before every commit). The
@@ -912,8 +1064,11 @@ generate — the diff must be empty).
 | `SUPABASE_DB_URL` | server | Postgres connection (Drizzle + migrations + the RLS-bypassing `getAdminSql()`). Required for anything beyond static pages; on the VM use the **session pooler** URI (port 5432), not the transaction pooler (6543), for `pg_dump`/`pg_restore`. |
 | `SUPABASE_SERVICE_ROLE_KEY` | server, scripts only | Supabase **REST/auth** service-role credential. NEVER client-imported. The SQL admin client does **not** read it — it uses `SUPABASE_DB_URL`; older docs claiming otherwise are stale. |
 | `GEMINI_API_KEY` | server, `/api/ocr` only | OCR key. |
-| `GEMINI_MODEL` / `GEMINI_MODEL_FALLBACKS` | server | Default `gemini-3.1-flash-lite` + 404 fallback chain (`gemini-2.5-flash-lite,gemini-2.0-flash-lite`). |
+| `GEMINI_MODEL` / `GEMINI_MODEL_FALLBACKS` | server | Default `gemini-3.1-flash-lite` + chain (default fallback `gemini-3.5-flash-lite`); provider errors fall through, bad-key phrases fail fast. |
 | `SAMPLE_OCR` | server | `1` = fixture mode (matches 1–3) without a key. **Must be `0` in production.** |
+| `OCR_MODEL_RPM` / `OCR_MODEL_RPD` | server | Per-model sliding 60s dispatch cap (default 12) and daily cap (default 500), the latter resetting at midnight `America/Los_Angeles` (DST-safe). One value applies to every chain model; a comma list maps positionally (e.g. `12,10`). |
+| `OCR_QUEUE_WORKERS` / `OCR_JOB_TIMEOUT_MS` | server | Worker count (default 6) and per-job wall-clock budget in ms (default 180,000 — queue wait + every provider attempt; the SDK's 60s call timeout is the inner bound). **Single process only.** |
+| `OCR_POOL_MONTHLY_CAPACITY` / `OCR_CAPACITY_ALERT_PCT` | server | Admin OCR-capacity card only: sustainable free-pool scans/month (default 20,800) and alert threshold % (default 80). Informs; never gates. |
 | `APP_ORIGIN` | server | Public origin for recovery links and trusted redirect origin; **production fails closed** without it. |
 | `IMP_SECRET` | server | 32-byte hex HMAC key for impersonation cookies; **production fails closed**. |
 | `AUDIT_SALT` | server | sha256(ip + salt) for audit `ip_hash`; missing ⇒ rows carry no hash. |
@@ -987,12 +1142,15 @@ This is **not** a source of truth for the current branch: the repo carries
 many concurrent feature branches and uncommitted work, and the active branch
 changes daily. Always run `git status --short --branch`, `git branch -vv`,
 `git rev-list --left-right --count origin/main...HEAD` and `git log --oneline -20`
-for orientation. `origin/main` is the trunk (local `main` may lag); at
-this revision it sits at `144d5d8`, with P8 graphics feature branches in
-flight and dirty template/test files in the tree. `public/machine.jpeg` is
-now tracked. The old "`landing-page` contains everything" claim is stale —
-that branch is over 70 commits behind `origin/main`. **Never revert or clean
-uncommitted work** — it is usually in-flight P8 re-measurement.
+for orientation. `origin/main` is the trunk (local `main` may lag); at this
+revision (2026-11-29) it sits at `9453584` (PR #21), with S1 and OCR Phases A,
+B, C, D and E-harness all merged and deployed. P8 art branches and an unmerged
+0042 org-quota-trigger branch remain in flight, so secondary worktrees still
+exist; never delete or reset one without its owner's say-so. `public/machine.jpeg`
+is tracked. The old "`landing-page` contains everything" claim is stale — that
+branch is dozens of commits behind `origin/main`. **Never revert or clean
+uncommitted work** — it is usually in-flight P8 re-measurement, org-quota work,
+or a late OCR QA fix.
 
 Build history referenced in comments and reports:
 - **v1-core (C1.1–C7.1)**: scaffold, data layer, pure domain logic
@@ -1025,8 +1183,23 @@ Build history referenced in comments and reports:
   (team-slot defaults, login-error UX, dev-auth stub), EWC Teal / PMSL
   Cobalt 24-team boards, per-skin pinned tests. No P8 report yet; state
   lives in `PROJECT-CONTEXT.md` and the working tree.
+- **S1 subscriptions (2026-11-29)**: `5ab18e7` (merge #14) — entitlement
+  precedence, `/admin/subscriptions`, migrations `0040`/`0041`, trial banner +
+  plan card, write-time quota recheck; `ae816ea` (session cap → monthly).
+- **OCR campaign (Phases A–E-harness, 2026-11-29 — all merged and deployed)**:
+  A = model chain (`b868b40` / PR #17; `46b3e3b`, `4afab9d`, `1d45817` —
+  provider fall-through + fail-fast bad key); B = in-process queue (`dcb5622`,
+  `3ba2877`, `7db0045`, merged `3a094ff` / PR #20 — enqueue/status +
+  queue-position UI; `7df4b6d` — QA fixes: odometer race, tx2 re-check, poll
+  resilience); C = adjacent-frame dHash dedup + "Include anyway", ≤4000px
+  PNG/JPEG header backstop, and the 200-entry Pacific-day LRU cache
+  (`3a51725`, `a9210ea`, `c13372a`, merged `9453584` / PR #21), plus the admin
+  OCR-capacity card (`b8635e7`, `195f390`, merged `0538958` / PR #18); D =
+  telemetry parser + `ocr-report.mjs` (`1b9f6ca` / PR #19); E = eval harness
+  (`41cf060`, `420e4df`, `eedc6ef`, merged `e7b3821` / PR #15).
 - Deliberately NOT built / parking lot (do not start without instruction):
-  payments/entitlements, email delivery of invites, per-match graphics
+  payments (S1 built **subscriptions/entitlements**, not billing), email delivery
+  of invites, per-match graphics
   (data already supports it), custom template upload, org-level kill-switch
   wiring, Redis-backed limiters, Storage-bucket logos (still data URLs),
   share-link OG tags and expiry defaults, ownership transfer, Next 17
@@ -1073,6 +1246,13 @@ Build history referenced in comments and reports:
 13. **UI edits trigger the Impeccable hook** (`.claude/settings.local.json`);
     load `.claude/skills/impeccable/` guidance before shaping UI, and keep
     copy free of AI-slop patterns (`.claude/skills/no-ai-slop-text.md`).
+14. **Never bypass entitlement.** Use `resolveEntitlement()` and the pure
+    `lib/subscriptions/*` helpers; free tier gets no AI and only
+    `FREE_AESTHETIC_IDS`, with expired rows treated as cancel (no trial fallback).
+15. **Keep the OCR queue single-process.** Never add a second `next start`
+    replica or pm2 cluster mode without first replacing the in-memory registry
+    with a DB-backed queue. Model-chain/queue changes need the eval harness and
+    the fake-clock queue suite, not just a prompt tweak.
 
 ## 14. Post-deploy change workflow (`main` is protected)
 
@@ -1149,6 +1329,11 @@ VM rules:
   `openssl rand -hex 32`/`-hex 16`. `SUPABASE_DB_URL` should be the **session
   pooler** URI (port 5432, IPv4-reachable; transaction mode is 6543). Supabase
   Auth URL config must include the Site URL and `https://DOMAIN/**` redirect.
+- **Keep exactly ONE `next start` process.** The Phase B OCR queue's registry,
+  RPM windows and Pacific odometers are module memory; a second replica (or pm2
+  cluster) forks them and breaks both pacing and `/api/ocr/status`. The
+  `ocr_call`/`ocr_job` JSONL lines go to journald — `scripts/ocr-report.mjs`
+  (Phase D, merged) is how they are parsed, not a new DB table.
 - Nightly cron (runbook §8): 03:10 UTC
   `BACKUP_DIR=/home/ubuntu/backups ... scripts/backup-db.mjs` (the nightly DB
   hit also prevents Supabase free-tier **7-day inactivity pause** — a paused
