@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import clsx from "clsx";
 
 import {
@@ -15,12 +15,15 @@ import { buttonStyles, EmptyState, StatusChip } from "@/components/app/ui";
 import { CameraIcon } from "@/components/dashboard/icons";
 import { MAX_IMAGES, MAX_IMAGE_BYTES, TOTAL_PAYLOAD_BYTES } from "@/lib/ocr/form";
 
-import { resizeImageFile } from "./resize-images";
+import { selectFrames, type FrameSelection } from "./dedup";
+import { prepareImageFile, type PreparedFrame } from "./resize-images";
 
 type QueuedFile = {
   id: string;
   file: File;
   previewUrl: string;
+  /** Set once the browser has decoded/resized the file and hashed its grid. */
+  prepared: PreparedFrame | null;
 };
 
 type OcrError = { code: string; message: string };
@@ -34,6 +37,21 @@ type OcrStatus =
   | { state: "lost" };
 
 type EnqueueResult = { ok: true; jobId: string; position: number };
+/** Phase C: a result-cache hit is a direct 200 with the ingest payload. */
+type CacheHitResult = {
+  ok: true;
+  matchId: string;
+  matchNo: number;
+  status: "draft";
+  model: "cache";
+  retried: false;
+  squads: unknown[];
+  warnings: unknown[];
+};
+type OcrResponse =
+  | EnqueueResult
+  | CacheHitResult
+  | { ok: false; error: OcrError };
 
 const POLL_MS = 2000;
 
@@ -83,8 +101,28 @@ export function UploadPanel({
   const [busy, setBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState("");
   const [dragging, setDragging] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  /** Explicit "Include anyway" frame indices (upload-order indices). */
+  const [overridden, setOverridden] = useState<ReadonlySet<number>>(new Set());
+  const prepCount = useRef(0);
   const pollAbort = useRef<AbortController | null>(null);
   const activeJobId = useRef<string | null>(null);
+
+  // Re-plan from the ALREADY-COMPUTED hashes. No decode/canvas work happens
+  // on an override click — only the selection plan changes.
+  const allPrepared = queue.length > 0 && queue.every((q) => q.prepared !== null);
+  const selection = useMemo<FrameSelection>(() => {
+    if (!allPrepared) {
+      return { keptIndices: queue.map((_, i) => i), droppedIndices: [] };
+    }
+    return selectFrames(
+      queue.map((q) => q.prepared!.hash),
+      overridden,
+    );
+  }, [queue, allPrepared, overridden]);
+  const activeFiles = selection.keptIndices
+    .map((i) => queue[i])
+    .filter((q): q is QueuedFile => q !== undefined);
 
   // Stop polling on unmount or when the tab is hidden — no background churn.
   // Coming back to a VISIBLE tab resumes the in-flight scan instead of
@@ -117,7 +155,7 @@ export function UploadPanel({
     );
   }
 
-  function addFiles(files: File[]): void {
+  async function addFiles(files: File[]): Promise<void> {
     if (files.length === 0) return;
     setError(null);
     const merged = [...queue.map((q) => q.file), ...files];
@@ -127,39 +165,74 @@ export function UploadPanel({
       return;
     }
     setNotice(null);
-    setQueue(
-      merged.map((file, i) => {
-        const existing = queue[i];
-        if (existing && existing.file === file) return existing;
-        return {
-          id: `${file.name}-${file.size}-${i}`,
-          file,
-          previewUrl: URL.createObjectURL(file),
-        };
-      }),
-    );
+    const start = queue.length;
+    const added: QueuedFile[] = files.map((file, i) => ({
+      id: `${file.name}-${file.size}-${start + i}`,
+      file,
+      previewUrl: URL.createObjectURL(file),
+      prepared: null,
+    }));
+    // Any queue membership/order change resets explicit overrides: they are
+    // indices into the current upload order, not identities of files.
+    setOverridden(new Set());
+    setQueue((prev) => [...prev, ...added]);
+    setPreparing(true);
+    prepCount.current += 1;
+    try {
+      const prepared = await Promise.all(added.map((q) => prepareImageFile(q.file)));
+      const byId = new Map(added.map((q, i) => [q.id, prepared[i]!]));
+      setQueue((prev) =>
+        prev.map((q) => {
+          const next = byId.get(q.id);
+          return next ? { ...q, prepared: next } : q;
+        }),
+      );
+    } catch (err) {
+      setError({
+        code: "PREP_FAILED",
+        message: err instanceof Error ? err.message : "Could not read that screenshot.",
+      });
+    } finally {
+      prepCount.current -= 1;
+      if (prepCount.current === 0) setPreparing(false);
+    }
   }
 
+  /** `index` is an ACTIVE-list position, not a raw upload-order index. */
   function removeAt(index: number): void {
+    const rawIndex = selection.keptIndices[index];
+    if (rawIndex === undefined) return;
     setQueue((prev) => {
       const next = [...prev];
-      const [removed] = next.splice(index, 1);
+      const [removed] = next.splice(rawIndex, 1);
       if (removed) URL.revokeObjectURL(removed.previewUrl);
       return next;
     });
+    setOverridden(new Set());
     setNotice(null);
   }
 
   function move(index: number, delta: -1 | 1): void {
+    const rawA = selection.keptIndices[index];
+    const rawB = selection.keptIndices[index + delta];
+    if (rawA === undefined || rawB === undefined) return;
     setQueue((prev) => {
       const next = [...prev];
-      const target = index + delta;
-      if (target < 0 || target >= next.length) return prev;
-      const a = next[index];
-      const b = next[target];
+      const a = next[rawA];
+      const b = next[rawB];
       if (!a || !b) return prev;
-      next[index] = b;
-      next[target] = a;
+      next[rawA] = b;
+      next[rawB] = a;
+      return next;
+    });
+    setOverridden(new Set());
+  }
+
+  /** One-click override: keep this frame and re-plan every later frame from it. */
+  function includeAnyway(rawIndex: number): void {
+    setOverridden((prev) => {
+      const next = new Set(prev);
+      next.add(rawIndex);
       return next;
     });
   }
@@ -167,8 +240,8 @@ export function UploadPanel({
   function onDrop(event: DragEvent<HTMLDivElement>): void {
     event.preventDefault();
     setDragging(false);
-    if (busy) return;
-    addFiles(Array.from(event.dataTransfer.files));
+    if (busy || preparing) return;
+    void addFiles(Array.from(event.dataTransfer.files));
   }
 
   /** Abortable gap — no timers left running after unmount/hide. */
@@ -289,7 +362,8 @@ export function UploadPanel({
   }
 
   async function handleParse(): Promise<void> {
-    const problem = validateQueue(queue.map((q) => q.file));
+    if (preparing || !allPrepared) return; // never upload half-planned frames
+    const problem = validateQueue(activeFiles.map((q) => q.file));
     if (problem) {
       setNotice(problem);
       return;
@@ -301,40 +375,44 @@ export function UploadPanel({
       const form = new FormData();
       form.set("sessionId", sessionId);
       form.set("matchNo", String(matchNo));
-      for (let i = 0; i < queue.length; i++) {
-        const queued = queue[i];
-        if (!queued) continue;
-        setBusyLabel(`Reading screenshots… ${i + 1}/${queue.length}`);
-        // Client downscale (R10); WhatsApp-small shots pass through untouched.
-        const dataUrl = await resizeImageFile(queued.file);
-        const blob = await (await fetch(dataUrl)).blob();
-        const mime = dataUrl.startsWith("data:image/png")
-          ? "image/png"
-          : "image/jpeg";
+      for (let j = 0; j < activeFiles.length; j++) {
+        const queued = activeFiles[j]!;
+        const prepared = queued.prepared;
+        if (!prepared) throw new Error("Still preparing screenshots — try again.");
+        setBusyLabel(`Reading screenshots… ${j + 1}/${activeFiles.length}`);
+        // Client downscale (R10) was already done when the file was added;
+        // the cached data URL is the exact frame whose hash we planned from.
+        const blob = await (await fetch(prepared.dataUrl)).blob();
         const name =
           queued.file.name.replace(/\.[^.]*$/, "") +
-          (mime === "image/png" ? ".png" : ".jpg");
-        form.append("images", new File([blob], name, { type: mime }));
+          (prepared.mimeType === "image/png" ? ".png" : ".jpg");
+        form.append("images", new File([blob], name, { type: prepared.mimeType }));
       }
-      setBusyLabel(`Reading ${queue.length} screenshots…`);
+      setBusyLabel(`Reading ${activeFiles.length} screenshots…`);
       const res = await fetch("/api/ocr", { method: "POST", body: form });
-      const json = (await res.json()) as
-        | EnqueueResult
-        | { ok: true }
-        | { ok: false; error: OcrError };
-      if (res.ok && json.ok && "jobId" in json) {
+      const json = (await res.json()) as OcrResponse;
+      if (!res.ok || json.ok !== true) {
+        const failure = json as { ok: false; error: OcrError };
+        setError(
+          failure.error ?? {
+            code: "UPLOAD_FAILED",
+            message: `Upload failed (${res.status}). Please retry.`,
+          },
+        );
+        return;
+      }
+      if ("jobId" in json && typeof json.jobId === "string") {
         // 202: the ticket is in the waiting room. Watch its position tick down.
         deferred = true;
         activeJobId.current = json.jobId;
         startPolling(json.jobId, json.position);
         return;
       }
-      if (json.ok) {
-        // Legacy synchronous success (pre-Queue builds) — still refresh.
-        router.refresh();
-        return;
-      }
-      setError(json.error);
+      // 200: synchronous success — Phase C's result-cache hit (model:"cache")
+      // arrives here with the ingest payload directly. There is NO job to
+      // poll, so go straight to the refreshed draft review form.
+      router.refresh();
+      return;
     } catch (err) {
       setError({
         code: "NETWORK",
@@ -412,7 +490,7 @@ export function UploadPanel({
       >
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || preparing}
           onClick={() => inputRef.current?.click()}
           className="flex w-full flex-col items-center gap-2 rounded-[16px] px-4 py-8 text-center transition-colors hover:bg-dash-bg/70 disabled:opacity-50"
         >
@@ -437,7 +515,7 @@ export function UploadPanel({
         multiple
         className="hidden"
         onChange={(e) => {
-          addFiles(Array.from(e.target.files ?? []));
+          void addFiles(Array.from(e.target.files ?? []));
           e.target.value = "";
         }}
       />
@@ -452,6 +530,7 @@ export function UploadPanel({
       ) : null}
 
       {queue.length > 0 ? (
+        <>
         <section aria-labelledby="upload-queue-heading">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2
@@ -461,11 +540,11 @@ export function UploadPanel({
               Upload queue
             </h2>
             <p className="text-[12px] text-dash-ink3">
-              Order is the order you added them. Reorder with the arrows.
+              Only these will be read. Reorder with the arrows.
             </p>
           </div>
           <ul className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-            {queue.map((queued, index) => (
+            {activeFiles.map((queued, index) => (
               <li
                 key={queued.id}
                 className="overflow-hidden rounded-dash border border-dash-line bg-dash-surface"
@@ -501,7 +580,7 @@ export function UploadPanel({
                     <button
                       type="button"
                       aria-label={`Move screenshot ${index + 1} down`}
-                      disabled={busy || index === queue.length - 1}
+                      disabled={busy || index === activeFiles.length - 1}
                       onClick={() => move(index, 1)}
                       className="flex size-11 items-center justify-center rounded-full text-dash-ink2 transition-colors hover:bg-dash-bg hover:text-dash-ink disabled:opacity-25"
                     >
@@ -522,6 +601,58 @@ export function UploadPanel({
             ))}
           </ul>
         </section>
+        {selection.droppedIndices.length > 0 ? (
+          <section
+            aria-labelledby="skipped-heading"
+            className="rounded-dash border border-dash-amber-bg bg-dash-amber-bg/30 p-3"
+          >
+            <h2
+              id="skipped-heading"
+              className="text-sm font-bold text-dash-amber-ink"
+            >
+              We skipped {selection.droppedIndices.length} duplicate-looking
+              screenshot(s)
+            </h2>
+            <p className="mt-1 text-[12px] leading-5 text-dash-ink2">
+              These look almost identical to the shot before them. If one is
+              actually different, include it below — we&apos;ll re-check the
+              ones after it.
+            </p>
+            <ul className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5">
+              {selection.droppedIndices.map((rawIndex) => {
+                const queued = queue[rawIndex];
+                if (!queued) return null;
+                return (
+                  <li
+                    key={queued.id}
+                    className="overflow-hidden rounded-[10px] border border-dash-line bg-dash-surface"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={queued.previewUrl}
+                      alt={`Skipped screenshot ${rawIndex + 1}`}
+                      className="aspect-[4/3] w-full bg-dash-bg object-cover opacity-75"
+                    />
+                    <div className="p-1.5">
+                      <p className="text-[11px] font-semibold text-dash-ink2">
+                        Original #{rawIndex + 1}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={busy || preparing}
+                        onClick={() => includeAnyway(rawIndex)}
+                        className="mt-1 w-full rounded-full bg-dash-ink px-2 py-1 text-[11px] font-semibold text-white transition-opacity hover:opacity-85 disabled:opacity-40"
+                      >
+                        Include anyway
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ) : null}
+        </>
       ) : (
         <div className="flex items-start gap-3 rounded-dash bg-dash-surface p-4 text-[13px] leading-5 text-dash-ink3">
           <ImageIcon
@@ -538,7 +669,7 @@ export function UploadPanel({
 
       <button
         type="button"
-        disabled={busy || queue.length === 0}
+        disabled={busy || preparing || !allPrepared || activeFiles.length === 0}
         onClick={() => {
           void handleParse();
         }}
@@ -546,7 +677,9 @@ export function UploadPanel({
       >
         {busy && busyLabel
           ? busyLabel
-          : `Read ${queue.length || ""} screenshot${queue.length === 1 ? "" : "s"} with AI`}
+          : preparing
+            ? "Reading screenshots…"
+            : `Read ${activeFiles.length || ""} screenshot${activeFiles.length === 1 ? "" : "s"} with AI`}
       </button>
       {busy ? (
         <div

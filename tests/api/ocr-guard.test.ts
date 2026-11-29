@@ -76,10 +76,15 @@ async function seedSessions() {
   ]);
 }
 
+// A real 1×1 PNG header: Phase C's fail-closed dimension parser rejects the
+// old 8-byte dummy, which never declared IHDR dimensions.
+const PNG_1X1 = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+
 function pngFile(): File {
-  return new File([new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])], "shot.png", {
-    type: "image/png",
-  });
+  return new File([PNG_1X1], "shot.png", { type: "image/png" });
 }
 
 function buildForm(opts: {

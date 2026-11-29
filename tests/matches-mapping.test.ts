@@ -157,7 +157,11 @@ describe("shouldResize (upload downscale gate)", () => {
 
 describe("parseOcrFormData total payload guard (C5.3 §2.6)", () => {
   function bigJpeg(name: string, bytes: number): File {
-    return new File([new Uint8Array(bytes)], name, { type: "image/jpeg" });
+    const data = new Uint8Array(bytes);
+    // Phase C's dimension backstop needs a real SOF0 header; the rest stays
+    // zero-filled so the payload-size assertions are unchanged.
+    data.set([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x07, 0x08, 0x07, 0x80, 0x04, 0x38]);
+    return new File([data], name, { type: "image/jpeg" });
   }
 
   it("5 × 4.2MB (21MB total, each file legal) → BAD_REQUEST", async () => {
