@@ -226,6 +226,27 @@ describe("generateSquads", () => {
     });
   });
 
+  it.each([
+    ["non-JSON", "I could not read the screenshot"],
+    ["non-array", JSON.stringify({ squads: [] })],
+  ])(
+    "%s from the fallback model → PARSE_FAILED there, no third call",
+    async (_label, text) => {
+      stubModelEnv();
+      const callModel = vi.fn(async (model: string) => {
+        if (model === "model-a") throw new Error("429 quota exceeded");
+        if (model === "model-b") return text;
+        return VALID_TEXT;
+      });
+
+      await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
+        code: "PARSE_FAILED",
+        detail: expect.stringContaining("model-b"),
+      });
+      expect(callModel).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it("404 on models 1 and 2 → falls back to model 3, called 3×", async () => {
     stubModelEnv();
     const callModel = vi.fn(async (model: string) => {
@@ -252,16 +273,206 @@ describe("generateSquads", () => {
     expect(callModel).toHaveBeenCalledTimes(3);
   });
 
-  it("non-404 error (quota) → MODEL_FAILED immediately, called once", async () => {
+  it("429 → falls through to model-b, called 2×", async () => {
+    stubModelEnv();
+    const callModel = vi.fn(async (model: string) => {
+      if (model !== "model-b") throw new Error("429 quota exceeded");
+      return VALID_TEXT;
+    });
+
+    const result = await generateSquads(IMAGES, 16, { callModel });
+
+    expect(result.model).toBe("model-b");
+    expect(callModel).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["403", "403 Forbidden"],
+    ["503", "503 Service Unavailable"],
+    ["RESOURCE_EXHAUSTED", "RESOURCE_EXHAUSTED"],
+    ["quota", "quota exceeded"],
+  ])("%s → falls through to model-b, called 2×", async (_label, message) => {
+    stubModelEnv();
+    const callModel = vi.fn(async (model: string) => {
+      if (model !== "model-b") throw new Error(message);
+      return VALID_TEXT;
+    });
+
+    const result = await generateSquads(IMAGES, 16, { callModel });
+
+    expect(result.model).toBe("model-b");
+    expect(callModel).toHaveBeenCalledTimes(2);
+  });
+
+  it("numeric SDK status field (429) → falls through too", async () => {
+    stubModelEnv();
+    const callModel = vi.fn(async (model: string) => {
+      if (model !== "model-b") {
+        throw Object.assign(new Error("provider busy"), { status: 429 });
+      }
+      return VALID_TEXT;
+    });
+
+    const result = await generateSquads(IMAGES, 16, { callModel });
+
+    expect(result.model).toBe("model-b");
+    expect(callModel).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["timeout", "Request timeout"],
+    ["timed out", "The request timed out"],
+    ["aborted", "The operation was aborted"],
+  ])("SDK %s message → falls through to model-b", async (_label, message) => {
+    stubModelEnv();
+    const callModel = vi.fn(async (model: string) => {
+      if (model !== "model-b") throw new Error(message);
+      return VALID_TEXT;
+    });
+
+    const result = await generateSquads(IMAGES, 16, { callModel });
+
+    expect(result.model).toBe("model-b");
+    expect(callModel).toHaveBeenCalledTimes(2);
+  });
+
+  it("numeric SDK code field (503) → falls through too", async () => {
+    stubModelEnv();
+    const callModel = vi.fn(async (model: string) => {
+      if (model !== "model-b") {
+        throw Object.assign(new Error("provider unavailable"), { code: 503 });
+      }
+      return VALID_TEXT;
+    });
+
+    const result = await generateSquads(IMAGES, 16, { callModel });
+
+    expect(result.model).toBe("model-b");
+    expect(callModel).toHaveBeenCalledTimes(2);
+  });
+
+  it("numeric status beats an incidental 401 in the message", async () => {
+    stubModelEnv();
+    const callModel = vi.fn(async (model: string) => {
+      if (model !== "model-b") {
+        throw Object.assign(new Error("quota exceeded for user 401"), { status: 429 });
+      }
+      return VALID_TEXT;
+    });
+
+    const result = await generateSquads(IMAGES, 16, { callModel });
+
+    expect(result.model).toBe("model-b");
+    expect(callModel).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [400, "API key not valid. Please pass a valid API key."],
+    [429, "API key not valid"],
+    [403, "Invalid API key"],
+  ])(
+    "numeric status %s + bad-key phrase → MODEL_FAILED after exactly 1 call (fail fast)",
+    async (status, message) => {
+      stubModelEnv();
+      const callModel = vi.fn(async () => {
+        throw Object.assign(new Error(message), { status });
+      });
+
+      await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
+        code: "MODEL_FAILED",
+        detail: message,
+      });
+      expect(callModel).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("unrecognized numeric status with a timeout message → falls through", async () => {
+    stubModelEnv();
+    const callModel = vi.fn(async (model: string) => {
+      if (model !== "model-b") {
+        throw Object.assign(new Error("Request timed out"), { status: 408 });
+      }
+      return VALID_TEXT;
+    });
+
+    const result = await generateSquads(IMAGES, 16, { callModel });
+
+    expect(result.model).toBe("model-b");
+    expect(callModel).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["401", "401 Unauthorized"],
+    ["API key not valid", "API key not valid"],
+  ])("%s → MODEL_FAILED after exactly 1 call (fail fast)", async (_label, message) => {
     stubModelEnv();
     const callModel = vi.fn(async () => {
-      throw new Error("429 quota exceeded");
+      throw new Error(message);
     });
 
     await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
       code: "MODEL_FAILED",
+      detail: message,
     });
     expect(callModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("numeric SDK status 401 → MODEL_FAILED after exactly 1 call (fail fast)", async () => {
+    stubModelEnv();
+    const callModel = vi.fn(async () => {
+      throw Object.assign(new Error("unauthorized"), { status: 401 });
+    });
+
+    await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
+      code: "MODEL_FAILED",
+      detail: "unauthorized",
+    });
+    expect(callModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("GeminiError from callModel is rethrown untouched (no fallback burn)", async () => {
+    stubModelEnv();
+    const original = new GeminiError("PARSE_FAILED", "sentinel detail");
+    const callModel = vi.fn(async () => {
+      throw original;
+    });
+
+    await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toBe(original);
+    expect(callModel).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["model-b", "model-c"],
+    ["model-c", "model-a"],
+    ["model-z", "model-a"],
+  ])("skipModel %s → retry chain starts on %s", async (skipModel, expected) => {
+    stubModelEnv();
+    const callModel = vi.fn(async () => VALID_TEXT);
+
+    const result = await generateSquads(IMAGES, 16, { callModel, skipModel });
+
+    expect(result.model).toBe(expected);
+    expect(callModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("every model retryable-errored → MODEL_FAILED naming the LAST tried model", async () => {
+    stubModelEnv();
+    const messages = [
+      "429 quota exceeded",
+      "403 Forbidden",
+      "503 Service Unavailable",
+    ];
+    const callModel = vi.fn(async (model: string) => {
+      const index = ["model-a", "model-b", "model-c"].indexOf(model);
+      throw new Error(messages[index]);
+    });
+
+    await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
+      code: "MODEL_FAILED",
+      detail: "all models unavailable (last tried: model-c)",
+    });
+    expect(callModel).toHaveBeenCalledTimes(3);
+    expect(mockCalls(callModel)[2][0]).toBe("model-c");
   });
 
   it("no API key and no injected callModel → GEMINI_NO_KEY (no network possible)", async () => {
@@ -305,6 +516,46 @@ describe("parseMatchSquads", () => {
     const [, parts] = mockCalls(callModel)[1];
     const prompt = String(parts[parts.length - 1].text);
     expect(prompt).toContain("Previous extraction failed: MISSING_SQUADS: extracted 15, expected 16");
+  });
+
+  it("validation failure → 2nd reading starts on a different model, note intact", async () => {
+    stubModelEnv();
+    const invalidText = JSON.stringify(makeValidSquads().slice(0, 15));
+    const callModel = vi.fn(async (model: string) =>
+      model === "model-a" ? invalidText : VALID_TEXT,
+    );
+
+    const result = await parseMatchSquads(IMAGES, 16, { callModel });
+
+    expect(result.retried).toBe(true);
+    expect(result.model).toBe("model-b");
+    expect(validateSquads(result.squads, 16).ok).toBe(true);
+    expect(callModel).toHaveBeenCalledTimes(2);
+    expect(mockCalls(callModel)[0][0]).toBe("model-a");
+    expect(mockCalls(callModel)[1][0]).toBe("model-b");
+    const [, parts] = mockCalls(callModel)[1];
+    expect(String(parts[parts.length - 1].text)).toContain(
+      "Previous extraction failed: MISSING_SQUADS: extracted 15, expected 16",
+    );
+  });
+
+  it("single-model config → corrective retry uses model-a again, still succeeds", async () => {
+    stubModelEnv();
+    vi.stubEnv("GEMINI_MODEL_FALLBACKS", "");
+    const invalidText = JSON.stringify(makeValidSquads().slice(0, 15));
+    const callModel = vi.fn(async () => VALID_TEXT);
+    callModel.mockImplementationOnce(async () => invalidText);
+
+    const result = await parseMatchSquads(IMAGES, 16, { callModel });
+
+    expect(result.retried).toBe(true);
+    expect(result.model).toBe("model-a");
+    expect(result.squads).toHaveLength(16);
+    expect(callModel).toHaveBeenCalledTimes(2);
+    expect(mockCalls(callModel).map(([model]) => model)).toEqual([
+      "model-a",
+      "model-a",
+    ]);
   });
 
   it("invalid twice → VALIDATION_FAILED carrying the failure, called exactly 2×", async () => {

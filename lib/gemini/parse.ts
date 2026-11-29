@@ -24,7 +24,8 @@ function failureReason(failure: ValidationFailure): string {
 
 /**
  * generateSquads → validateSquads, with ONE corrective retry: the second call
- * appends "Previous extraction failed: {reason}. Fix this." to the prompt.
+ * appends "Previous extraction failed: {reason}. Fix this." to the prompt and
+ * starts on another model (same model again only if it is the sole option).
  * Still failing → GeminiError("VALIDATION_FAILED") carrying the failure.
  *
  * Retrying on lobby kills > 99 would pressure the model to fabricate lower
@@ -56,6 +57,7 @@ export async function parseMatchSquads(
 
   const second = await generateSquads(images, teamCount, {
     callModel: opts?.callModel,
+    skipModel: first.model, // re-read with the OTHER model, not the one that just failed
     extraInstructions: `Previous extraction failed: ${failureReason(firstResult.failure)}. Fix this.`,
   });
   const secondResult = validateSquads(second.squads, teamCount);
