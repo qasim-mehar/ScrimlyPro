@@ -82,7 +82,7 @@ function asUser<T>(user: string, fn: (userDb: Db) => Promise<T>): Promise<T> {
 }
 
 describe("orgs: create + membership", () => {
-  it("createOrg mints org + owner membership + default quota (100/300)", async () => {
+  it("createOrg mints org + owner membership + default quota (200/300)", async () => {
     const orgId = await asUser(OUTSIDER, (userDb) =>
       createOrg(userDb, "  New Org  ", OUTSIDER),
     );
@@ -100,7 +100,7 @@ describe("orgs: create + membership", () => {
     expect(membership.role).toBe("owner");
 
     const quota = await getOrgQuota(db, orgId);
-    expect(quota).toEqual({ maxSessions: 100, monthlyOcrCalls: 300 });
+    expect(quota).toEqual({ maxSessions: 200, monthlyOcrCalls: 300 });
   });
 
   it("getActiveOrgs lists memberships oldest-first; ensurePersonalOrg reuses", async () => {
@@ -136,6 +136,36 @@ describe("orgs: create + membership", () => {
     expect(roleAtLeast("admin", "admin")).toBe(true);
     expect(roleAtLeast("member", "admin")).toBe(false);
     expect(roleAtLeast("admin", "owner")).toBe(false);
+  });
+});
+
+describe("org bootstrap quota (0042)", () => {
+  it("a fresh DB mints max_sessions=200 on inserting a brand-new organization", async () => {
+    // beforeEach created this throwaway DB via the full migration set,
+    // including 0042. Insert the org directly — no app-side quota insert and
+    // no createOrg helper — so only the AFTER INSERT trigger can mint the row.
+    const creator = "66666666-6666-6666-6666-666666666666";
+    await db.execute(
+      sql`insert into auth.users (id, email) values (${creator}, ${creator + "@test.dev"}) on conflict (id) do nothing`,
+    );
+    const orgId = crypto.randomUUID();
+    await db.insert(schema.organizations).values({
+      id: orgId,
+      name: "Fresh Org",
+      slug: `u-${crypto.randomUUID().replace("-", "").slice(0, 8)}`,
+      createdBy: creator,
+    });
+
+    const quota = (
+      await db
+        .select({
+          maxSessions: schema.orgQuotas.maxSessions,
+          monthlyOcrCalls: schema.orgQuotas.monthlyOcrCalls,
+        })
+        .from(schema.orgQuotas)
+        .where(eq(schema.orgQuotas.orgId, orgId))
+    )[0];
+    expect(quota).toEqual({ maxSessions: 200, monthlyOcrCalls: 300 });
   });
 });
 

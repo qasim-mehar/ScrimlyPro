@@ -92,6 +92,13 @@
       "when": 1795910400000,
       "tag": "0041_session-quota-monthly",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795974384403,
+      "tag": "0042_org-quota-trigger-200",
+      "breakpoints": true
     }
   ]
 }
