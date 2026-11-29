@@ -116,20 +116,24 @@ function ensureTypeStripping() {
 }
 
 async function main() {
-  let flags;
-  try {
-    flags = parseArgs(process.argv.slice(2));
-  } catch (err) {
-    console.error(`ocr-report: ${err.message}\n\n${USAGE}`);
-    process.exit(2);
-  }
-  if (flags.help) {
+  const argv = process.argv.slice(2);
+  // --help is an unconditional zero-side-effect exit, even alongside bad flags.
+  if (argv.includes("-h") || argv.includes("--help")) {
     console.log(USAGE);
     return;
   }
 
+  let flags;
+  try {
+    flags = parseArgs(argv);
+  } catch (err) {
+    console.error(`ocr-report: ${err.message}\n\n${USAGE}`);
+    process.exit(2);
+  }
+
   const since = flags.since ?? "24h";
-  if (since !== "24h" && since !== "7d" && Number.isNaN(Date.parse(since))) {
+  const isoShape = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+  if (since !== "24h" && since !== "7d" && !(isoShape.test(since) && !Number.isNaN(Date.parse(since)))) {
     console.error(`ocr-report: --since "${since}" is not 24h, 7d, or an ISO timestamp`);
     process.exit(2);
   }

@@ -105,7 +105,7 @@ export interface ModelReport {
   tokensOut: number;
   avgTokensIn: number;
   avgTokensOut: number;
-  latencyAvgMs: number;
+  latencyAvgMs: number | null;
   latencyP95Ms: number | null;
 }
 
@@ -144,8 +144,9 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
+/** Counts/latencies are non-negative by contract; corrupt negatives drop to null. */
 function number(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
 function flag(value: unknown): boolean | null {
@@ -352,7 +353,7 @@ export function aggregateTelemetry(records: readonly TelemetryRecord[]): Telemet
       tokensOut: bucket.tokensOut,
       avgTokensIn: bucket.calls ? round(bucket.tokensIn / bucket.calls) : 0,
       avgTokensOut: bucket.calls ? round(bucket.tokensOut / bucket.calls) : 0,
-      latencyAvgMs: bucket.latency.length ? round(mean(bucket.latency)) : 0,
+      latencyAvgMs: bucket.latency.length ? round(mean(bucket.latency)) : null,
       latencyP95Ms: roundedPercentile(bucket.latency, 0.95),
     }))
     .sort((a, b) => b.calls - a.calls || a.model.localeCompare(b.model));

@@ -160,7 +160,7 @@ describe("parser — v1 contract + whitelist", () => {
       kind: "ocr_job",
       outcome: null,
       ts: null,
-      squads: -3,
+      squads: null, // negative values are dropped, not aggregated
       orgId: null,
     });
   });
@@ -180,10 +180,17 @@ describe("parser — v1 contract + whitelist", () => {
 
   it("job lines also drop every field outside the frozen whitelist", () => {
     const { records } = parseTelemetryLines([
-      JOB({ email: "someone@example.com", squadNames: ["PII"], prompt: "secret" }),
+      JOB({
+        email: "someone@example.com",
+        squadNames: ["PII"],
+        prompt: "secret",
+        reason: "job_deadline", // Phase B's explicit B12 exception — still not v1
+      }),
     ]);
     expect(Object.keys(records[0])).toEqual([...OCR_JOB_FIELDS]);
-    expect(JSON.stringify(records[0])).not.toContain("example.com");
+    const serialized = JSON.stringify(records[0]);
+    expect(serialized).not.toContain("example.com");
+    expect(serialized).not.toContain("job_deadline");
   });
 });
 
@@ -252,9 +259,12 @@ describe("aggregation — D2/D3 shapes", () => {
 
   it("queue stats are null when absent; zeroed empty report renders cleanly", () => {
     const withoutQueue = reportFromLines([
-      CALL({ queueWaitMs: null }),
+      CALL({ queueWaitMs: null, latencyMs: null }),
       JOB({ outcome: "validation_failed" }),
     ]);
+    expect(withoutQueue.models[0].latencyAvgMs).toBeNull();
+    expect(withoutQueue.models[0].latencyP95Ms).toBeNull();
+    expect(formatReport(withoutQueue)).toContain("n/a");
     expect(withoutQueue.global.queueWaitAvgMs).toBeNull();
     expect(withoutQueue.global.queueWaitP95Ms).toBeNull();
     expect(withoutQueue.global.validationFailedRatePct).toBe(100);
@@ -283,11 +293,13 @@ describe("aggregation — D2/D3 shapes", () => {
 
 describe("thin shell — scripts/ocr-report.mjs", () => {
   it("--help exits 0 with usage text and no side effects (even with bad flags)", () => {
-    const stdout = execFileSync(process.execPath, [SCRIPT, "--help", "--file", "does-not-exist"], {
-      encoding: "utf8",
-    });
-    expect(stdout).toContain("Usage:");
-    expect(stdout).toContain("--since");
+    for (const extra of ["--file", "does-not-exist", "--bogus"]) {
+      const stdout = execFileSync(process.execPath, [SCRIPT, "--help", extra], {
+        encoding: "utf8",
+      });
+      expect(stdout).toContain("Usage:");
+      expect(stdout).toContain("--since");
+    }
   });
 
   it("--file fixture produces the same numbers as feeding lines directly", () => {
