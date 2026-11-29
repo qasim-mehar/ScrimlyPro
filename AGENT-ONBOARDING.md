@@ -335,7 +335,7 @@ follow the reconciliation procedure in LANES-README.md after generating.
 - `org_invites` — role bounded `admin|member`, SHA-256 `token_hash` unique,
   expiry, accepted-at. Raw token never stored.
 - `org_quotas` — platform-owned (members SELECT-only; minted by a bootstrap
-  trigger): `max_sessions` (100), `monthly_ocr_calls` (300). Raising a limit
+  trigger): `max_sessions` (200/month), `monthly_ocr_calls` (300). Raising a limit
   is a platform-side SQL operation.
 - `share_links` — per session, hashed token, creator, expiry/revocation.
 - `usage_events` — append-only OCR meter, **one row per successful ingest

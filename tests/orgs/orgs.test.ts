@@ -166,30 +166,59 @@ describe("orgs: member management (last-owner protection)", () => {
 });
 
 describe("orgs: quotas", () => {
-  it("assertSessionQuota passes under the limit and throws at it", async () => {
+  const RULES = { kill_points: 1, placement_points: {}, default_placement_points: 0 };
+  const mk = (id: string, orgId: string) => ({
+    id,
+    userId: OWNER,
+    orgId,
+    name: `S ${id}`,
+    plannedMatches: 2,
+    teamCount: 4,
+    scoringRules: RULES,
+  });
+
+  it("assertSessionQuota: 199 sessions this month pass, the 200th throws", async () => {
     const orgId = await orgIdOf(OWNER);
     await db
       .update(schema.orgQuotas)
-      .set({ maxSessions: 2 })
+      .set({ maxSessions: 200 })
       .where(eq(schema.orgQuotas.orgId, orgId));
 
-    const mk = (id: string) => ({
-      id,
-      userId: OWNER,
-      orgId,
-      name: `S ${id}`,
-      plannedMatches: 2,
-      teamCount: 4,
-      scoringRules: { kill_points: 1, placement_points: {}, default_placement_points: 0 },
-    });
-    await db.insert(schema.sessions).values([mk("q-s1"), mk("q-s2")]);
+    const ids = Array.from({ length: 199 }, (_, i) => `q-m${String(i).padStart(3, "0")}`);
+    await db.insert(schema.sessions).values(ids.map((id) => mk(id, orgId)));
+    // 199 < 200 → allowed (a lifetime count would already be over the old 100).
+    await expect(assertSessionQuota(db, orgId)).resolves.toBeDefined();
 
+    await db.insert(schema.sessions).values(mk("q-m199", orgId));
     await expect(assertSessionQuota(db, orgId)).rejects.toMatchObject({
       quota: "max_sessions",
     });
-    // Under the limit (2 sessions, just deleted one) it resolves.
-    await db.delete(schema.sessions).where(eq(schema.sessions.id, "q-s2"));
+  });
+
+  it("assertSessionQuota: last month's sessions don't count (1-second month-edge boundary)", async () => {
+    const orgId = await orgIdOf(OWNER);
+    await db
+      .update(schema.orgQuotas)
+      .set({ maxSessions: 1 })
+      .where(eq(schema.orgQuotas.orgId, orgId));
+
+    // One second BEFORE the server-clock month edge → last month → not counted.
+    await db.insert(schema.sessions).values(mk("q-old", orgId));
+    await db.execute(sql`
+      update sessions set created_at = date_trunc('month', now()) - interval '1 second'
+      where id = ${"q-old"}
+    `);
     await expect(assertSessionQuota(db, orgId)).resolves.toBeDefined();
+
+    // One second AFTER the edge → this month → counted (rejects at limit 1).
+    await db.insert(schema.sessions).values(mk("q-new", orgId));
+    await db.execute(sql`
+      update sessions set created_at = date_trunc('month', now()) + interval '1 second'
+      where id = ${"q-new"}
+    `);
+    await expect(assertSessionQuota(db, orgId)).rejects.toMatchObject({
+      quota: "max_sessions",
+    });
   });
 
   it("missing quota row falls back to defaults", async () => {
@@ -198,7 +227,7 @@ describe("orgs: quotas", () => {
     );
     await db.delete(schema.orgQuotas).where(eq(schema.orgQuotas.orgId, orgId));
     expect(await getOrgQuota(db, orgId)).toEqual({
-      maxSessions: 100,
+      maxSessions: 200,
       monthlyOcrCalls: 300,
     });
   });

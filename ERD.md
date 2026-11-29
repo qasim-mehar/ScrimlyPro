@@ -196,7 +196,7 @@ CREATE INDEX subscriptions_active_expiry_idx
   (`lib/subscriptions/queries.ts`).
 - **Quota supersession.** `subscriptions.ocr_quota` supersedes
   `org_quotas.monthly_ocr_calls` for the AI OCR gate. `org_quotas` is NOT
-  dropped: `max_sessions` stays enforced on session create and
+  dropped: `max_sessions` stays enforced on session create (calendar month, 200 default) and
   `monthly_ocr_calls` becomes vestigial (kept for query stability; the
   dashboard's org quota-pressure widgets are historical context only). The
   per-user meter is still per-USER across ALL orgs (0014 law) — the COUNT
