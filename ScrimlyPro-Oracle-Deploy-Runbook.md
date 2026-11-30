@@ -208,9 +208,15 @@ SUPABASE_SERVICE_ROLE_KEY=<service_role / secret key>
 SUPABASE_DB_URL=postgresql://postgres.<project-ref>:<DB-PASSWORD>@aws-0-<region>.pooler.supabase.com:5432/postgres
 
 # --- Gemini OCR (server only) ---
+# Production chain: gemini-3.1-flash-lite → gemini-3.5-flash-lite.
+# Free-tier limits are per project (not per key), reset at midnight Pacific,
+# and can change: recheck https://aistudio.google.com/rate-limit before planning.
+# gemini-2.0-flash-lite shut down June 1, 2026; gemini-2.5-flash-lite (20 RPD,
+# restricted to previously-used accounts) is not a usable fallback.
+# Limits as read from AI Studio on 2026-11-28 are in AGENT-ONBOARDING.md §1.
 GEMINI_API_KEY=<key from aistudio.google.com>
 GEMINI_MODEL=gemini-3.1-flash-lite
-GEMINI_MODEL_FALLBACKS=gemini-2.5-flash-lite,gemini-2.0-flash-lite
+GEMINI_MODEL_FALLBACKS=gemini-3.5-flash-lite
 SAMPLE_OCR=0
 
 # --- Production identity ---
