@@ -293,7 +293,9 @@ export const orgQuotas = pgTable("org_quotas", {
   orgId: uuid("org_id")
     .primaryKey()
     .references(() => organizations.id, { onDelete: "cascade" }),
-  maxSessions: integer("max_sessions").notNull().default(100),
+  // 0041 made the cap 200/month; 0042 pins the DB default and the org
+  // bootstrap trigger to match (was 100).
+  maxSessions: integer("max_sessions").notNull().default(200),
   monthlyOcrCalls: integer("monthly_ocr_calls").notNull().default(300),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" })
     .notNull()

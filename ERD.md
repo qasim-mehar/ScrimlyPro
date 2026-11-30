@@ -119,7 +119,8 @@ M1 (`m1-multitenancy-foundation`, see docs/reports/M1-implementation-report.md) 
   owner-grant and owner-row mutation require actor-owner), `org_invites`
   (role DB-bounded to member|admin; SHA-256 hash-at-rest tokens),
   `org_quotas` (platform-owned: SELECT-only for members, minted only by the
-  bootstrap trigger — raising a limit is a platform-side SQL operation),
+  bootstrap trigger with 200 sessions/month + 300 OCR calls (0042) — raising
+  a limit is a platform-side SQL operation),
   `share_links` (hash-at-rest tokens), `usage_events` (append-only OCR
   meter, per-USER enforcement: the limit is the org's
   `monthly_ocr_calls`, the count is the user's month-total across ALL orgs).
