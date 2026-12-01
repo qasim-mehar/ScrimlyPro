@@ -196,6 +196,17 @@ describe("getAdminDashboardData", () => {
     const { getAdminDashboardData } = await import("@/lib/admin/dashboard-queries");
     const d = await getAdminDashboardData("7d", "platform.admin@test.dev");
 
+    // WARM's 250 reads are seeded at "26h ago". On the 1st of a month that
+    // instant is in the PREVIOUS calendar month, so the monthly quota rule
+    // correctly drops those reads. Derive the expectation from the same DB
+    // clock the rule uses, so this fixture is deterministic on every date
+    // instead of wobbling at the month boundary.
+    const clockRes = (await db.execute(sql`
+      select (now() - interval '26 hours') >= date_trunc('month', now()) as in_month
+    `)) as unknown as { rows?: Array<{ in_month: boolean }> } | Array<{ in_month: boolean }>;
+    const clockRows = Array.isArray(clockRes) ? clockRes : clockRes.rows ?? [];
+    const warmInMonth = Boolean(clockRows[0]?.in_month);
+
     expect(d.range).toBe("7d");
     expect(d.adminFirstName).toBe("Platform");
     expect(d.stats).toMatchObject({
@@ -203,7 +214,7 @@ describe("getAdminDashboardData", () => {
       orgs: 3,
       sessionsInRange: 2,
       readsInRange: 530,
-      attentionCount: 6,
+      attentionCount: warmInMonth ? 6 : 5,
     });
     expect(d.stats.sessionsDelta).toBe(1); // 2 in range vs 1 in the prior week
 
@@ -211,7 +222,7 @@ describe("getAdminDashboardData", () => {
       signups: 1, // U_OK's profile is 2d old
       joinedOrg: 2, // U_WARM (1d ago) + U_OK joining Lahore (2d ago)
       activeInRange: 3,
-      nearQuota: 2,
+      nearQuota: warmInMonth ? 2 : 1,
       disabled: 1,
     });
     // U_WARM: 20d-old profile joined 1d ago (19d); U_OK→O_NEW: 0d → avg 9.5
@@ -222,7 +233,7 @@ describe("getAdminDashboardData", () => {
       users7d: 3,
       orgs7d: 1,
       draftMatches7d: 1,
-      nearQuotaCount: 2,
+      nearQuotaCount: warmInMonth ? 2 : 1,
     });
     expect(d.ai.lastReadAt).not.toBeNull();
 
@@ -259,11 +270,13 @@ describe("getAdminDashboardData", () => {
       "quota:heavy@test.dev",
       `org:${O_STALE}`,
       "invite:33333333-cccc-4000-8000-000000000001",
-      "quota:warm@test.dev",
+      ...(warmInMonth ? ["quota:warm@test.dev"] : []),
     ]);
-    expect(d.attention.map((a) => a.severity)).toEqual([
-      "high", "high", "high", "medium", "medium", "medium",
-    ]);
+    expect(d.attention.map((a) => a.severity)).toEqual(
+      warmInMonth
+        ? ["high", "high", "high", "medium", "medium", "medium"]
+        : ["high", "high", "high", "medium", "medium"],
+    );
     expect(d.attention[0].status).toBe("Disabled");
     expect(d.attention[2].detail).toBe("90% of monthly reads used");
 

@@ -147,7 +147,8 @@ D1–D12); the migration is `db/migrations/0040_subscriptions.sql`.
 ```sql
 CREATE TABLE public.subscriptions (
   user_id           uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
-  plan              text NOT NULL DEFAULT 'monthly_paid',
+  plan              text NOT NULL DEFAULT 'monthly'
+                    CHECK (plan IN ('monthly','weekly','trial-weekly')),
   status            text NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked')),
   period_started_at timestamptz NOT NULL,
   expires_at        timestamptz NOT NULL,
@@ -156,6 +157,8 @@ CREATE TABLE public.subscriptions (
   credit_ocr        integer,                       -- frozen unused calls at revoke; restored on resume
   granted_by        uuid NOT NULL,
   note              text,
+  contact_name      text,                          -- operator-entered, admin-display only (S2)
+  contact_phone     text,                          -- operator-entered, admin-display only (S2)
   updated_at        timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE public.subscriptions ENABLE ROW LEVEL SECURITY;
@@ -166,6 +169,18 @@ CREATE INDEX subscriptions_active_expiry_idx
   ON public.subscriptions (expires_at) WHERE status = 'active';
 ```
 
+- **S2 plan types (migration 0043).** `plan` is `monthly` (default),
+  `weekly` or `trial-weekly`. `trial-weekly` is mechanically identical to
+  `weekly` (same 7-day term, same quota, same carry-over); the distinct value
+  exists only for the admin console filter, the expiring-soon card and the
+  operator's follow-up workflow. The S1 global trial (tier, constants and
+  banner) is deleted — no row means FREE, never a trial. Existing rows were
+  backfilled to `monthly` by 0043. `contact_name` / `contact_phone` are
+  nullable operator-entered follow-up details: displayed in the admin
+  perimeter only (console rows, subscription detail, expiring-soon card,
+  attention modal), never in member-facing APIs/UI, logs or telemetry. RLS
+  is unchanged — the self-SELECT policy still exposes only the member's own
+  row (including their own contact fields); no new policies.
 - **Renewal carry-over** (D5): continue/resume use calendar `addMonths` with
   month-end clamping (Jan 31 → Feb 28). The clamp shifts the anchor day for
   subsequent months (Feb 28 + 1 month = Mar 28, not Mar 31) — inherent to

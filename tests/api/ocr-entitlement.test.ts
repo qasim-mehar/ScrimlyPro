@@ -182,7 +182,7 @@ async function insertSubscription(row: {
 }) {
   await state.db!.insert(schema.subscriptions).values({
     userId: row.userId,
-    plan: "monthly_paid",
+    plan: "monthly",
     status: row.status,
     periodStartedAt: row.periodStartedAt.toISOString(),
     expiresAt: row.expiresAt.toISOString(),

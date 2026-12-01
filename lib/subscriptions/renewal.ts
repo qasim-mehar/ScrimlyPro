@@ -1,3 +1,5 @@
+import type { SubscriptionPlan } from "@/lib/db/schema";
+
 import {
   addMonths,
   OCR_QUOTA_MAX,
@@ -33,6 +35,8 @@ export type RenewalInput = {
   now: Date;
   /** Validated to [OCR_QUOTA_MIN, OCR_QUOTA_MAX]. */
   quotaInput: number;
+  /** S2: the plan chosen on a GRANT; other actions inherit the row's plan. */
+  plan?: SubscriptionPlan;
   note?: string | null;
 };
 
@@ -44,7 +48,7 @@ export type RenewalCarried = {
 export type RenewalResult = {
   /** The writable columns (userId/grantedBy are set by the caller). */
   row: {
-    plan: "monthly_paid";
+    plan: SubscriptionPlan;
     status: "active" | "revoked";
     periodStartedAt: Date;
     expiresAt: Date;
@@ -116,7 +120,7 @@ export function computeRenewal(input: RenewalInput): RenewalResult {
     // new meter starts at period_started_at, so usedCalls is irrelevant here.
     return {
       row: {
-        plan: "monthly_paid",
+        plan: "monthly",
         status: "active",
         periodStartedAt: now,
         expiresAt: addMonths(now, 1),
@@ -145,7 +149,7 @@ export function computeRenewal(input: RenewalInput): RenewalResult {
     const carried = unusedCalls(sub.ocrQuota, usedCalls);
     return {
       row: {
-        plan: "monthly_paid",
+        plan: "monthly",
         status: "active",
         periodStartedAt: now,
         expiresAt: addMonths(new Date(sub.expiresAt), 1),
@@ -168,7 +172,7 @@ export function computeRenewal(input: RenewalInput): RenewalResult {
       const base = addMonths(now, 1);
       return {
         row: {
-          plan: "monthly_paid",
+          plan: "monthly",
           status: "active",
           periodStartedAt: now,
           expiresAt: new Date(base.getTime() + days * DAY_MS),
@@ -187,7 +191,7 @@ export function computeRenewal(input: RenewalInput): RenewalResult {
     const carried = unusedCalls(sub.ocrQuota, usedCalls);
     return {
       row: {
-        plan: "monthly_paid",
+        plan: "monthly",
         status: "active",
         periodStartedAt: now,
         expiresAt: addMonths(now, 1),

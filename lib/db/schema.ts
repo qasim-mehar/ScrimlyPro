@@ -338,10 +338,14 @@ export const usageEvents = pgTable(
 );
 
 /* ============================================================
-   S1 subscriptions (campaign S1, migration 0040). Manual
-   per-user monthly licensing (ERD §8 — read it before editing).
+   Subscriptions (S1 campaign + S2 campaign, migrations 0040/0043).
+   Manual per-user licensing (ERD §8 — read it before editing).
 
    - ONE row per user (PK user_id); licensing is per-user, not per-org.
+   - plan is one of monthly / weekly / trial-weekly (SQL CHECK in 0043;
+     default monthly). A weekly trial is mechanically a weekly subscription —
+     the distinct value is for the admin console, the expiring-soon card and
+     the operator's follow-up workflow. There is NO global trial tier.
    - status is EXACTLY 'active' | 'revoked' (SQL CHECK). 'expired' is
      NEVER stored — it is derived from expires_at ≤ now at request time
      (D4 single-source-of-truth law; the nightly cron only writes audit
@@ -351,13 +355,16 @@ export const usageEvents = pgTable(
      over usage_events (no aggregate columns, ERD §5 iron rule).
    - credit_days / credit_ocr are admin-authored frozen state: written by
      revoke (freeze leftover days/unused calls), cleared by resume (D5).
+   - contact_name / contact_phone (0043) are operator-entered follow-up
+     details. Nullable, admin-perimeter display ONLY: never in member-facing
+     APIs/UI, logs or telemetry. The self-SELECT RLS policy is unchanged.
    - Writes happen ONLY through the service-role client
      (lib/admin/subscriptions.ts); the RLS policy set is self-SELECT only
      (subscriptions_self_select) — members read their own row via
      withUserDb, writes are default-denied under RLS.
    ============================================================ */
 
-export type SubscriptionPlan = "monthly_paid";
+export type SubscriptionPlan = "monthly" | "weekly" | "trial-weekly";
 export type SubscriptionStatus = "active" | "revoked";
 
 export const subscriptions = pgTable(
@@ -370,7 +377,7 @@ export const subscriptions = pgTable(
     plan: text("plan")
       .$type<SubscriptionPlan>()
       .notNull()
-      .default("monthly_paid"),
+      .default("monthly"),
     status: text("status")
       .$type<SubscriptionStatus>()
       .notNull()
@@ -388,6 +395,8 @@ export const subscriptions = pgTable(
     creditOcr: integer("credit_ocr"),
     grantedBy: uuid("granted_by").notNull(),
     note: text("note"),
+    contactName: text("contact_name"),
+    contactPhone: text("contact_phone"),
     updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" })
       .notNull()
       .defaultNow(),

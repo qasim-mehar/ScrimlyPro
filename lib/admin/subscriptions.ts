@@ -1,5 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 
+import type { SubscriptionPlan } from "@/lib/db/schema";
+
 import { getAdminDb } from "./admin-db";
 import { insertAuditRow } from "./audit";
 import {
@@ -220,7 +222,8 @@ async function applySubscriptionAction(input: {
     // for a not-yet-existing row serialize on the PK via ON CONFLICT.
     const rowRows = await q(
       sql`select user_id, plan, status, period_started_at, expires_at, ocr_quota,
-                 credit_days, credit_ocr, granted_by, note, updated_at
+                 credit_days, credit_ocr, granted_by, note,
+                 contact_name, contact_phone, updated_at
           from subscriptions where user_id = ${input.userId}::uuid limit 1
           for update`,
     );
@@ -228,7 +231,7 @@ async function applySubscriptionAction(input: {
     const sub = existing
       ? {
           userId: String(existing.user_id),
-          plan: String(existing.plan) as "monthly_paid",
+          plan: String(existing.plan) as SubscriptionPlan,
           status: String(existing.status) as "active" | "revoked",
           periodStartedAt: new Date(existing.period_started_at as string).toISOString(),
           expiresAt: new Date(existing.expires_at as string).toISOString(),
@@ -237,6 +240,8 @@ async function applySubscriptionAction(input: {
           creditOcr: existing.credit_ocr != null ? num(existing.credit_ocr) : null,
           grantedBy: String(existing.granted_by),
           note: (existing.note as string | null) ?? null,
+          contactName: (existing.contact_name as string | null) ?? null,
+          contactPhone: (existing.contact_phone as string | null) ?? null,
           updatedAt: new Date(existing.updated_at as string).toISOString(),
         }
       : null;

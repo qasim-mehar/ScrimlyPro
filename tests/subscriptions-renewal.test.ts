@@ -250,7 +250,7 @@ describe("computeRenewal — revoke", () => {
     expect(row.creditDays).toBe(10);
     expect(row.creditOcr).toBe(380);
     expect(carried).toEqual({ unusedCalls: 380, restoredDays: 10 });
-    expect(row.plan).toBe("monthly_paid");
+    expect(row.plan).toBe("monthly");
   });
 
   it("revoke of an already-expired row freezes zero days (negative floor)", () => {

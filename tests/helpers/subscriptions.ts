@@ -29,7 +29,7 @@ type Overrides = Partial<Omit<SubscriptionRow, "userId">> & {
 export function makeSubscription(overrides: Overrides = {}): SubscriptionRow {
   const {
     userId = USER_A,
-    plan = "monthly_paid",
+    plan = "monthly",
     status = "active",
     periodStartedAt = iso(-30 * DAY_MS),
     expiresAt = iso(30 * DAY_MS),
@@ -38,6 +38,8 @@ export function makeSubscription(overrides: Overrides = {}): SubscriptionRow {
     creditOcr = null,
     grantedBy = ADMIN_ID,
     note = null,
+    contactName = null,
+    contactPhone = null,
     updatedAt = NOW.toISOString(),
   } = overrides;
   return {
@@ -51,6 +53,8 @@ export function makeSubscription(overrides: Overrides = {}): SubscriptionRow {
     creditOcr,
     grantedBy,
     note,
+    contactName,
+    contactPhone,
     updatedAt,
   };
 }

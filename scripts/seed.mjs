@@ -360,13 +360,13 @@ export async function seedDatabase(sql) {
     // Default quota row: minted by the 0014 org_quotas_bootstrap trigger on
     // the organizations INSERT above.
 
-    // S1: an active subscription (default 500 scans) for the dev user, so
-    // local dev has AI + all graphics without manual admin steps. Idempotent:
-    // upserted on user_id (one row per user — the D2 licensing unit). One
-    // calendar month from now, mirroring the admin grant path.
+    // S2: an active MONTHLY subscription (default 500 scans) for the dev
+    // user, so local dev has AI + all graphics without manual admin steps.
+    // Idempotent: upserted on user_id (one row per user — the D2 licensing
+    // unit). One calendar month from now, mirroring the admin grant path.
     await tx`INSERT INTO subscriptions
       (user_id, plan, status, period_started_at, expires_at, ocr_quota, credit_days, credit_ocr, granted_by, note, updated_at)
-    VALUES (${SEED_OWNER_ID}, 'monthly_paid', 'active', ${now}::timestamptz,
+    VALUES (${SEED_OWNER_ID}, 'monthly', 'active', ${now}::timestamptz,
       (now() + interval '1 month')::timestamptz, 500, NULL, NULL, ${SEED_OWNER_ID}, 'seed dev subscription', now())
     ON CONFLICT (user_id) DO UPDATE SET
       status = 'active',
