@@ -6,16 +6,26 @@ import { requireAdmin } from "@/lib/admin/require-admin";
 import {
   continueSubscription,
   grantSubscription,
+  InvalidDurationInputError,
+  InvalidPlanInputError,
   InvalidQuotaInputError,
   resumeSubscription,
   revokeSubscription,
   SubscriptionUserMissingError,
 } from "@/lib/admin/subscriptions";
 import { LapsedSubscriptionError } from "@/lib/subscriptions/renewal";
-import { OCR_QUOTA_MAX, OCR_QUOTA_MIN } from "@/lib/subscriptions/entitlement";
+import {
+  defaultGrantDurationDays,
+  GRANT_DURATION_MAX_DAYS,
+  GRANT_DURATION_MIN_DAYS,
+  OCR_QUOTA_MAX,
+  OCR_QUOTA_MIN,
+  SUBSCRIPTION_PLANS,
+} from "@/lib/subscriptions/entitlement";
+import type { SubscriptionPlan } from "@/lib/db/schema";
 
 /**
- * S1 subscription admin actions (D9). EVERY action re-gates with requireAdmin
+ * S2 subscription admin actions (D9). EVERY action re-gates with requireAdmin
  * (REAL identity, 404 for non-admins) — the page guard alone is never
  * trusted. All writes + audit rows happen in lib/admin/subscriptions.ts
  * (service-role client, perimeter-confined).
@@ -52,8 +62,71 @@ function parseNote(raw: FormDataEntryValue | null): string | null {
 function quotaIssue(): SubscriptionActionState {
   return {
     kind: "error",
-    message: `OCR scans per month must be a whole number between ${OCR_QUOTA_MIN} and ${OCR_QUOTA_MAX.toLocaleString()}.`,
+    message: `OCR quota must be a whole number between ${OCR_QUOTA_MIN} and ${OCR_QUOTA_MAX.toLocaleString()}.`,
   };
+}
+
+/** S2: plan is chosen on a grant; defaults to monthly for older callers. */
+function parsePlan(raw: FormDataEntryValue | null): SubscriptionPlan | null {
+  const value = String(raw ?? "").trim();
+  if (!value) return "monthly";
+  return SUBSCRIPTION_PLANS.includes(value as SubscriptionPlan)
+    ? (value as SubscriptionPlan)
+    : null;
+}
+
+/**
+ * S2: grant term is 7d / 30d / custom days. Missing → the plan's default.
+ * Custom reads `customDays`; out-of-bounds or non-integer → null.
+ */
+function parseDurationDays(
+  formData: FormData,
+  plan: SubscriptionPlan,
+): number | null {
+  const value = String(formData.get("duration") ?? "").trim();
+  if (!value) return defaultGrantDurationDays(plan);
+  if (value === "7" || value === "30") return Number(value);
+  if (value !== "custom") return null;
+
+  const rawDays = String(formData.get("customDays") ?? "").trim();
+  if (!/^\d+$/.test(rawDays)) return null;
+  const days = Number(rawDays);
+  if (
+    !Number.isInteger(days) ||
+    days < GRANT_DURATION_MIN_DAYS ||
+    days > GRANT_DURATION_MAX_DAYS
+  ) {
+    return null;
+  }
+  return days;
+}
+
+function durationIssue(): SubscriptionActionState {
+  return {
+    kind: "error",
+    message: `Duration must be 7 days, 30 days, or a whole number between ${GRANT_DURATION_MIN_DAYS} and ${GRANT_DURATION_MAX_DAYS.toLocaleString()} days.`,
+  };
+}
+
+/** Contact details are optional, trimmed and bounded (admin perimeter only). */
+function parseContact(
+  raw: FormDataEntryValue | null,
+  maxLength: number,
+): string | null {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, maxLength);
+}
+
+function planLabel(plan: SubscriptionPlan): string {
+  switch (plan) {
+    case "monthly":
+      return "Monthly";
+    case "weekly":
+      return "Weekly";
+    case "trial-weekly":
+      return "Weekly trial";
+  }
 }
 
 export async function grantSubscriptionAction(
@@ -62,10 +135,16 @@ export async function grantSubscriptionAction(
 ): Promise<SubscriptionActionState> {
   const admin = await requireAdmin();
   const userId = String(formData.get("userId") ?? "");
-  const quota = parseQuota(formData.get("quota"));
   if (!UUID_RE.test(userId)) {
     return { kind: "error", message: "Unknown user." };
   }
+  const plan = parsePlan(formData.get("plan"));
+  if (!plan) {
+    return { kind: "error", message: "Choose a valid plan." };
+  }
+  const durationDays = parseDurationDays(formData, plan);
+  if (durationDays === null) return durationIssue();
+  const quota = parseQuota(formData.get("quota"));
   if (quota === null) return quotaIssue();
 
   try {
@@ -73,6 +152,10 @@ export async function grantSubscriptionAction(
       adminUserId: admin.id,
       userId,
       quotaInput: quota,
+      plan,
+      durationDays,
+      contactName: parseContact(formData.get("contactName"), 120),
+      contactPhone: parseContact(formData.get("contactPhone"), 40),
       note: parseNote(formData.get("note")),
       now: new Date(),
     });
@@ -81,9 +164,14 @@ export async function grantSubscriptionAction(
     revalidatePath("/admin/tenants");
     return {
       kind: "ok",
-      message: `Subscription granted · active until ${new Date(result.expiresAt).toLocaleDateString()} · ${result.ocrQuota.toLocaleString()} scans.`,
+      message: `${planLabel(result.plan)} subscription granted · ${durationDays} days · active until ${new Date(result.expiresAt).toLocaleDateString()} · ${result.ocrQuota.toLocaleString()} scans.`,
     };
   } catch (error) {
+    if (error instanceof InvalidPlanInputError) {
+      return { kind: "error", message: "Choose a valid plan." };
+    }
+    if (error instanceof InvalidDurationInputError) return durationIssue();
+    if (error instanceof InvalidQuotaInputError) return quotaIssue();
     if (error instanceof SubscriptionUserMissingError) {
       return { kind: "error", message: "That user no longer exists." };
     }

@@ -3,8 +3,11 @@ import type { SubscriptionPlan } from "@/lib/db/schema";
 import {
   addDays,
   addMonths,
+  GRANT_DURATION_MAX_DAYS,
+  GRANT_DURATION_MIN_DAYS,
   OCR_QUOTA_MAX,
   OCR_QUOTA_MIN,
+  SUBSCRIPTION_PLANS,
   type SubscriptionRow,
 } from "./entitlement";
 
@@ -38,6 +41,12 @@ export type RenewalInput = {
   quotaInput: number;
   /** S2: the plan chosen on a GRANT; other actions inherit the row's plan. */
   plan?: SubscriptionPlan;
+  /**
+   * S2: explicit GRANT term length (7d / 30d / custom). When omitted the
+   * plan's natural term applies (calendar month / 7 days). Continue/resume
+   * always stack the plan term — this only defines a fresh grant.
+   */
+  durationDays?: number;
   note?: string | null;
 };
 
@@ -85,7 +94,31 @@ export class LapsedSubscriptionError extends Error {
   }
 }
 
+/** Thrown when an explicit grant term is non-integer or out of bounds. */
+export class InvalidDurationInputError extends Error {
+  constructor() {
+    super(
+      `duration must be a whole number of days between ${GRANT_DURATION_MIN_DAYS} and ${GRANT_DURATION_MAX_DAYS}`,
+    );
+    this.name = "InvalidDurationInputError";
+  }
+}
+
+/** Thrown when an unknown subscription plan is passed to a grant. */
+export class InvalidPlanInputError extends Error {
+  constructor() {
+    super(`plan must be one of ${SUBSCRIPTION_PLANS.join(", ")}`);
+    this.name = "InvalidPlanInputError";
+  }
+}
+
 const DAY_MS = 86_400_000;
+
+function validatePlanInput(plan: SubscriptionPlan): void {
+  if (!SUBSCRIPTION_PLANS.includes(plan)) {
+    throw new InvalidPlanInputError();
+  }
+}
 
 function validateQuotaInput(quotaInput: number): void {
   if (
@@ -94,6 +127,16 @@ function validateQuotaInput(quotaInput: number): void {
     quotaInput > OCR_QUOTA_MAX
   ) {
     throw new InvalidQuotaInputError();
+  }
+}
+
+function validateDurationInput(durationDays: number): void {
+  if (
+    !Number.isInteger(durationDays) ||
+    durationDays < GRANT_DURATION_MIN_DAYS ||
+    durationDays > GRANT_DURATION_MAX_DAYS
+  ) {
+    throw new InvalidDurationInputError();
   }
 }
 
@@ -126,14 +169,21 @@ export function computeRenewal(input: RenewalInput): RenewalResult {
 
   if (action === "grant") {
     // Fresh period. Prior usage does NOT count: the new meter starts at
-    // period_started_at. Plan chooses the term (S2).
+    // period_started_at. Plan chooses the natural term; an explicit admin
+    // duration (7d / 30d / custom) overrides it for this grant (S2).
     const plan = input.plan ?? "monthly";
+    validatePlanInput(plan);
+    if (input.durationDays !== undefined) validateDurationInput(input.durationDays);
+    const expiresAt =
+      input.durationDays !== undefined
+        ? addDays(now, input.durationDays)
+        : addTerm(now, plan);
     return {
       row: {
         plan,
         status: "active",
         periodStartedAt: now,
-        expiresAt: addTerm(now, plan),
+        expiresAt,
         ocrQuota: quotaInput,
         creditDays: null,
         creditOcr: null,

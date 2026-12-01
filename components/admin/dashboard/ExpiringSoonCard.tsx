@@ -2,11 +2,18 @@ import type { ExpiringSubscriptionRow } from "@/lib/admin/dashboard-queries";
 import { formatUtcDate } from "@/components/admin/utc-date";
 
 /**
- * S1/D9 dashboard card: active subscriptions within 7 days of expiry,
- * soonest first. Honest numbers only (used = live COUNT since the period
- * start). D4 discipline: this card nudges, it never blocks — silence at
- * expiry = cancel, so there is no "do this now" alarm here.
+ * S2/D9 dashboard card: active subscriptions within 7 days of expiry,
+ * soonest first, with the plan badge and admin-only contact details. Honest
+ * numbers only (used = live COUNT since the period start). D4 discipline:
+ * this card nudges, it never blocks — silence at expiry = cancel, so there
+ * is no "do this now" alarm here.
  */
+
+const PLAN_LABEL: Record<string, string> = {
+  monthly: "Monthly",
+  weekly: "Weekly",
+  "trial-weekly": "Weekly trial",
+};
 export function ExpiringSoonCard({ rows }: { rows: ExpiringSubscriptionRow[] }) {
   return (
     <section
@@ -38,10 +45,16 @@ export function ExpiringSoonCard({ rows }: { rows: ExpiringSubscriptionRow[] }) 
                   {row.email ?? "(no email)"}
                 </span>
                 <span className="block text-[12px] text-[var(--hq-ink-3)]">
+                  {PLAN_LABEL[row.plan] ?? row.plan} ·{" "}
                   {formatUtcDate(row.expiresAt)} ·{" "}
-                  {row.usedCalls.toLocaleString()} of {row.ocrQuota.toLocaleString()}{" "}
-                  scans used
+                  {row.usedCalls.toLocaleString()} of{" "}
+                  {row.ocrQuota.toLocaleString()} scans used
                 </span>
+                {row.contactName || row.contactPhone ? (
+                  <span className="block truncate text-[12px] text-[var(--hq-ink-3)]">
+                    Contact: {[row.contactName, row.contactPhone].filter(Boolean).join(" · ")}
+                  </span>
+                ) : null}
               </span>
               <span className="hq-chip shrink-0 bg-[var(--hq-amber-bg)] text-[var(--hq-amber-ink)]">
                 {row.daysLeft === 0 ? "expires today" : `${row.daysLeft}d left`}

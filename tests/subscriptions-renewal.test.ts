@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { addMonths } from "@/lib/subscriptions/entitlement";
 import {
   computeRenewal,
+  InvalidDurationInputError,
   InvalidQuotaInputError,
   LapsedSubscriptionError,
 } from "@/lib/subscriptions/renewal";
@@ -114,6 +115,64 @@ describe("computeRenewal — grant", () => {
     expect(row.creditOcr).toBeNull();
     expect(row.note).toBe("bank transfer #42"); // trimmed
     expect(carried).toEqual({ unusedCalls: 0, restoredDays: 0 });
+  });
+
+  it("S2 explicit grant duration overrides the plan term (30d / 7d / custom)", () => {
+    const monthly30 = computeRenewal({
+      action: "grant",
+      sub: null,
+      usedCalls: 0,
+      now: NOW,
+      quotaInput: 600,
+      plan: "monthly",
+      durationDays: 30,
+    });
+    expect(monthly30.row.plan).toBe("monthly");
+    expect(monthly30.row.expiresAt.toISOString()).toBe(
+      "2026-07-15T10:30:00.000Z",
+    );
+
+    const weekly7 = computeRenewal({
+      action: "grant",
+      sub: null,
+      usedCalls: 0,
+      now: NOW,
+      quotaInput: 150,
+      plan: "trial-weekly",
+      durationDays: 7,
+    });
+    expect(weekly7.row.plan).toBe("trial-weekly");
+    expect(weekly7.row.expiresAt.toISOString()).toBe(
+      "2026-06-22T10:30:00.000Z",
+    );
+
+    const custom = computeRenewal({
+      action: "grant",
+      sub: null,
+      usedCalls: 0,
+      now: NOW,
+      quotaInput: 200,
+      plan: "monthly",
+      durationDays: 10,
+    });
+    expect(custom.row.expiresAt.toISOString()).toBe(
+      "2026-06-25T10:30:00.000Z",
+    );
+  });
+
+  it("S2 rejects an out-of-bounds or non-integer grant duration", () => {
+    for (const durationDays of [0, -1, 3651, 7.5, Number.NaN]) {
+      expect(() =>
+        computeRenewal({
+          action: "grant",
+          sub: null,
+          usedCalls: 0,
+          now: NOW,
+          quotaInput: 600,
+          durationDays,
+        }),
+      ).toThrow(InvalidDurationInputError);
+    }
   });
 
   it("empty/whitespace note normalizes to null", () => {

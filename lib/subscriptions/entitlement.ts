@@ -1,4 +1,8 @@
-import type { subscriptions, SubscriptionStatus as StoredSubscriptionStatus } from "@/lib/db/schema";
+import type {
+  subscriptions,
+  SubscriptionPlan,
+  SubscriptionStatus as StoredSubscriptionStatus,
+} from "@/lib/db/schema";
 
 /**
  * S2 entitlement core (ERD §8) — PURE: no DB, no env, `now` injected.
@@ -15,6 +19,28 @@ export type SubscriptionRow = typeof subscriptions.$inferSelect;
 
 /** Admin-set quota default for a monthly grant (S2). */
 export const DEFAULT_OCR_QUOTA = 600;
+
+/** S2 plan catalogue + per-plan OCR defaults (admin-editable on every grant). */
+export const SUBSCRIPTION_PLANS: readonly SubscriptionPlan[] = [
+  "monthly",
+  "weekly",
+  "trial-weekly",
+];
+
+export const PLAN_DEFAULT_OCR_QUOTA: Record<SubscriptionPlan, number> = {
+  monthly: 600,
+  weekly: 150,
+  "trial-weekly": 150,
+};
+
+/** Default grant term per plan: monthly is 30 days, weekly plans 7. */
+export function defaultGrantDurationDays(plan: SubscriptionPlan): number {
+  return plan === "monthly" ? 30 : 7;
+}
+
+/** Admin-granted term bounds (days) — 7d / 30d presets, custom in between. */
+export const GRANT_DURATION_MIN_DAYS = 1;
+export const GRANT_DURATION_MAX_DAYS = 3650;
 
 /** Server-side bounds for the admin quota input (D6). */
 export const OCR_QUOTA_MIN = 1;

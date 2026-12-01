@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   addDays,
+  defaultGrantDurationDays,
   deriveSubscriptionStatus,
   EXPIRING_WINDOW_DAYS,
+  PLAN_DEFAULT_OCR_QUOTA,
   resolveEntitlement,
+  SUBSCRIPTION_PLANS,
   type SubscriptionRow,
 } from "@/lib/subscriptions/entitlement";
 
@@ -201,5 +204,25 @@ describe("fixture sanity", () => {
     expect(revoked.creditOcr).toBe(137);
     // makeSubscription defaults always produce a full row for USER_A.
     expect(makeSubscription().userId).toBe(USER_A);
+  });
+});
+
+describe("S2 plan catalogue — quota + term defaults", () => {
+  it("plans are monthly / weekly / trial-weekly", () => {
+    expect(SUBSCRIPTION_PLANS).toEqual(["monthly", "weekly", "trial-weekly"]);
+  });
+
+  it("OCR defaults: monthly 600, weekly + trial-weekly 150", () => {
+    expect(PLAN_DEFAULT_OCR_QUOTA).toEqual({
+      monthly: 600,
+      weekly: 150,
+      "trial-weekly": 150,
+    });
+  });
+
+  it("default grant terms: monthly 30 days, weekly plans 7 days", () => {
+    expect(defaultGrantDurationDays("monthly")).toBe(30);
+    expect(defaultGrantDurationDays("weekly")).toBe(7);
+    expect(defaultGrantDurationDays("trial-weekly")).toBe(7);
   });
 });

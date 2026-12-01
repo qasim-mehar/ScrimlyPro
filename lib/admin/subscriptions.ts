@@ -6,6 +6,8 @@ import { getAdminDb } from "./admin-db";
 import { insertAuditRow } from "./audit";
 import {
   computeRenewal,
+  InvalidDurationInputError,
+  InvalidPlanInputError,
   InvalidQuotaInputError,
   type RenewalAction,
 } from "@/lib/subscriptions/renewal";
@@ -64,7 +66,7 @@ export type SubscriptionListRow = {
   userId: string;
   email: string | null;
   userCreatedAt: string;
-  plan: string | null;
+  plan: SubscriptionPlan | null;
   storedStatus: "active" | "revoked" | null;
   derivedStatus: DerivedSubscriptionStatus;
   periodStartedAt: string | null;
@@ -75,6 +77,9 @@ export type SubscriptionListRow = {
   /** Live COUNT(usage_events) since period_started_at (0 without a row). */
   usedCalls: number;
   note: string | null;
+  /** Operator follow-up details — admin perimeter ONLY (never member-facing). */
+  contactName: string | null;
+  contactPhone: string | null;
 };
 
 type Rows = Array<Record<string, unknown>>;
@@ -118,6 +123,7 @@ export async function listSubscriptions(input: {
     select u.id, u.email, u.created_at,
            s.plan, s.status, s.period_started_at, s.expires_at,
            s.ocr_quota, s.credit_days, s.credit_ocr, s.note,
+           s.contact_name, s.contact_phone,
            (select count(*)::int from usage_events ue
               where ue.user_id = u.id
                 and ue.kind = 'ocr'
@@ -149,7 +155,7 @@ export async function listSubscriptions(input: {
       userId: String(r.id),
       email: (r.email as string | null) ?? null,
       userCreatedAt: new Date(r.created_at as string).toISOString(),
-      plan: hasRow ? String(r.plan) : null,
+      plan: hasRow ? (String(r.plan) as SubscriptionPlan) : null,
       storedStatus,
       derivedStatus: deriveSubscriptionStatus(row, now),
       periodStartedAt: hasRow
@@ -161,6 +167,8 @@ export async function listSubscriptions(input: {
       creditOcr: hasRow && r.credit_ocr != null ? num(r.credit_ocr) : null,
       usedCalls: num(r.used_calls),
       note: hasRow ? ((r.note as string | null) ?? null) : null,
+      contactName: hasRow ? ((r.contact_name as string | null) ?? null) : null,
+      contactPhone: hasRow ? ((r.contact_phone as string | null) ?? null) : null,
     };
   });
 }
@@ -174,6 +182,7 @@ export class SubscriptionUserMissingError extends Error {
 
 export type SubscriptionWriteResult = {
   userId: string;
+  plan: SubscriptionPlan;
   expiresAt: string;
   ocrQuota: number;
   carriedUnusedCalls: number;
@@ -200,6 +209,12 @@ async function applySubscriptionAction(input: {
   adminUserId: string;
   userId: string;
   quotaInput: number;
+  /** GRANT only: chosen plan + explicit term length (S2). */
+  plan?: SubscriptionPlan;
+  durationDays?: number;
+  /** GRANT only: operator follow-up details (admin perimeter). */
+  contactName?: string | null;
+  contactPhone?: string | null;
   note: string | null;
   now: Date;
 }): Promise<SubscriptionWriteResult> {
@@ -262,19 +277,34 @@ async function applySubscriptionAction(input: {
       usedCalls,
       now: input.now,
       quotaInput: input.quotaInput,
+      plan: input.plan,
+      durationDays: input.durationDays,
       note: input.note,
     });
+
+    // Contact details are editable on a GRANT and preserved on every other
+    // action (continue/resume/revoke do not carry a contact form).
+    const contactName =
+      input.action === "grant"
+        ? (input.contactName ?? null)
+        : (sub?.contactName ?? null);
+    const contactPhone =
+      input.action === "grant"
+        ? (input.contactPhone ?? null)
+        : (sub?.contactPhone ?? null);
 
     await q(sql`
       insert into subscriptions
         (user_id, plan, status, period_started_at, expires_at, ocr_quota,
-         credit_days, credit_ocr, granted_by, note, updated_at)
+         credit_days, credit_ocr, granted_by, note,
+         contact_name, contact_phone, updated_at)
       values (
         ${input.userId}::uuid, ${row.plan}, ${row.status},
         ${row.periodStartedAt.toISOString()}::timestamptz,
         ${row.expiresAt.toISOString()}::timestamptz,
         ${row.ocrQuota}, ${row.creditDays}, ${row.creditOcr},
         ${input.adminUserId}::uuid, ${row.note},
+        ${contactName}, ${contactPhone},
         ${row.updatedAt.toISOString()}::timestamptz
       )
       on conflict (user_id) do update set
@@ -287,6 +317,8 @@ async function applySubscriptionAction(input: {
         credit_ocr = excluded.credit_ocr,
         granted_by = excluded.granted_by,
         note = excluded.note,
+        contact_name = excluded.contact_name,
+        contact_phone = excluded.contact_phone,
         updated_at = excluded.updated_at
     `);
 
@@ -305,6 +337,7 @@ async function applySubscriptionAction(input: {
           carriedUnusedCalls: carried.unusedCalls,
           restoredDays: carried.restoredDays,
           action: input.action,
+          plan: row.plan,
         },
       },
       tx,
@@ -312,6 +345,7 @@ async function applySubscriptionAction(input: {
 
     return {
       userId: input.userId,
+      plan: row.plan,
       expiresAt: row.expiresAt.toISOString(),
       ocrQuota: row.ocrQuota,
       carriedUnusedCalls: carried.unusedCalls,
@@ -320,12 +354,20 @@ async function applySubscriptionAction(input: {
   });
 }
 
-export { InvalidQuotaInputError };
+export {
+  InvalidDurationInputError,
+  InvalidPlanInputError,
+  InvalidQuotaInputError,
+};
 
 export async function grantSubscription(input: {
   adminUserId: string;
   userId: string;
   quotaInput: number;
+  plan?: SubscriptionPlan;
+  durationDays?: number;
+  contactName?: string | null;
+  contactPhone?: string | null;
   note?: string | null;
   now: Date;
 }): Promise<SubscriptionWriteResult> {
