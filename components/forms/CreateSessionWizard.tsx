@@ -77,8 +77,8 @@ export default function CreateSessionWizard({
   allowedTemplates,
 }: {
   orgs: ActiveOrg[];
-  /** S1/D8: server-computed allowed aesthetics (free tier = FREE set).
-   *  Undefined for trial/paid/admin — every art-backed skin selectable.
+  /** S2/D8: server-computed allowed aesthetics (free tier = FREE set).
+   *  Undefined for paid/admin — every art-backed skin selectable.
    *  Non-allowed chips render dimmed with a PRO badge and cannot be picked;
    *  the server action re-checks anyway (hand-crafted POSTs rejected). */
   allowedTemplates?: AestheticId[];

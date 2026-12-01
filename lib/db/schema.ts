@@ -343,9 +343,9 @@ export const usageEvents = pgTable(
 
    - ONE row per user (PK user_id); licensing is per-user, not per-org.
    - plan is one of monthly / weekly / trial-weekly (SQL CHECK in 0043;
-     default monthly). A weekly trial is mechanically a weekly subscription —
+     default monthly). `trial-weekly` is mechanically a weekly subscription —
      the distinct value is for the admin console, the expiring-soon card and
-     the operator's follow-up workflow. There is NO global trial tier.
+     the operator's follow-up workflow. There is NO global free-access tier.
    - status is EXACTLY 'active' | 'revoked' (SQL CHECK). 'expired' is
      NEVER stored — it is derived from expires_at ≤ now at request time
      (D4 single-source-of-truth law; the nightly cron only writes audit

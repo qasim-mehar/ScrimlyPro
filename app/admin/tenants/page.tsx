@@ -10,9 +10,9 @@ export const dynamic = "force-dynamic";
 /**
  * S2 read-only plan chip: derived from the stored subscription row —
  * 'expired' is never stored, so "Expired" is computed from expires_at vs
- * now here (the D4 single-source-of-truth law). No row means Free (there is
- * no trial tier). Never an action surface: all subscription mutations live
- * on /admin/subscriptions.
+ * now here (the D4 single-source-of-truth law). No row means Free (no
+ * global free-access window). Never an action surface: all subscription
+ * mutations live on /admin/subscriptions.
  */
 function planChip(sub: TenantRow["subscription"]): { label: string; className: string } {
   if (!sub) {

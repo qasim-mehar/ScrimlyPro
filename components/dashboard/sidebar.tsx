@@ -121,8 +121,8 @@ export function Sidebar({
    *  unlimited (admin) or when AI is locked — the superseded org-quota
    *  number is no longer displayed (QA M2). */
   readsLeft: number | null;
-  /** S1/D8: a free-tier (post-trial) viewer's AI is off — the card says so
-   *  instead of advertising a count. */
+  /** S2/D8: a free-tier (no active subscription) viewer's AI is off — the
+   *  card says so instead of advertising a count. */
   aiLocked?: boolean;
   /** Layout hook: "hidden lg:flex" on the page keeps it off small screens
    *  (the SidebarDrawer mounts its own copy). */

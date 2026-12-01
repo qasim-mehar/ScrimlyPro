@@ -11,7 +11,7 @@ import { getAdminDb } from "./admin-db";
  * added to the monthly total. The whole fleet rides ONE free Gemini pool, so
  * the SUM of allocated allowances can quietly outgrow what the pool can
  * actually serve. This module computes that sum and hands it to the
- * dashboard card. There is no trial term: no row means no allocation.
+ * dashboard card. No row means no allocation.
  *
  * Confinement + law compliance (mirrors ./dashboard-queries.ts exactly):
  * - runs on the admin service client (getAdminDb) — callers have passed

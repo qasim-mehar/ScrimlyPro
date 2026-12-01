@@ -88,9 +88,9 @@ export function UploadPanel({
 }: {
   sessionId: string;
   matchNo: number;
-  /** S1/D8: server-computed — a free-tier (post-trial) viewer's AI is off.
-   *  Renders the locked EmptyState INSTEAD of the drop zone; no fetch is ever
-   *  attempted (the server gate on /api/ocr stays the real boundary). */
+  /** S2/D8: server-computed — a free-tier (no active subscription) viewer's AI is
+   *  off. Renders the locked EmptyState INSTEAD of the drop zone; no fetch is
+   *  ever attempted (the server gate on /api/ocr stays the real boundary). */
   aiLocked?: boolean;
 }) {
   const router = useRouter();

@@ -73,7 +73,7 @@ export function PlanCard({
     );
   }
 
-  // free — no active subscription (there is no trial tier).
+  // free — no active subscription (no global free-access window).
   return (
     <section
       id="plan"

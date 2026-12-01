@@ -241,7 +241,7 @@ async function executeOcrJob(ctx: ExecContext): Promise<JobExecution> {
  *                 draft row upsert and — only on success — the usage row.
  *
  * A foreign or missing sessionId is indistinguishable: 404 {"error":"not
- * found"} with zero existence leakage. Free tier (post-trial): 403
+ * found"} with zero existence leakage. Free tier (no active subscription): 403
  * {"ok":false,"error":{"code":"SUBSCRIPTION_REQUIRED",…}} — the no-Gemini-
  * call-during-403 property is load-bearing. Raw images are never persisted
  * and never logged; they live in job memory only until the call completes,
@@ -285,10 +285,10 @@ export const POST = withTenantRoute(async (request, { user }) => {
         )[0] ?? null;
       if (!session) return { notFound: true as const };
 
-      // S1 entitlement probe (membership first, THEN entitlement): the
+      // S2 entitlement probe (membership first, THEN entitlement): the
       // subscription row + resolved tier decide whether AI is available at
-      // all. Free tier (post-trial) → 403 SUBSCRIPTION_REQUIRED before the
-      // model call and before any usage write.
+      // all. Free tier (no active subscription) → 403 SUBSCRIPTION_REQUIRED
+      // before the model call and before any usage write.
       const sub = await getOwnSubscription(userDb, user.id);
       const entitlement = resolveEntitlement({
         sub,

@@ -9,7 +9,7 @@ import type {
  * `lib/subscriptions/**` contains only pure functions and withUserDb
  * readers and imports nothing from lib/admin (the ESLint perimeter).
  *
- * Entitlement precedence chain (S2, replaces the S1 trial tier):
+ * Entitlement precedence chain (S2, replaces S1's global free-access window):
  *   platform-admin override (unlimited) → active subscription (any plan,
  *   expires_at > now) → free (no access — there is NO fallback free tier).
  */
@@ -83,8 +83,8 @@ function isActiveAt(sub: SubscriptionRow, now: Date): boolean {
  *   weekly / trial-weekly). The allowance is the row's ocr_quota (TOTAL,
  *   carry-in included); usage counts from period_started_at.
  * - free: no row OR any non-active row (expired/revoked) — no AI, free
- *   graphics only. There is no trial fallback: the S1 global trial tier is
- *   gone, so a user without an active subscription simply has no access.
+ *   graphics only. There is no global free-access fallback: a user without
+ *   an active subscription simply has no access.
  */
 export function resolveEntitlement(input: {
   sub: SubscriptionRow | null;
