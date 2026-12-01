@@ -13,11 +13,11 @@ import {
 } from "@/lib/sessions/input";
 
 /**
- * S1/D8 graphics entitlement: FREE_AESTHETIC_IDS is a business constant; the
+ * S2 graphics entitlement: FREE_AESTHETIC_IDS is a business constant; the
  * "free" tier narrows the picker to art-backed ∩ FREE; the default tier keeps
  * every existing caller identical (all graphics pins stay green); the wizard/
  * server validation rejects a paid skin for the free tier and accepts it for
- * trial/paid/admin; legacy template ids still resolve via getTemplate.
+ * paid/admin; legacy template ids still resolve via getTemplate.
  */
 
 const ALL_VARIANTS = ["standings", "mvp", "announcement"] as const;
@@ -130,7 +130,7 @@ describe("validateSessionDraft — the allowed-template gate (server boundary)",
     expect(issues.some((i) => i.field === "templateId")).toBe(false);
   });
 
-  it("trial/paid/admin (undefined allowed list) accepts a paid skin", () => {
+  it("paid/admin (undefined allowed list) accepts a paid skin", () => {
     const issues = validateSessionDraft(baseDraft(PAID_ID));
     expect(issues.some((i) => i.field === "templateId")).toBe(false);
   });

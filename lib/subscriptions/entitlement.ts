@@ -1,35 +1,26 @@
 import type { subscriptions, SubscriptionStatus as StoredSubscriptionStatus } from "@/lib/db/schema";
 
 /**
- * S1 entitlement core (ERD §8) — PURE: no DB, no env, `now` injected.
+ * S2 entitlement core (ERD §8) — PURE: no DB, no env, `now` injected.
  * `lib/subscriptions/**` contains only pure functions and withUserDb
  * readers and imports nothing from lib/admin (the ESLint perimeter).
  *
- * Entitlement precedence chain (D12 → D2/D3 → D7 → D8):
- *   platform-admin override (unlimited) → paid (active row,
- *   expires_at > now) → trial (now < TRIAL_ENDS_AT) → free.
+ * Entitlement precedence chain (S2, replaces the S1 trial tier):
+ *   platform-admin override (unlimited) → active subscription (any plan,
+ *   expires_at > now) → free (no access — there is NO fallback free tier).
  */
 
 /** The drizzle row shape (`lib/db/schema.ts`). */
 export type SubscriptionRow = typeof subscriptions.$inferSelect;
 
-/**
- * Trial anchor: 2027-01-01T00:00:00+05:00 (Asia/Karachi) — D7. Stored as a
- * fixed instant; all comparisons happen in UTC against this instant.
- */
-export const TRIAL_ENDS_AT = new Date("2027-01-01T00:00:00+05:00");
-
-/** Trial users get 500 successful OCR calls per CALENDAR month (D7). */
-export const TRIAL_OCR_QUOTA = 500;
-
-/** Admin-set quota default (D6). */
-export const DEFAULT_OCR_QUOTA = 500;
+/** Admin-set quota default for a monthly grant (S2). */
+export const DEFAULT_OCR_QUOTA = 600;
 
 /** Server-side bounds for the admin quota input (D6). */
 export const OCR_QUOTA_MIN = 1;
 export const OCR_QUOTA_MAX = 10_000;
 
-export type EntitlementTier = "trial" | "paid" | "free" | "admin";
+export type EntitlementTier = "paid" | "free" | "admin";
 
 export type Entitlement = {
   tier: EntitlementTier;
@@ -38,7 +29,7 @@ export type Entitlement = {
   ocrAllowance: number | null;
   /** Usage is counted from here (live COUNT over usage_events). */
   ocrWindowStart: Date | null;
-  /** Paid expiry or trial end — null for free/admin. */
+  /** Subscription expiry — null for free/admin. */
   expiringAt: Date | null;
   /** false → FREE_AESTHETIC_IDS only (non-free skins stay visible, dimmed,
    *  with a PRO badge). */
@@ -62,16 +53,12 @@ function isActiveAt(sub: SubscriptionRow, now: Date): boolean {
  *   The override keys on the EFFECTIVE identity: an impersonating admin sees
  *   the TARGET member's true plan because callers pass the effective user's
  *   own isPlatformAdmin result (identity law).
- * - paid: status 'active' AND expires_at > now. The allowance is the row's
- *   ocr_quota (TOTAL, carry-in included); usage counts from period_started_at.
- * - trial: NO subscription row AND before the Karachi midnight anchor
- *   (D7) — 500 calls per calendar month. A user WITH a lapsed row never
- *   falls back to the trial: D4's cancel law ("silence at expiry = cancel —
- *   the user becomes free") and the revoke action only mean something if
- *   cancelling actually removes access; the §5 acceptance matrix pins this
- *   (paid expired-by-1ms → 403 SUBSCRIPTION_REQUIRED). Resume/renew restores.
- * - free: post-trial with no row, OR any non-active row (expired/revoked) —
- *   no AI, free graphics only (D8).
+ * - paid: status 'active' AND expires_at > now, for ANY plan (monthly /
+ *   weekly / trial-weekly). The allowance is the row's ocr_quota (TOTAL,
+ *   carry-in included); usage counts from period_started_at.
+ * - free: no row OR any non-active row (expired/revoked) — no AI, free
+ *   graphics only. There is no trial fallback: the S1 global trial tier is
+ *   gone, so a user without an active subscription simply has no access.
  */
 export function resolveEntitlement(input: {
   sub: SubscriptionRow | null;
@@ -98,20 +85,6 @@ export function resolveEntitlement(input: {
       ocrAllowance: sub.ocrQuota,
       ocrWindowStart: new Date(sub.periodStartedAt),
       expiringAt: new Date(sub.expiresAt),
-      allGraphics: true,
-    };
-  }
-
-  // Trial is the never-subscribed experience (D7). Any existing row that is
-  // not active-and-future is a CANCEL (D4) — expired or revoked rows land
-  // here as free, never as trial.
-  if (!sub && now.getTime() < TRIAL_ENDS_AT.getTime()) {
-    return {
-      tier: "trial",
-      aiEnabled: true,
-      ocrAllowance: TRIAL_OCR_QUOTA,
-      ocrWindowStart: monthStart(now),
-      expiringAt: TRIAL_ENDS_AT,
       allGraphics: true,
     };
   }
@@ -159,20 +132,15 @@ export function deriveSubscriptionStatus(
   return "active";
 }
 
-/** Whole UTC days left in the trial, floored at 0 (D7/D11). */
-export function trialDaysLeft(now: Date): number {
-  const raw = (TRIAL_ENDS_AT.getTime() - now.getTime()) / DAY_MS;
-  return Math.max(0, Math.ceil(raw));
-}
-
 /**
- * Calendar-month window start for the trial meter (UTC): usage counted from
- * the first instant of the current UTC month.
+ * Whole-day addition with UTC field preservation (S2 weekly term). Unlike
+ * addMonths there is no calendar clamp to apply — adding a fixed number of
+ * days always lands on a real date (Feb 26 2028 + 7 = Mar 4 2028). Whole days
+ * only: a fractional input is truncated so the term stays deterministic.
  */
-export function monthStart(now: Date): Date {
-  return new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
-  );
+export function addDays(instant: Date, days: number): Date {
+  const wholeDays = Math.trunc(days);
+  return new Date(instant.getTime() + wholeDays * DAY_MS);
 }
 
 /**

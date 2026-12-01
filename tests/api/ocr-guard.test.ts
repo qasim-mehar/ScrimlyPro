@@ -75,6 +75,20 @@ async function seedSessions() {
       createdAt: new Date().toISOString(),
     },
   ]);
+
+  // S2: OCR requires an active subscription (the trial tier is gone). The
+  // owner holds a monthly plan; the attacker holds none — their attempts must
+  // still fail at the ownership/entitlement gates, not by accident.
+  const now = Date.now();
+  await db.insert(schema.subscriptions).values({
+    userId: OWNER,
+    plan: "monthly",
+    status: "active",
+    periodStartedAt: new Date(now - 86_400_000).toISOString(),
+    expiresAt: new Date(now + 30 * 86_400_000).toISOString(),
+    ocrQuota: 600,
+    grantedBy: OWNER,
+  });
 }
 
 // A real 1×1 PNG header: Phase C's fail-closed dimension parser rejects the

@@ -232,6 +232,63 @@ describe("computeRenewal — resume (revoked)", () => {
   });
 });
 
+describe("computeRenewal — weekly plans use 7-day terms (S2)", () => {
+  it("grant weekly / trial-weekly: expires = now + 7 days", () => {
+    for (const plan of ["weekly", "trial-weekly"] as const) {
+      const { row } = computeRenewal({
+        action: "grant",
+        sub: null,
+        usedCalls: 0,
+        now: NOW,
+        quotaInput: 150,
+        plan,
+      });
+      expect(row.plan).toBe(plan);
+      expect(row.expiresAt.toISOString()).toBe("2026-06-22T10:30:00.000Z");
+    }
+  });
+
+  it("continue on a weekly row stacks exactly 7 days (not a calendar month)", () => {
+    const sub = activeSubscription({ plan: "weekly", expiresAt: iso(7 * DAY_MS) });
+    const { row } = computeRenewal({
+      action: "continue",
+      sub,
+      usedCalls: 0,
+      now: NOW,
+      quotaInput: 150,
+    });
+    expect(row.plan).toBe("weekly");
+    expect(row.expiresAt.toISOString()).toBe("2026-06-29T10:30:00.000Z");
+  });
+
+  it("resume (expired) on a trial-weekly row: fresh 7 days from now", () => {
+    const sub = expiredSubscription({ plan: "trial-weekly" });
+    const { row } = computeRenewal({
+      action: "resume",
+      sub,
+      usedCalls: 0,
+      now: NOW,
+      quotaInput: 150,
+    });
+    expect(row.plan).toBe("trial-weekly");
+    expect(row.expiresAt.toISOString()).toBe("2026-06-22T10:30:00.000Z");
+  });
+
+  it("resume (revoked) on a weekly row restores credit days on top of 7 days", () => {
+    const sub = revokedWithCredits({ plan: "weekly", creditDays: 10 });
+    const { row } = computeRenewal({
+      action: "resume",
+      sub,
+      usedCalls: 0,
+      now: NOW,
+      quotaInput: 150,
+    });
+    expect(row.plan).toBe("weekly");
+    // 7 days + 10 frozen days = 17 days from now.
+    expect(row.expiresAt.toISOString()).toBe("2026-07-02T10:30:00.000Z");
+  });
+});
+
 describe("computeRenewal — revoke", () => {
   it("freezes leftover days + unused calls; keeps expires_at for history", () => {
     const sub = activeSubscription({ ocrQuota: 500, expiresAt: iso(10 * DAY_MS + 3_600_000) });

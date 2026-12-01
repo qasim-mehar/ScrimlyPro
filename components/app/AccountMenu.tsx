@@ -7,11 +7,11 @@ import { LogOutIcon } from "@/components/app/icons";
 import { StatusChip } from "@/components/app/ui";
 
 /**
- * S1/D11 viewer plan as the account menu receives it (server-computed —
- * the client never fetches entitlement state).
+ * S2 viewer plan as the account menu receives it (server-computed — the
+ * client never fetches entitlement state).
  */
 export type AccountPlan = {
-  tier: "trial" | "paid" | "free" | "admin";
+  tier: "paid" | "free" | "admin";
   label: string;
   /** Optional detail line (e.g. "until 12/24" or scans left). */
   detail?: string | null;
@@ -20,15 +20,13 @@ export type AccountPlan = {
 };
 
 /**
- * Neon ring styles per tier (D11): paid = neon lime glow, trial = neon cyan,
- * free/admin = current style (no ring). STATIC box-shadow accents only — no
- * animation, so prefers-reduced-motion is respected by construction.
+ * Neon ring styles per tier (D11): paid = neon lime glow, free/admin =
+ * current style (no ring). STATIC box-shadow accents only — no animation, so
+ * prefers-reduced-motion is respected by construction.
  */
 const PLAN_RING: Record<AccountPlan["tier"], string> = {
   paid:
     "shadow-[0_0_0_2px_var(--color-dash-neon-lime),0_0_10px_rgba(163,230,53,0.55)]",
-  trial:
-    "shadow-[0_0_0_2px_var(--color-dash-neon-cyan),0_0_10px_rgba(34,211,238,0.45)]",
   free: "",
   admin: "",
 };
@@ -115,17 +113,11 @@ export function AccountMenu({
             <p className="mt-0.5 truncate text-sm font-semibold text-dash-ink">
               {email ?? "Account"}
             </p>
-            {/* S1/D11 plan chip row: server-computed, display-only. */}
+            {/* S2 plan chip row: server-computed, display-only. */}
             {plan ? (
               <div className="mt-1.5 flex items-center gap-1.5">
                 <StatusChip
-                  tone={
-                    plan.tier === "paid"
-                      ? "live"
-                      : plan.tier === "trial"
-                        ? "draft"
-                        : "neutral"
-                  }
+                  tone={plan.tier === "paid" ? "live" : "neutral"}
                 >
                   {plan.label}
                 </StatusChip>

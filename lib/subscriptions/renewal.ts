@@ -1,6 +1,7 @@
 import type { SubscriptionPlan } from "@/lib/db/schema";
 
 import {
+  addDays,
   addMonths,
   OCR_QUOTA_MAX,
   OCR_QUOTA_MIN,
@@ -17,10 +18,10 @@ import {
  *
  * | action            | semantics                                                       |
  * |-------------------|-----------------------------------------------------------------|
- * | grant             | fresh month: expires = addMonths(now,1), quota = input, period = now; trial usage does NOT count |
- * | continue (active) | expires' = addMonths(expires_at,1) (stack — remaining days preserved); quota' = input + max(0, quota − used) |
- * | resume (expired)  | expires' = addMonths(now,1); quota' = input + max(0, quota − used) |
- * | resume (revoked)  | expires' = addMonths(now,1) + credit_days; quota' = input + credit_ocr; credits cleared |
+ * | grant             | fresh term: expires = addMonths(now,1) for monthly, addDays(now,7) for weekly/trial-weekly; quota = input, period = now |
+ * | continue (active) | expires' = addTerm(expires_at, plan) (stack — remaining days preserved); quota' = input + max(0, quota − used) |
+ * | resume (expired)  | expires' = addTerm(now, plan); quota' = input + max(0, quota − used) |
+ * | resume (revoked)  | expires' = addTerm(now, plan) + credit_days; quota' = input + credit_ocr; credits cleared |
  * | revoke            | status revoked; freeze credit_days = max(0, floor(days left)), credit_ocr = max(0, quota − used); expires_at kept for history |
  */
 
@@ -102,6 +103,14 @@ function unusedCalls(quota: number, used: number): number {
 }
 
 /**
+ * One plan term from `from` (S2): monthly = calendar month (clamped by
+ * addMonths); weekly / trial-weekly = exactly 7 days (addDays).
+ */
+function addTerm(from: Date, plan: SubscriptionPlan): Date {
+  return plan === "monthly" ? addMonths(from, 1) : addDays(from, 7);
+}
+
+/**
  * Whole UTC days remaining at revoke, floored at 0 (negative = already
  * expired — nothing left to freeze).
  */
@@ -116,14 +125,15 @@ export function computeRenewal(input: RenewalInput): RenewalResult {
   const note = input.note?.trim() ? input.note.trim() : null;
 
   if (action === "grant") {
-    // Fresh period. Trial usage does NOT count against the paid window: the
-    // new meter starts at period_started_at, so usedCalls is irrelevant here.
+    // Fresh period. Prior usage does NOT count: the new meter starts at
+    // period_started_at. Plan chooses the term (S2).
+    const plan = input.plan ?? "monthly";
     return {
       row: {
-        plan: "monthly",
+        plan,
         status: "active",
         periodStartedAt: now,
-        expiresAt: addMonths(now, 1),
+        expiresAt: addTerm(now, plan),
         ocrQuota: quotaInput,
         creditDays: null,
         creditOcr: null,
@@ -144,15 +154,15 @@ export function computeRenewal(input: RenewalInput): RenewalResult {
     if (new Date(sub.expiresAt).getTime() <= now.getTime()) {
       throw new LapsedSubscriptionError();
     }
-    // Stack the month onto expires_at — remaining days are preserved. The
+    // Stack the term onto expires_at — remaining days are preserved. The
     // previous period's unused calls carry into the new allowance.
     const carried = unusedCalls(sub.ocrQuota, usedCalls);
     return {
       row: {
-        plan: "monthly",
+        plan: sub.plan,
         status: "active",
         periodStartedAt: now,
-        expiresAt: addMonths(new Date(sub.expiresAt), 1),
+        expiresAt: addTerm(new Date(sub.expiresAt), sub.plan),
         ocrQuota: quotaInput + carried,
         creditDays: null,
         creditOcr: null,
@@ -169,10 +179,10 @@ export function computeRenewal(input: RenewalInput): RenewalResult {
       // both credits (they are consumed, not copied).
       const days = Math.max(0, sub.creditDays ?? 0);
       const calls = Math.max(0, sub.creditOcr ?? 0);
-      const base = addMonths(now, 1);
+      const base = addTerm(now, sub.plan);
       return {
         row: {
-          plan: "monthly",
+          plan: sub.plan,
           status: "active",
           periodStartedAt: now,
           expiresAt: new Date(base.getTime() + days * DAY_MS),
@@ -191,10 +201,10 @@ export function computeRenewal(input: RenewalInput): RenewalResult {
     const carried = unusedCalls(sub.ocrQuota, usedCalls);
     return {
       row: {
-        plan: "monthly",
+        plan: sub.plan,
         status: "active",
         periodStartedAt: now,
-        expiresAt: addMonths(now, 1),
+        expiresAt: addTerm(now, sub.plan),
         ocrQuota: quotaInput + carried,
         creditDays: null,
         creditOcr: null,

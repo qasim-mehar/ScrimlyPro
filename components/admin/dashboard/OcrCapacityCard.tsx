@@ -1,8 +1,9 @@
 import type { OcrCapacityAllocated } from "@/lib/admin/ocr-capacity";
 
 /**
- * S1 OCR-capacity card (read-only, C2): the SUM of allocated monthly scan
- * allowances vs the shared free Gemini pool's sustainable capacity.
+ * S2 OCR-capacity card (read-only, C2): the SUM of allocated monthly scan
+ * allowances vs the shared free Gemini pool's sustainable capacity. Weekly
+ * plans are normalized to their 30-day equivalent (`weekly × 30/7`).
  *
  * Aggregate only (C4): counts and sums — no user rows, no emails, no names.
  * This card never gates anything (C3); it informs the owner before the
@@ -79,22 +80,22 @@ export function OcrCapacityCard({ data }: { data: OcrCapacityAllocated }) {
         </span>
       </p>
 
-      {/* Per-tier breakdown (C2): paid Σ + trial count × allowance. */}
+      {/* Per-plan breakdown (C2): monthly Σ + weekly Σ normalized × 30/7. */}
       <ul className="mt-3 flex flex-col">
         <li className="flex items-center justify-between gap-3 border-b border-[var(--hq-bg)] py-2">
           <span className="text-[13px] text-[var(--hq-ink-2)]">
-            Paid subscriptions
+            Monthly subscriptions
           </span>
           <span className="text-[13px] font-semibold text-[var(--hq-ink)]">
-            {fmt(data.paidQuotaSum)} scans
+            {fmt(data.monthlyQuotaSum)} scans
           </span>
         </li>
         <li className="flex items-center justify-between gap-3 border-b border-[var(--hq-bg)] py-2">
           <span className="text-[13px] text-[var(--hq-ink-2)]">
-            Trial users
+            Weekly subscriptions
           </span>
           <span className="text-[13px] font-semibold text-[var(--hq-ink)]">
-            {fmt(data.trialUsers)} × {fmt(data.trialAllowance)}
+            {fmt(data.weeklyQuotaSum)}/wk → {fmt(data.weeklyMonthlyEquivalent)}/mo
           </span>
         </li>
       </ul>
@@ -107,7 +108,7 @@ export function OcrCapacityCard({ data }: { data: OcrCapacityAllocated }) {
         </p>
       ) : (
         <p className="mt-3 text-[12px] text-[var(--hq-ink-3)]">
-          Trial allowance × eligible users + paid quotas vs the shared pool ·
+          Monthly quotas + weekly quotas × 30/7 vs the shared pool ·
           read-only, gates nothing
         </p>
       )}
