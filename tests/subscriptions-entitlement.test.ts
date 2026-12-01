@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  addDays,
+  defaultGrantDurationDays,
   deriveSubscriptionStatus,
   EXPIRING_WINDOW_DAYS,
-  monthStart,
+  PLAN_DEFAULT_OCR_QUOTA,
   resolveEntitlement,
-  TRIAL_ENDS_AT,
-  TRIAL_OCR_QUOTA,
-  trialDaysLeft,
+  SUBSCRIPTION_PLANS,
   type SubscriptionRow,
 } from "@/lib/subscriptions/entitlement";
 
@@ -25,10 +25,9 @@ import {
 } from "./helpers/subscriptions";
 
 /**
- * S1 entitlement tier matrix (§5 acceptance): admin override; paid (active,
- * expiring, expired-by-1ms, revoked); trial (one ms each side of the Karachi
- * midnight 2027-01-01); free after trial with and without a revoked row;
- * deriveSubscriptionStatus boundaries; trialDaysLeft; monthStart.
+ * S2 entitlement matrix: admin override; paid (active, expiring,
+ * expired-by-1ms, revoked) for any plan; no row → free (no trial fallback);
+ * deriveSubscriptionStatus boundaries; addDays week math.
  */
 
 describe("resolveEntitlement — tier matrix", () => {
@@ -75,7 +74,7 @@ describe("resolveEntitlement — tier matrix", () => {
     expect(ent.expiringAt).toBeNull();
   });
 
-  it("revoked row → FREE even mid-trial (revoke must mean something)", () => {
+  it("revoked row → FREE even with a future expiry (revoke must mean something)", () => {
     const ent = resolveEntitlement({
       sub: revokedWithCredits(),
       now: NOW,
@@ -87,44 +86,39 @@ describe("resolveEntitlement — tier matrix", () => {
     expect(ent.ocrAllowance).toBeNull();
   });
 
-  it("no row before the trial end → trial (500/month, calendar window)", () => {
+  it("no row → FREE (there is no trial tier): no AI, no allowance, free graphics", () => {
     const ent = resolveEntitlement({
       sub: NO_SUBSCRIPTION,
       now: NOW,
       isPlatformAdmin: false,
     });
-    expect(ent.tier).toBe("trial");
-    expect(ent.aiEnabled).toBe(true);
-    expect(ent.ocrAllowance).toBe(TRIAL_OCR_QUOTA);
-    expect(ent.expiringAt).toEqual(TRIAL_ENDS_AT);
-    expect(ent.ocrWindowStart).toEqual(monthStart(NOW));
+    expect(ent.tier).toBe("free");
+    expect(ent.aiEnabled).toBe(false);
+    expect(ent.ocrAllowance).toBeNull();
+    expect(ent.expiringAt).toBeNull();
+    expect(ent.allGraphics).toBe(false);
   });
 
-  it("trial: one ms before the Karachi midnight → trial; one ms after → free", () => {
-    const justBefore = new Date(TRIAL_ENDS_AT.getTime() - 1);
-    const exactlyAt = new Date(TRIAL_ENDS_AT.getTime());
-    const justAfter = new Date(TRIAL_ENDS_AT.getTime() + 1);
-    expect(
-      resolveEntitlement({ sub: null, now: justBefore, isPlatformAdmin: false }).tier,
-    ).toBe("trial");
-    expect(
-      resolveEntitlement({ sub: null, now: exactlyAt, isPlatformAdmin: false }).tier,
-    ).toBe("free");
-    expect(
-      resolveEntitlement({ sub: null, now: justAfter, isPlatformAdmin: false }).tier,
-    ).toBe("free");
+  it("any active plan is paid: weekly and trial-weekly carry the row's quota", () => {
+    for (const plan of ["weekly", "trial-weekly"] as const) {
+      const sub = activeSubscription({ plan, ocrQuota: 150 });
+      const ent = resolveEntitlement({ sub, now: NOW, isPlatformAdmin: false });
+      expect(ent.tier).toBe("paid");
+      expect(ent.aiEnabled).toBe(true);
+      expect(ent.ocrAllowance).toBe(150);
+      expect(ent.allGraphics).toBe(true);
+    }
   });
 
-  it("free after the trial: no row, and revoked row, are both free", () => {
-    const afterTrial = new Date(TRIAL_ENDS_AT.getTime() + DAY_MS);
+  it("no row is free, and a revoked row is free too — neither falls back to a trial", () => {
     const noRow = resolveEntitlement({
       sub: null,
-      now: afterTrial,
+      now: NOW,
       isPlatformAdmin: false,
     });
     const revokedRow = resolveEntitlement({
       sub: revokedWithCredits(),
-      now: afterTrial,
+      now: NOW,
       isPlatformAdmin: false,
     });
     expect(noRow.tier).toBe("free");
@@ -167,39 +161,27 @@ describe("deriveSubscriptionStatus — boundaries (D4: 'expired' is never stored
   });
 });
 
-describe("trialDaysLeft — ceil of whole UTC days, floored at 0", () => {
-  it("a full month out", () => {
-    // NOW → 2027-01-01T00:00+05:00 (= 2026-12-31T19:00Z).
-    const raw = (TRIAL_ENDS_AT.getTime() - NOW.getTime()) / DAY_MS;
-    expect(trialDaysLeft(NOW)).toBe(Math.ceil(raw));
+describe("addDays — weekly term (S2)", () => {
+  it("Feb 26 2028 + 7 days → Mar 4 2028 (leap-year crossing)", () => {
+    const feb26 = new Date("2028-02-26T10:30:00.000Z");
+    expect(addDays(feb26, 7).toISOString()).toBe("2028-03-04T10:30:00.000Z");
   });
 
-  it("1 ms before midnight → 1 day", () => {
-    expect(trialDaysLeft(new Date(TRIAL_ENDS_AT.getTime() - 1))).toBe(1);
+  it("non-leap year crosses the month boundary correctly (Feb 26 2027 + 7 → Mar 5)", () => {
+    const feb26 = new Date("2027-02-26T00:00:00.000Z");
+    expect(addDays(feb26, 7).toISOString()).toBe("2027-03-05T00:00:00.000Z");
   });
 
-  it("exactly at midnight → 0", () => {
-    expect(trialDaysLeft(TRIAL_ENDS_AT)).toBe(0);
+  it("preserves time-of-day across a year boundary", () => {
+    const dec31 = new Date("2026-12-31T23:59:59.500Z");
+    expect(addDays(dec31, 7).toISOString()).toBe("2027-01-07T23:59:59.500Z");
   });
 
-  it("after midnight → 0 (never negative)", () => {
-    expect(trialDaysLeft(new Date(TRIAL_ENDS_AT.getTime() + 90 * DAY_MS))).toBe(0);
-  });
-});
-
-describe("monthStart — UTC calendar window", () => {
-  it("starts at the first instant of the current UTC month", () => {
-    expect(monthStart(NOW).toISOString()).toBe("2026-06-01T00:00:00.000Z");
-  });
-
-  it("month boundary: first instant of a month maps to itself", () => {
-    const june1 = new Date("2026-06-01T00:00:00.000Z");
-    expect(monthStart(june1).toISOString()).toBe("2026-06-01T00:00:00.000Z");
-  });
-
-  it("year boundary", () => {
-    const jan2 = new Date("2027-01-02T05:00:00.000Z");
-    expect(monthStart(jan2).toISOString()).toBe("2027-01-01T00:00:00.000Z");
+  it("whole days only: fractional input is truncated (deterministic term)", () => {
+    const base = new Date("2026-06-15T10:30:00.000Z");
+    expect(addDays(base, 7.9).toISOString()).toBe(
+      new Date(base.getTime() + 7 * DAY_MS).toISOString(),
+    );
   });
 });
 
@@ -222,5 +204,25 @@ describe("fixture sanity", () => {
     expect(revoked.creditOcr).toBe(137);
     // makeSubscription defaults always produce a full row for USER_A.
     expect(makeSubscription().userId).toBe(USER_A);
+  });
+});
+
+describe("S2 plan catalogue — quota + term defaults", () => {
+  it("plans are monthly / weekly / trial-weekly", () => {
+    expect(SUBSCRIPTION_PLANS).toEqual(["monthly", "weekly", "trial-weekly"]);
+  });
+
+  it("OCR defaults: monthly 600, weekly + trial-weekly 150", () => {
+    expect(PLAN_DEFAULT_OCR_QUOTA).toEqual({
+      monthly: 600,
+      weekly: 150,
+      "trial-weekly": 150,
+    });
+  });
+
+  it("default grant terms: monthly 30 days, weekly plans 7 days", () => {
+    expect(defaultGrantDurationDays("monthly")).toBe(30);
+    expect(defaultGrantDurationDays("weekly")).toBe(7);
+    expect(defaultGrantDurationDays("trial-weekly")).toBe(7);
   });
 });

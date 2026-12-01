@@ -147,7 +147,8 @@ D1–D12); the migration is `db/migrations/0040_subscriptions.sql`.
 ```sql
 CREATE TABLE public.subscriptions (
   user_id           uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
-  plan              text NOT NULL DEFAULT 'monthly_paid',
+  plan              text NOT NULL DEFAULT 'monthly'
+                    CHECK (plan IN ('monthly','weekly','trial-weekly')),
   status            text NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked')),
   period_started_at timestamptz NOT NULL,
   expires_at        timestamptz NOT NULL,
@@ -156,6 +157,8 @@ CREATE TABLE public.subscriptions (
   credit_ocr        integer,                       -- frozen unused calls at revoke; restored on resume
   granted_by        uuid NOT NULL,
   note              text,
+  contact_name      text,                          -- operator-entered, admin-display only (S2)
+  contact_phone     text,                          -- operator-entered, admin-display only (S2)
   updated_at        timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE public.subscriptions ENABLE ROW LEVEL SECURITY;
@@ -166,6 +169,18 @@ CREATE INDEX subscriptions_active_expiry_idx
   ON public.subscriptions (expires_at) WHERE status = 'active';
 ```
 
+- **S2 plan types (migration 0043).** `plan` is `monthly` (default),
+  `weekly` or `trial-weekly`. `trial-weekly` is mechanically identical to
+  `weekly` (same 7-day term, same quota, same carry-over); the distinct value
+  exists only for the admin console filter, the expiring-soon card and the
+  operator's follow-up workflow. The S1 global trial (tier, constants and
+  banner) is deleted — no row means FREE, never a trial. Existing rows were
+  backfilled to `monthly` by 0043. `contact_name` / `contact_phone` are
+  nullable operator-entered follow-up details: displayed in the admin
+  perimeter only (console rows, subscription detail, expiring-soon card,
+  attention modal), never in member-facing APIs/UI, logs or telemetry. RLS
+  is unchanged — the self-SELECT policy still exposes only the member's own
+  row (including their own contact fields); no new policies.
 - **Renewal carry-over** (D5): continue/resume use calendar `addMonths` with
   month-end clamping (Jan 31 → Feb 28). The clamp shifts the anchor day for
   subsequent months (Feb 28 + 1 month = Mar 28, not Mar 31) — inherent to
@@ -205,15 +220,13 @@ CREATE INDEX subscriptions_active_expiry_idx
   month.
 - **Entitlement precedence chain** (`resolveEntitlement`): platform-admin
   override (D12 — unlimited AI, all graphics, no subscription row needed) →
-  paid (row `active` AND `expires_at > now`) → trial (**no subscription row**
-  AND now < `TRIAL_ENDS_AT` = `2027-01-01T00:00:00+05:00` Asia/Karachi; 500
-  successful calls per calendar month) → free (no AI at all — 403
-  `SUBSCRIPTION_REQUIRED` on `/api/ocr`; graphics limited to
-  `FREE_AESTHETIC_IDS`). A row that is NOT active-and-future — expired or
-  revoked — is a CANCEL under D4 ("silence at expiry = cancel — the user
-  becomes free"): lapsed users land in the free tier even before the trial
-  ends, never back in the trial (resume/renew restores them). Existing
-  sessions with paid aesthetics keep rendering forever (legacy-row law).
+  paid (row `active` AND `expires_at > now`, any plan: `monthly` / `weekly` /
+  `trial-weekly`) → free (no AI at all — 403 `SUBSCRIPTION_REQUIRED` on
+  `/api/ocr`; graphics limited to `FREE_AESTHETIC_IDS`). There is NO global
+  trial tier: a missing, expired, or revoked row lands in the free tier
+  immediately (D4: "silence at expiry = cancel"; resume/renew restores
+  access). Existing sessions with paid aesthetics keep rendering forever
+  (legacy-row law).
 - **One-user-one-org doctrine** (D10): every user holds exactly ONE
   auto-created "Personal" org (`ensurePersonalOrg` remains the tenancy
   anchor on the dashboard and `/sessions/new`). Org mutations (create org,

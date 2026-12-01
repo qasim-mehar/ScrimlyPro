@@ -40,7 +40,7 @@ export async function createSessionAction(
 ): Promise<CreateSessionResult> {
   const user = await requireUser();
 
-  // Entitlement-derived allowed list (server-side; trial/paid/admin = all
+  // Entitlement-derived allowed list (server-side; paid/admin = all
   // art-backed skins, free = FREE_AESTHETIC_IDS ∩ art-backed).
   const entitlement = await getViewerEntitlement(user);
   const allowedTemplates =

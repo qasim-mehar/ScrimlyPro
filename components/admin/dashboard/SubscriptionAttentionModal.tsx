@@ -6,13 +6,20 @@ import type { ExpiringSubscriptionRow } from "@/lib/admin/dashboard-queries";
 import { formatUtcDate } from "@/components/admin/utc-date";
 
 /**
- * S1/D9 attention modal: opens on load when expiring rows exist and this
+ * S2/D9 attention modal: opens on load when expiring rows exist and this
  * browser session hasn't dismissed it (sessionStorage — "Remind me later"
  * re-shows on the NEXT browser session and on every reload within none).
- * It nudges, never blocks (D4: silence at expiry = cancel).
+ * It nudges, never blocks (D4: silence at expiry = cancel). Contact details
+ * are admin-perimeter only.
  */
 
 const DISMISS_KEY = "s1.subs.attentionDismissedAt";
+
+const PLAN_LABEL: Record<string, string> = {
+  monthly: "Monthly",
+  weekly: "Weekly",
+  "trial-weekly": "Weekly trial",
+};
 
 export function SubscriptionAttentionModal({
   rows,
@@ -81,16 +88,22 @@ export function SubscriptionAttentionModal({
                   {row.email ?? "(no email)"}
                 </span>
                 <span className="block text-[12px] text-[var(--hq-ink-3)]">
+                  {PLAN_LABEL[row.plan] ?? row.plan} ·{" "}
                   {formatUtcDate(row.expiresAt)} ·{" "}
                   {row.usedCalls.toLocaleString()} of{" "}
                   {row.ocrQuota.toLocaleString()} scans used
                 </span>
+                {row.contactName || row.contactPhone ? (
+                  <span className="block truncate text-[12px] text-[var(--hq-ink-3)]">
+                    Contact: {[row.contactName, row.contactPhone].filter(Boolean).join(" · ")}
+                  </span>
+                ) : null}
               </span>
               <a
                 href="/admin/subscriptions?status=expiring"
                 className="min-h-9 shrink-0 rounded-full bg-[var(--hq-ink)] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90"
               >
-                Renew +1 month
+                Renew
               </a>
             </li>
           ))}

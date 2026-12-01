@@ -3,22 +3,20 @@ import Link from "next/link";
 import { getTenantList, type TenantRow } from "@/lib/admin/queries";
 import { requireAdmin } from "@/lib/admin/require-admin";
 import { formatUtcDate } from "@/components/admin/utc-date";
-import { TRIAL_ENDS_AT } from "@/lib/subscriptions/entitlement";
 import { TenantActions } from "./tenant-actions";
 
 export const dynamic = "force-dynamic";
 
 /**
- * S1/D9 read-only plan chip: derived from the stored subscription row —
+ * S2 read-only plan chip: derived from the stored subscription row —
  * 'expired' is never stored, so "Expired" is computed from expires_at vs
- * now here (the D4 single-source-of-truth law). Never an action surface:
- * all subscription mutations live on /admin/subscriptions.
+ * now here (the D4 single-source-of-truth law). No row means Free (no
+ * global free-access window). Never an action surface: all subscription
+ * mutations live on /admin/subscriptions.
  */
 function planChip(sub: TenantRow["subscription"]): { label: string; className: string } {
   if (!sub) {
-    return Date.now() < TRIAL_ENDS_AT.getTime()
-      ? { label: "Trial", className: "bg-[var(--hq-bg)] text-[var(--hq-ink-2)]" }
-      : { label: "Free", className: "bg-[var(--hq-bg)] text-[var(--hq-ink-3)]" };
+    return { label: "Free", className: "bg-[var(--hq-bg)] text-[var(--hq-ink-3)]" };
   }
   if (sub.storedStatus === "revoked") {
     return {

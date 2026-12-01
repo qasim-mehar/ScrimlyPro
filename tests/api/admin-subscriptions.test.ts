@@ -344,48 +344,58 @@ describe("subscription write pipeline (grant → continue → revoke → resume)
 });
 
 describe("expiringSubscriptions (read-only dashboard query)", () => {
-  it("window boundaries: 7d+1s excluded, exactly 7d included, honest used/quota", async () => {
-    const lib = await load();
-    const orgId = await seedOrgFor(USER);
-    await lib.grantSubscription({
-      adminUserId: ADMIN,
-      userId: USER,
-      quotaInput: 50,
-      now,
-    });
-    await recordUsage(USER, orgId, now, 5);
+  it("window boundaries: 7d+1s excluded, exactly 7d included, honest used/quota + contact/plan", async () => {
+    const pinnedNow = new Date("2026-06-15T12:00:00.000Z");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(pinnedNow);
+    try {
+      const lib = await load();
+      const orgId = await seedOrgFor(USER);
+      await lib.grantSubscription({
+        adminUserId: ADMIN,
+        userId: USER,
+        quotaInput: 50,
+        plan: "trial-weekly",
+        durationDays: 7,
+        contactName: "Ali Khan",
+        contactPhone: "+92-300-1112233",
+        now: pinnedNow,
+      });
+      await recordUsage(USER, orgId, pinnedNow, 5);
 
-    // Force expires_at to exactly 7 days from now (inside the window).
-    const at7d = new Date(now.getTime() + 7 * 86_400_000);
-    await db.execute(
-      sql`update subscriptions set expires_at = ${at7d.toISOString()} where user_id = ${USER}`,
-    );
-    let rows = await (await import("@/lib/admin/dashboard-queries")).expiringSubscriptions();
-    const mine = rows.find((r) => r.userId === USER);
-    expect(mine).toBeDefined();
-    expect(mine!.usedCalls).toBe(5);
-    expect(mine!.ocrQuota).toBe(50);
-    // daysLeft is wall-clock honest: a few ms of test drift floored at the
-    // same whole-day count.
-    expect(mine!.daysLeft).toBe(
-      Math.max(0, Math.floor((at7d.getTime() - Date.now()) / 86_400_000)),
-    );
+      // Force expires_at to exactly 7 days from pinnedNow (inside the window).
+      const at7d = new Date(pinnedNow.getTime() + 7 * 86_400_000);
+      await db.execute(
+        sql`update subscriptions set expires_at = ${at7d.toISOString()} where user_id = ${USER}`,
+      );
+      let rows = await (await import("@/lib/admin/dashboard-queries")).expiringSubscriptions();
+      const mine = rows.find((r) => r.userId === USER);
+      expect(mine).toBeDefined();
+      expect(mine!.plan).toBe("trial-weekly");
+      expect(mine!.contactName).toBe("Ali Khan");
+      expect(mine!.contactPhone).toBe("+92-300-1112233");
+      expect(mine!.usedCalls).toBe(5);
+      expect(mine!.ocrQuota).toBe(50);
+      expect(mine!.daysLeft).toBe(7);
 
-    // 7 days + 1 second → outside the window.
-    const at7d1s = new Date(at7d.getTime() + 1000);
-    await db.execute(
-      sql`update subscriptions set expires_at = ${at7d1s.toISOString()} where user_id = ${USER}`,
-    );
-    rows = await (await import("@/lib/admin/dashboard-queries")).expiringSubscriptions();
-    expect(rows.find((r) => r.userId === USER)).toBeUndefined();
+      // 7 days + 1 second → outside the window (clock pinned, zero drift).
+      const at7d1s = new Date(at7d.getTime() + 1000);
+      await db.execute(
+        sql`update subscriptions set expires_at = ${at7d1s.toISOString()} where user_id = ${USER}`,
+      );
+      rows = await (await import("@/lib/admin/dashboard-queries")).expiringSubscriptions();
+      expect(rows.find((r) => r.userId === USER)).toBeUndefined();
 
-    // Already expired → outside (the cron owns expiry observability).
-    const past = new Date(now.getTime() - 1000);
-    await db.execute(
-      sql`update subscriptions set expires_at = ${past.toISOString()} where user_id = ${USER}`,
-    );
-    rows = await (await import("@/lib/admin/dashboard-queries")).expiringSubscriptions();
-    expect(rows.find((r) => r.userId === USER)).toBeUndefined();
+      // Already expired → outside (the cron owns expiry observability).
+      const past = new Date(pinnedNow.getTime() - 1000);
+      await db.execute(
+        sql`update subscriptions set expires_at = ${past.toISOString()} where user_id = ${USER}`,
+      );
+      rows = await (await import("@/lib/admin/dashboard-queries")).expiringSubscriptions();
+      expect(rows.find((r) => r.userId === USER)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -443,5 +453,105 @@ describe("server actions — the admin 404 law + input validation", () => {
         await db.execute(sql`select status from subscriptions where user_id = ${USER}`),
       )[0],
     ).toMatchObject({ status: "active" });
+  });
+
+  it("S2 grant: plan picker, duration picker (7d / 30d / custom), contact fields + preservation", async () => {
+    const actions = await import("@/app/admin/subscriptions/actions");
+    const lib = await load();
+
+    const weeklyState = await actions.grantSubscriptionAction(
+      { kind: "idle" },
+      formData({
+        userId: USER,
+        plan: "trial-weekly",
+        duration: "custom",
+        customDays: "14",
+        quota: "200",
+        contactName: "Sara Malik",
+        contactPhone: "03001234567",
+      }),
+    );
+    expect(weeklyState.kind).toBe("ok");
+
+    const listed = await lib.listSubscriptions({ q: "", status: "all" });
+    const row = listed.find((r) => r.userId === USER);
+    expect(row).toMatchObject({
+      plan: "trial-weekly",
+      ocrQuota: 200,
+      contactName: "Sara Malik",
+      contactPhone: "03001234567",
+    });
+
+    // Continue and revoke/resume preserve admin-only contact fields.
+    await lib.continueSubscription({
+      adminUserId: ADMIN,
+      userId: USER,
+      quotaInput: 150,
+      now: new Date(),
+    });
+    await lib.revokeSubscription({
+      adminUserId: ADMIN,
+      userId: USER,
+      now: new Date(),
+    });
+    await lib.resumeSubscription({
+      adminUserId: ADMIN,
+      userId: USER,
+      quotaInput: 150,
+      now: new Date(),
+    });
+    const afterCycle = (await lib.listSubscriptions({ q: "", status: "all" })).find(
+      (r) => r.userId === USER,
+    );
+    expect(afterCycle?.contactName).toBe("Sara Malik");
+    expect(afterCycle?.contactPhone).toBe("03001234567");
+  });
+
+  it("S2 validation: invalid plan or custom duration → typed error state, no write", async () => {
+    const actions = await import("@/app/admin/subscriptions/actions");
+
+    const badPlan = await actions.grantSubscriptionAction(
+      { kind: "idle" },
+      formData({ userId: USER, plan: "enterprise", quota: "600" }),
+    );
+    expect(badPlan.kind).toBe("error");
+
+    const badDuration = await actions.grantSubscriptionAction(
+      { kind: "idle" },
+      formData({ userId: USER, plan: "weekly", duration: "custom", customDays: "0", quota: "150" }),
+    );
+    expect(badDuration.kind).toBe("error");
+
+    expect(
+      rowsOf(await db.execute(sql`select 1 from subscriptions where user_id = ${USER}`)),
+    ).toHaveLength(0);
+  });
+
+  it("S2 server-layer validation: grantSubscription rejects invalid plan/duration without writing", async () => {
+    const lib = await load();
+    await expect(
+      lib.grantSubscription({
+        adminUserId: ADMIN,
+        userId: USER,
+        quotaInput: 150,
+        plan: "invalid-plan" as schema.SubscriptionPlan,
+        now,
+      }),
+    ).rejects.toThrow(/plan must be one of/);
+
+    await expect(
+      lib.grantSubscription({
+        adminUserId: ADMIN,
+        userId: USER,
+        quotaInput: 150,
+        plan: "weekly",
+        durationDays: 0,
+        now,
+      }),
+    ).rejects.toThrow(/duration must be/);
+
+    expect(
+      rowsOf(await db.execute(sql`select 1 from subscriptions where user_id = ${USER}`)),
+    ).toHaveLength(0);
   });
 });

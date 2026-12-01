@@ -12,7 +12,6 @@ import { RangeFilter, StatCards } from "@/components/dashboard/stat-cards";
 import { SidebarDrawer } from "@/components/dashboard/sidebar-drawer";
 import { Sidebar, type NavCounts } from "@/components/dashboard/sidebar";
 import { TopBar } from "@/components/dashboard/top-bar";
-import { TrialBanner } from "@/components/dashboard/TrialBanner";
 import type { AccountPlan } from "@/components/app/AccountMenu";
 import { requireUser } from "@/lib/auth/action-guard";
 import { withUserDb } from "@/lib/db/user";
@@ -21,7 +20,6 @@ import { resolveActiveOrg } from "@/lib/dashboard/org";
 import { getDashboardData, parseRange } from "@/lib/dashboard/queries";
 import { countUserOcrSince } from "@/lib/subscriptions/quotas";
 import { getViewerEntitlement } from "@/lib/subscriptions/queries";
-import { trialDaysLeft } from "@/lib/subscriptions/entitlement";
 
 export const dynamic = "force-dynamic";
 
@@ -60,10 +58,9 @@ export default async function DashboardPage({
     getDashboardData(userDb, active.id, user.id, range),
   );
 
-  // S1/D11: server-computed viewer plan — trial banner, unified plan card,
-  // and the neon-ringed account menu. Two short withUserDb reads (the own
-  // subscription row + the live usage meter); the client never fetches
-  // entitlement state.
+  // S2: server-computed viewer plan — unified plan card and the neon-ringed
+  // account menu. Two short withUserDb reads (the own subscription row + the
+  // live usage meter); the client never fetches entitlement state.
   const entitlement = await getViewerEntitlement(user);
   const usedCalls =
     entitlement?.ocrWindowStart != null && entitlement.aiEnabled
@@ -77,17 +74,13 @@ export default async function DashboardPage({
         label:
           entitlement.tier === "paid"
             ? "Pro"
-            : entitlement.tier === "trial"
-              ? "Trial"
-              : entitlement.tier === "admin"
-                ? "Admin"
-                : "Free",
+            : entitlement.tier === "admin"
+              ? "Admin"
+              : "Free",
         detail:
           entitlement.tier === "paid" && entitlement.expiringAt
             ? `until ${entitlement.expiringAt.toLocaleDateString("en-GB", { timeZone: "UTC" })}`
-            : entitlement.tier === "trial"
-              ? `${trialDaysLeft(new Date())}d left`
-              : null,
+            : null,
         callsLeft:
           entitlement.ocrAllowance !== null && usedCalls !== null
             ? Math.max(0, entitlement.ocrAllowance - usedCalls)
@@ -132,10 +125,6 @@ export default async function DashboardPage({
           }
         />
 
-        {entitlement?.tier === "trial" ? (
-          <TrialBanner daysLeft={trialDaysLeft(new Date())} />
-        ) : null}
-
         <GreetingRow
           email={user.email}
           needsAttention={data.stats.needsAttention}
@@ -160,7 +149,6 @@ export default async function DashboardPage({
             {entitlement ? (
               <PlanCard
                 entitlement={entitlement}
-                daysLeft={trialDaysLeft(new Date())}
                 usedCalls={usedCalls ?? 0}
               />
             ) : null}

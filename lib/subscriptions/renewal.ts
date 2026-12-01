@@ -1,7 +1,13 @@
+import type { SubscriptionPlan } from "@/lib/db/schema";
+
 import {
+  addDays,
   addMonths,
+  GRANT_DURATION_MAX_DAYS,
+  GRANT_DURATION_MIN_DAYS,
   OCR_QUOTA_MAX,
   OCR_QUOTA_MIN,
+  SUBSCRIPTION_PLANS,
   type SubscriptionRow,
 } from "./entitlement";
 
@@ -15,10 +21,10 @@ import {
  *
  * | action            | semantics                                                       |
  * |-------------------|-----------------------------------------------------------------|
- * | grant             | fresh month: expires = addMonths(now,1), quota = input, period = now; trial usage does NOT count |
- * | continue (active) | expires' = addMonths(expires_at,1) (stack — remaining days preserved); quota' = input + max(0, quota − used) |
- * | resume (expired)  | expires' = addMonths(now,1); quota' = input + max(0, quota − used) |
- * | resume (revoked)  | expires' = addMonths(now,1) + credit_days; quota' = input + credit_ocr; credits cleared |
+ * | grant             | fresh term: expires = addMonths(now,1) for monthly, addDays(now,7) for weekly/trial-weekly; quota = input, period = now |
+ * | continue (active) | expires' = addTerm(expires_at, plan) (stack — remaining days preserved); quota' = input + max(0, quota − used) |
+ * | resume (expired)  | expires' = addTerm(now, plan); quota' = input + max(0, quota − used) |
+ * | resume (revoked)  | expires' = addTerm(now, plan) + credit_days; quota' = input + credit_ocr; credits cleared |
  * | revoke            | status revoked; freeze credit_days = max(0, floor(days left)), credit_ocr = max(0, quota − used); expires_at kept for history |
  */
 
@@ -33,6 +39,14 @@ export type RenewalInput = {
   now: Date;
   /** Validated to [OCR_QUOTA_MIN, OCR_QUOTA_MAX]. */
   quotaInput: number;
+  /** S2: the plan chosen on a GRANT; other actions inherit the row's plan. */
+  plan?: SubscriptionPlan;
+  /**
+   * S2: explicit GRANT term length (7d / 30d / custom). When omitted the
+   * plan's natural term applies (calendar month / 7 days). Continue/resume
+   * always stack the plan term — this only defines a fresh grant.
+   */
+  durationDays?: number;
   note?: string | null;
 };
 
@@ -44,7 +58,7 @@ export type RenewalCarried = {
 export type RenewalResult = {
   /** The writable columns (userId/grantedBy are set by the caller). */
   row: {
-    plan: "monthly_paid";
+    plan: SubscriptionPlan;
     status: "active" | "revoked";
     periodStartedAt: Date;
     expiresAt: Date;
@@ -80,7 +94,31 @@ export class LapsedSubscriptionError extends Error {
   }
 }
 
+/** Thrown when an explicit grant term is non-integer or out of bounds. */
+export class InvalidDurationInputError extends Error {
+  constructor() {
+    super(
+      `duration must be a whole number of days between ${GRANT_DURATION_MIN_DAYS} and ${GRANT_DURATION_MAX_DAYS}`,
+    );
+    this.name = "InvalidDurationInputError";
+  }
+}
+
+/** Thrown when an unknown subscription plan is passed to a grant. */
+export class InvalidPlanInputError extends Error {
+  constructor() {
+    super(`plan must be one of ${SUBSCRIPTION_PLANS.join(", ")}`);
+    this.name = "InvalidPlanInputError";
+  }
+}
+
 const DAY_MS = 86_400_000;
+
+function validatePlanInput(plan: SubscriptionPlan): void {
+  if (!SUBSCRIPTION_PLANS.includes(plan)) {
+    throw new InvalidPlanInputError();
+  }
+}
 
 function validateQuotaInput(quotaInput: number): void {
   if (
@@ -92,9 +130,27 @@ function validateQuotaInput(quotaInput: number): void {
   }
 }
 
+function validateDurationInput(durationDays: number): void {
+  if (
+    !Number.isInteger(durationDays) ||
+    durationDays < GRANT_DURATION_MIN_DAYS ||
+    durationDays > GRANT_DURATION_MAX_DAYS
+  ) {
+    throw new InvalidDurationInputError();
+  }
+}
+
 /** max(0, quota − used): the previous period's unused successful calls. */
 function unusedCalls(quota: number, used: number): number {
   return Math.max(0, quota - used);
+}
+
+/**
+ * One plan term from `from` (S2): monthly = calendar month (clamped by
+ * addMonths); weekly / trial-weekly = exactly 7 days (addDays).
+ */
+function addTerm(from: Date, plan: SubscriptionPlan): Date {
+  return plan === "monthly" ? addMonths(from, 1) : addDays(from, 7);
 }
 
 /**
@@ -112,14 +168,22 @@ export function computeRenewal(input: RenewalInput): RenewalResult {
   const note = input.note?.trim() ? input.note.trim() : null;
 
   if (action === "grant") {
-    // Fresh period. Trial usage does NOT count against the paid window: the
-    // new meter starts at period_started_at, so usedCalls is irrelevant here.
+    // Fresh period. Prior usage does NOT count: the new meter starts at
+    // period_started_at. Plan chooses the natural term; an explicit admin
+    // duration (7d / 30d / custom) overrides it for this grant (S2).
+    const plan = input.plan ?? "monthly";
+    validatePlanInput(plan);
+    if (input.durationDays !== undefined) validateDurationInput(input.durationDays);
+    const expiresAt =
+      input.durationDays !== undefined
+        ? addDays(now, input.durationDays)
+        : addTerm(now, plan);
     return {
       row: {
-        plan: "monthly_paid",
+        plan,
         status: "active",
         periodStartedAt: now,
-        expiresAt: addMonths(now, 1),
+        expiresAt,
         ocrQuota: quotaInput,
         creditDays: null,
         creditOcr: null,
@@ -140,15 +204,15 @@ export function computeRenewal(input: RenewalInput): RenewalResult {
     if (new Date(sub.expiresAt).getTime() <= now.getTime()) {
       throw new LapsedSubscriptionError();
     }
-    // Stack the month onto expires_at — remaining days are preserved. The
+    // Stack the term onto expires_at — remaining days are preserved. The
     // previous period's unused calls carry into the new allowance.
     const carried = unusedCalls(sub.ocrQuota, usedCalls);
     return {
       row: {
-        plan: "monthly_paid",
+        plan: sub.plan,
         status: "active",
         periodStartedAt: now,
-        expiresAt: addMonths(new Date(sub.expiresAt), 1),
+        expiresAt: addTerm(new Date(sub.expiresAt), sub.plan),
         ocrQuota: quotaInput + carried,
         creditDays: null,
         creditOcr: null,
@@ -165,10 +229,10 @@ export function computeRenewal(input: RenewalInput): RenewalResult {
       // both credits (they are consumed, not copied).
       const days = Math.max(0, sub.creditDays ?? 0);
       const calls = Math.max(0, sub.creditOcr ?? 0);
-      const base = addMonths(now, 1);
+      const base = addTerm(now, sub.plan);
       return {
         row: {
-          plan: "monthly_paid",
+          plan: sub.plan,
           status: "active",
           periodStartedAt: now,
           expiresAt: new Date(base.getTime() + days * DAY_MS),
@@ -187,10 +251,10 @@ export function computeRenewal(input: RenewalInput): RenewalResult {
     const carried = unusedCalls(sub.ocrQuota, usedCalls);
     return {
       row: {
-        plan: "monthly_paid",
+        plan: sub.plan,
         status: "active",
         periodStartedAt: now,
-        expiresAt: addMonths(now, 1),
+        expiresAt: addTerm(now, sub.plan),
         ocrQuota: quotaInput + carried,
         creditDays: null,
         creditOcr: null,

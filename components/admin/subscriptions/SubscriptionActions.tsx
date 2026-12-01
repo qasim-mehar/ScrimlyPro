@@ -11,17 +11,29 @@ import {
   resumeSubscriptionAction,
   revokeSubscriptionAction,
 } from "@/app/admin/subscriptions/actions";
-import { DEFAULT_OCR_QUOTA } from "@/lib/subscriptions/entitlement";
+import type { SubscriptionPlan } from "@/lib/db/schema";
+import {
+  DEFAULT_OCR_QUOTA,
+  defaultGrantDurationDays,
+  PLAN_DEFAULT_OCR_QUOTA,
+  SUBSCRIPTION_PLANS,
+} from "@/lib/subscriptions/entitlement";
 
 /**
- * S1 row-action dialogs (client). Which actions are offered follows the
+ * S2 row-action dialogs (client). Which actions are offered follows the
  * DERIVED status (D4): none → Grant · active/expiring → Continue + Revoke ·
- * expired → Resume · revoked → Resume (restores frozen credits). The quota
- * input is prefilled with the current allowance; every POST is a server
- * action that re-gates requireAdmin and audit-logs in lib/admin/subscriptions.
+ * expired → Resume · revoked → Resume (restores frozen credits).
+ *
+ * Grants carry the S2 plan picker (monthly / weekly / weekly trial), an
+ * editable OCR quota prefilled per plan (600 / 150 / 150), a term of
+ * 7d / 30d / custom, and the admin-only contact details. Every POST is a
+ * server action that re-gates requireAdmin and audit-logs in
+ * lib/admin/subscriptions.
  */
 
 type Mode = "grant" | "continue" | "resume" | "revoke" | null;
+
+type DurationChoice = "7" | "30" | "custom";
 
 const ACTION_BY_STATE: Record<
   SubscriptionListRow["derivedStatus"],
@@ -40,18 +52,18 @@ const DIALOG_COPY: Record<
 > = {
   grant: {
     title: "Grant subscription",
-    submit: "Grant 1 month",
-    hint: "One calendar month from today. The user's trial usage does not count against this period.",
+    submit: "Grant subscription",
+    hint: "Choose a plan and term. The OCR quota is editable — defaults are 600 monthly / 150 weekly.",
   },
   continue: {
     title: "Continue subscription",
-    submit: "Renew +1 month",
-    hint: "Stacks one month on the current expiry — remaining days are preserved. Unused scans carry over.",
+    submit: "Renew subscription",
+    hint: "Stacks one plan term on the current expiry — remaining days are preserved. Unused scans carry over.",
   },
   resume: {
     title: "Resume subscription",
-    submit: "Resume 1 month",
-    hint: "Starts a fresh month now. Unused scans (and frozen days, if any) are restored into the new allowance.",
+    submit: "Resume subscription",
+    hint: "Starts a fresh plan term now. Unused scans (and frozen days, if any) are restored into the new allowance.",
   },
   revoke: {
     title: "Revoke subscription",
@@ -59,6 +71,21 @@ const DIALOG_COPY: Record<
     hint: "Ends access immediately. Unused scans and leftover days are frozen and restored if you resume later.",
   },
 };
+
+function planLabel(plan: SubscriptionPlan): string {
+  switch (plan) {
+    case "monthly":
+      return "Monthly";
+    case "weekly":
+      return "Weekly";
+    case "trial-weekly":
+      return "Weekly trial";
+  }
+}
+
+function termLabel(plan: SubscriptionPlan): string {
+  return plan === "monthly" ? "1 month" : "7 days";
+}
 
 function carryHint(row: SubscriptionListRow): string | null {
   const { derivedStatus, ocrQuota, usedCalls, creditDays, creditOcr } = row;
@@ -82,6 +109,15 @@ function carryHint(row: SubscriptionListRow): string | null {
 export function SubscriptionActions({ row }: { row: SubscriptionListRow }) {
   const [mode, setMode] = useState<Mode>(null);
   const quotaRef = useRef<HTMLInputElement>(null);
+
+  const [plan, setPlan] = useState<SubscriptionPlan>(row.plan ?? "monthly");
+  const [quota, setQuota] = useState(
+    String(row.ocrQuota ?? PLAN_DEFAULT_OCR_QUOTA[row.plan ?? "monthly"]),
+  );
+  const [duration, setDuration] = useState<DurationChoice>(
+    defaultGrantDurationDays(row.plan ?? "monthly") === 7 ? "7" : "30",
+  );
+  const [customDays, setCustomDays] = useState("14");
 
   const actions = ACTION_BY_STATE[row.derivedStatus];
 
@@ -148,6 +184,29 @@ export function SubscriptionActions({ row }: { row: SubscriptionListRow }) {
     return () => cancelAnimationFrame(id);
   }, [activeState]);
 
+  function choosePlan(next: SubscriptionPlan) {
+    setPlan(next);
+    setQuota(String(PLAN_DEFAULT_OCR_QUOTA[next]));
+    setDuration(defaultGrantDurationDays(next) === 7 ? "7" : "30");
+  }
+
+  function openMode(next: Exclude<Mode, null>) {
+    if (next === "grant") {
+      const initialPlan = row.plan ?? "monthly";
+      setPlan(initialPlan);
+      setQuota(String(row.ocrQuota ?? PLAN_DEFAULT_OCR_QUOTA[initialPlan]));
+      setDuration(defaultGrantDurationDays(initialPlan) === 7 ? "7" : "30");
+      setCustomDays("14");
+    }
+    setMode(next);
+  }
+
+  function primaryLabel(action: Exclude<Mode, null>): string {
+    if (action === "grant") return "Grant";
+    if (action === "continue") return `Renew +${termLabel(row.plan ?? "monthly")}`;
+    return "Resume";
+  }
+
   if (!actions.primary && !actions.secondary) return null;
 
   return (
@@ -155,20 +214,16 @@ export function SubscriptionActions({ row }: { row: SubscriptionListRow }) {
       {actions.primary ? (
         <button
           type="button"
-          onClick={() => setMode(actions.primary)}
+          onClick={() => openMode(actions.primary!)}
           className="min-h-9 rounded-full bg-[var(--hq-ink)] px-3.5 text-xs font-semibold text-white hover:opacity-90"
         >
-          {actions.primary === "grant"
-            ? "Grant"
-            : actions.primary === "continue"
-              ? "Renew +1 month"
-              : "Resume"}
+          {primaryLabel(actions.primary)}
         </button>
       ) : null}
       {actions.secondary ? (
         <button
           type="button"
-          onClick={() => setMode(actions.secondary)}
+          onClick={() => openMode(actions.secondary!)}
           className="min-h-9 rounded-full bg-[var(--hq-danger-bg)] px-3.5 text-xs font-semibold text-[var(--hq-danger-ink)] hover:opacity-90"
         >
           Revoke
@@ -197,26 +252,140 @@ export function SubscriptionActions({ row }: { row: SubscriptionListRow }) {
             </p>
             <form action={formActionByMode[mode]}>
               <input type="hidden" name="userId" value={row.userId} />
+
+              {mode === "grant" ? (
+                <>
+                  <div className="mt-4">
+                    <label
+                      htmlFor="sub-plan"
+                      className="block text-[13px] font-semibold text-[var(--hq-ink-2)]"
+                    >
+                      Plan
+                    </label>
+                    <select
+                      id="sub-plan"
+                      name="plan"
+                      value={plan}
+                      onChange={(e) =>
+                        choosePlan(e.target.value as SubscriptionPlan)
+                      }
+                      className="mt-1.5 h-11 w-full rounded-[12px] border border-[var(--hq-line)] bg-[var(--hq-surface)] px-3 text-sm text-[var(--hq-ink)] outline-none focus:border-[var(--hq-ink-4)]"
+                    >
+                      {SUBSCRIPTION_PLANS.map((p) => (
+                        <option key={p} value={p}>
+                          {planLabel(p)} · default {PLAN_DEFAULT_OCR_QUOTA[p]}{" "}
+                          scans
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="mt-4">
+                    <label
+                      htmlFor="sub-duration"
+                      className="block text-[13px] font-semibold text-[var(--hq-ink-2)]"
+                    >
+                      Duration
+                    </label>
+                    <select
+                      id="sub-duration"
+                      name="duration"
+                      value={duration}
+                      onChange={(e) =>
+                        setDuration(e.target.value as DurationChoice)
+                      }
+                      className="mt-1.5 h-11 w-full rounded-[12px] border border-[var(--hq-line)] bg-[var(--hq-surface)] px-3 text-sm text-[var(--hq-ink)] outline-none focus:border-[var(--hq-ink-4)]"
+                    >
+                      <option value="7">7 days</option>
+                      <option value="30">30 days</option>
+                      <option value="custom">Custom…</option>
+                    </select>
+                    {duration === "custom" ? (
+                      <input
+                        name="customDays"
+                        type="number"
+                        min={1}
+                        max={3650}
+                        value={customDays}
+                        onChange={(e) => setCustomDays(e.target.value)}
+                        aria-label="Custom duration in days"
+                        placeholder="Days"
+                        className="mt-2 h-11 w-full rounded-[12px] border border-[var(--hq-line)] bg-[var(--hq-surface)] px-3 text-sm text-[var(--hq-ink)] outline-none focus:border-[var(--hq-ink-4)]"
+                      />
+                    ) : null}
+                  </div>
+                </>
+              ) : null}
+
               {mode === "revoke" ? null : (
                 <div className="mt-4">
                   <label
                     htmlFor="sub-quota"
                     className="block text-[13px] font-semibold text-[var(--hq-ink-2)]"
                   >
-                    AI scans per month
+                    OCR quota
                   </label>
                   <input
                     ref={quotaRef}
                     id="sub-quota"
                     name="quota"
-                    type="number"
-                    min={1}
-                    max={10000}
-                    defaultValue={row.ocrQuota ?? DEFAULT_OCR_QUOTA}
+                    type="text"
+                    inputMode="numeric"
+                    value={mode === "grant" ? quota : undefined}
+                    defaultValue={
+                      mode === "grant" ? undefined : row.ocrQuota ?? DEFAULT_OCR_QUOTA
+                    }
+                    onChange={
+                      mode === "grant"
+                        ? (e) => setQuota(e.target.value)
+                        : undefined
+                    }
                     className="mt-1.5 h-11 w-full rounded-[12px] border border-[var(--hq-line)] bg-[var(--hq-surface)] px-3 text-sm text-[var(--hq-ink)] outline-none focus:border-[var(--hq-ink-4)]"
                   />
                 </div>
               )}
+
+              {mode === "grant" ? (
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="sub-contact-name"
+                      className="block text-[13px] font-semibold text-[var(--hq-ink-2)]"
+                    >
+                      Contact name
+                    </label>
+                    <input
+                      id="sub-contact-name"
+                      name="contactName"
+                      type="text"
+                      maxLength={120}
+                      defaultValue={row.contactName ?? ""}
+                      className="mt-1.5 h-11 w-full rounded-[12px] border border-[var(--hq-line)] bg-[var(--hq-surface)] px-3 text-sm text-[var(--hq-ink)] outline-none focus:border-[var(--hq-ink-4)]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="sub-contact-phone"
+                      className="block text-[13px] font-semibold text-[var(--hq-ink-2)]"
+                    >
+                      Contact phone
+                    </label>
+                    <input
+                      id="sub-contact-phone"
+                      name="contactPhone"
+                      type="tel"
+                      maxLength={40}
+                      defaultValue={row.contactPhone ?? ""}
+                      className="mt-1.5 h-11 w-full rounded-[12px] border border-[var(--hq-line)] bg-[var(--hq-surface)] px-3 text-sm text-[var(--hq-ink)] outline-none focus:border-[var(--hq-ink-4)]"
+                    />
+                  </div>
+                  <p className="text-[12px] text-[var(--hq-ink-3)] sm:col-span-2">
+                    Contact details are admin-only — never shown to the member
+                    or included in member-facing APIs.
+                  </p>
+                </div>
+              ) : null}
+
               {carryHint(row) ? (
                 <p className="mt-2 rounded-[10px] bg-[var(--hq-lime)] px-3 py-2 text-[12px] font-semibold text-[var(--hq-lime-ink)]">
                   {carryHint(row)}

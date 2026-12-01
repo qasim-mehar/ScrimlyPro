@@ -75,6 +75,18 @@ beforeEach(async () => {
     teamCount: 4,
     scoringRules: { kill_points: 1, placement_points: {}, default_placement_points: 0 },
   });
+  // S2: OCR requires an active subscription (the trial tier is gone). The
+  // POSTing member holds a monthly plan.
+  const now = Date.now();
+  await t.db.insert(schema.subscriptions).values({
+    userId: MEMBER,
+    plan: "monthly",
+    status: "active",
+    periodStartedAt: new Date(now - 86_400_000).toISOString(),
+    expiresAt: new Date(now + 30 * 86_400_000).toISOString(),
+    ocrQuota: 600,
+    grantedBy: OWNER,
+  });
 });
 
 afterAll(async () => {

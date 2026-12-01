@@ -44,7 +44,7 @@ async function seedSubscription(userId: string): Promise<void> {
   const now = new Date();
   await db.insert(schema.subscriptions).values({
     userId,
-    plan: "monthly_paid",
+    plan: "monthly",
     status: "active",
     periodStartedAt: new Date(now.getTime() - 5 * 86_400_000).toISOString(),
     expiresAt: new Date(now.getTime() + 25 * 86_400_000).toISOString(),
@@ -90,7 +90,7 @@ describe("RLS: subscriptions", () => {
       asUser(PAID, (userDb) =>
         userDb.insert(schema.subscriptions).values({
           userId: PAID,
-          plan: "monthly_paid",
+          plan: "monthly",
           status: "active",
           periodStartedAt: new Date().toISOString(),
           expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
@@ -152,7 +152,7 @@ describe("RLS: subscriptions", () => {
     // same trust domain as the service-role admin client.
     await db.insert(schema.subscriptions).values({
       userId: PAID,
-      plan: "monthly_paid",
+      plan: "monthly",
       status: "active",
       periodStartedAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + 86_400_000).toISOString(),

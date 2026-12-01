@@ -273,15 +273,14 @@ build failure, not a style nit.
   note in §11 was true only on the now-stale `landing-page` branch).
 - `scripts/check-secrets-in-bundle.mjs` (`npm run verify:secrets`) scans the
   built bundle — run it after builds.
-- **AI entitlement law (S1):** `resolveEntitlement()`
+- **AI entitlement law (S2, supersedes S1 trial):** `resolveEntitlement()`
   (`lib/subscriptions/entitlement.ts`) decides AI access — admin override
-  (unlimited) → paid (active row, `expires_at > now`) → trial (before the
-  Karachi-midnight anchor `2027-01-01T00:00+05:00`, 500 calls per calendar
-  month) → free (no AI, free aesthetics only). An expired/revoked row is a
-  CANCEL, never a trial fallback. `/api/ocr` returns **403
-  `SUBSCRIPTION_REQUIRED`** before any model call or usage row; the quota gate
-  is `lib/subscriptions/quotas.ts` (`org_quotas.monthly_ocr_calls` is now
-  vestigial — see §5).
+  (unlimited) → paid (active row on any plan: `monthly` / `weekly` /
+  `trial-weekly`, `expires_at > now`) → free (no AI, free aesthetics only).
+  There is NO global trial tier: a missing, expired, or revoked row has no AI
+  access. `/api/ocr` returns **403 `SUBSCRIPTION_REQUIRED`** before any model
+  call or usage row; the quota gate is `lib/subscriptions/quotas.ts`
+  (`org_quotas.monthly_ocr_calls` is now vestigial — see §5).
 - **The OCR queue is single-process only:** its job registry, RPM windows and
   daily odometers live in module memory. Never run more than one `next start`
   replica without first moving jobs to a DB-backed queue.
@@ -307,13 +306,14 @@ per ERD §2 — deliberately not SQL CHECKs (the only SQL CHECKs are role-enum
 hardening on `org_members`/`org_invites` in `0014`). **Never change the schema
 without updating ERD.md first.**
 
-**Committed migrations (13 SQL files, journal idx 12, `version: 7`):**
+**Committed migrations (15 SQL files, journal idx 14, `version: 7`):**
 `0000_absurd_krista_starr`, `0001_sessions-user-id`, `0002_m1-rls-auth-shim`,
 `0003_sessions-user-id-not-null`, `0010_orgs-schema`, `0011_orgs-backfill`,
 `0012_sessions-org-id-not-null`, `0013_org-invite-preview`,
 `0014_quota-role-hardening`, `0020_m3_admin_tables`, `0021_teams-slot-number`,
-`0040_subscriptions`, and
-`0041_session-quota-monthly`. `0013` adds the `public.org_invite_preview(p_token_hash)`
+`0040_subscriptions`, `0041_session-quota-monthly`,
+`0042_org-quota-trigger-200` (idx 13), and `0043_subscriptions_s2` (idx 14).
+`0013` adds the `public.org_invite_preview(p_token_hash)`
 SECURITY DEFINER function; `0021` adds `teams.slot_number` plus the partial
 unique index `teams_session_slot_uq (session_id, slot_number) WHERE slot_number
 IS NOT NULL`. `0030–0039` remain RESERVED and UNUSED (§9). The drizzle `meta/`
@@ -321,7 +321,11 @@ graph is forked (snapshots exist for `0004` but not `0003`/`0010`–`0014`), so
 follow the reconciliation procedure in LANES-README.md after generating.
 `0040_subscriptions` adds the S1 subscription table (below);
 `0041_session-quota-monthly` converts the session cap from a lifetime count to
-a calendar-month window and bumps the untouched default to 200.
+a calendar-month window and bumps the untouched default to 200;
+`0042_org-quota-trigger-200` mints `max_sessions=200` in the org bootstrap
+trigger; `0043_subscriptions_s2` pivots `plan` to
+`monthly | weekly | trial-weekly` and adds admin-only `contact_name` /
+`contact_phone`.
 
 **Core v1 tables (migrations 0000–0003):**
 - `sessions` — one scrim. `user_id` (owner/audit trail), `org_id` (tenancy,
@@ -376,12 +380,14 @@ a calendar-month window and bumps the untouched default to 200.
 - `impersonation_sessions` — support impersonation ledger (admin, target,
   `target_email` snapshot, reason, expiry, revocation).
 
-**S1 subscription table (migration 0040):**
-- `subscriptions` — PK `user_id` (1:1 with the user); `plan` (`monthly_paid`),
-  `status` (`active|revoked` — **`expired` is derived from `expires_at`, never
-  stored**), `period_started_at`, `expires_at`, `ocr_quota` (default 500,
-  admin-authored), `credit_days`/`credit_ocr` (renewal carry-in), `granted_by`,
-  `note`, `updated_at`, plus a partial index on `expires_at` for active rows.
+**Subscription table (migrations 0040 / 0043):**
+- `subscriptions` — PK `user_id` (1:1 with the user); `plan`
+  (`monthly|weekly|trial-weekly`, default `monthly`), `status` (`active|revoked`
+  — **`expired` is derived from `expires_at`, never stored**),
+  `period_started_at`, `expires_at`, `ocr_quota` (default 600 monthly / 150
+  weekly, admin-authored), `credit_days`/`credit_ocr` (renewal carry-in),
+  `granted_by`, `note`, `contact_name`/`contact_phone` (admin-only follow-up),
+  `updated_at`, plus a partial index on `expires_at` for active rows.
   Managed at `/admin/subscriptions` via server actions; entitlement precedence
   lives in `lib/subscriptions/entitlement.ts` (§4.5).
 
@@ -603,13 +609,13 @@ lines above; only whitelisted fields survive (no names/images/prompt text).
   before any state change). `QuotaBanner` surfaces remaining quota.
 - Sessions are created inside an org context (the member dashboard's org
   switcher passes `?org=<id>`, membership-validated).
-- **S1 subscriptions sit above org quotas:** `lib/subscriptions/**` resolves a
+- **S2 subscriptions sit above org quotas:** `lib/subscriptions/**` resolves a
   per-user entitlement (§4.5) that decides AI access, the OCR allowance/window,
-  and graphic access. Free tier (post-trial) has no AI and only
-  `FREE_AESTHETIC_IDS`; paid is an active `subscriptions` row with `expires_at`
-  in the future; trial runs until `2027-01-01T00:00+05:00`. Dashboard chrome
-  (`TrialBanner`, `PlanCard`, `ExpiringSoonCard`) is driven by the same pure
-  resolver — never re-derive plan state in a component.
+  and graphic access. Free tier (no active row) has no AI and only
+  `FREE_AESTHETIC_IDS`; paid is an active `subscriptions` row (`monthly` /
+  `weekly` / `trial-weekly`) with `expires_at` in the future. There is no global
+  trial tier. Dashboard chrome (`PlanCard`, `ExpiringSoonCard`) is driven by the
+  same pure resolver — never re-derive plan state in a component.
 
 ### 6.7 Admin panel (super-admin, `/admin`)
 
@@ -624,18 +630,21 @@ lines above; only whitelisted fields survive (no names/images/prompt text).
   **never invented numbers**.
 - Consoles: `/admin/tenants` (users; enable/disable = kill switch),
   `/admin/flags` (feature flags editor), `/admin/audit` (append-only log),
-  `/admin/orgs` (read-only org directory), **`/admin/subscriptions`** (S1:
-  grant/revoke plans, set `ocr_quota`, credit days/OCR — server actions in
-  `app/admin/subscriptions/actions.ts`; `SubscriptionTable` /
+  `/admin/orgs` (read-only org directory), **`/admin/subscriptions`** (S2:
+  grant/renew/resume/revoke plans with plan picker `monthly`/`weekly`/`trial-weekly`,
+  7d/30d/custom duration, editable `ocr_quota`, admin-only contact fields —
+  server actions in `app/admin/subscriptions/actions.ts`; `SubscriptionTable` /
   `SubscriptionActions`; `ExpiringSoonCard` + `SubscriptionAttentionModal`
-  surface renewals; `lib/admin/subscriptions.ts` + `lib/subscriptions/renewal.ts`
-  are the pure/admin logic; `scripts/subscription-expiry-audit.mjs` is the cron).
+  surface renewals + contact info; `lib/admin/subscriptions.ts` +
+  `lib/subscriptions/renewal.ts` are the pure/admin logic;
+  `scripts/subscription-expiry-audit.mjs` is the cron).
 - **OCR capacity card** (`components/admin/dashboard/OcrCapacityCard.tsx` +
-  read-only `lib/admin/ocr-capacity.ts`): sums allocated paid `ocr_quota`s plus
-  trial users × 500 against the shared free Gemini pool's sustainable capacity
-  (`OCR_POOL_MONTHLY_CAPACITY`, default 20,800) and alerts at
-  `OCR_CAPACITY_ALERT_PCT` (default 80). It informs, never gates; a
-  misconfigured capacity yields no percentage and no alert (no invented numbers).
+  read-only `lib/admin/ocr-capacity.ts`): sums allocated monthly `ocr_quota`s
+  plus weekly/trial-weekly quotas normalized (`weekly × 30/7`) against the
+  shared free Gemini pool's sustainable capacity (`OCR_POOL_MONTHLY_CAPACITY`,
+  default 20,800) and alerts at `OCR_CAPACITY_ALERT_PCT` (default 80). It
+  informs, never gates; a misconfigured capacity yields no percentage and no
+  alert (no invented numbers).
 - **Impersonation**: dialog (`ImpersonateDialog`, requires a reason) →
   `/api/admin/impersonate/start` mints the ledger row + signed cookie → the
   admin now experiences the site as the target member (effective identity)
@@ -819,7 +828,7 @@ ScrimlyPro/
 │   │                       #   featured-card, attention-table, onboarding,
 │   │                       #   command-palette, notifications, greeting-row,
 │   │                       #   ai-card, sidebar-drawer, icons),
-│   │                       #   PlanCard + TrialBanner (S1 entitlement UI)
+│   │                       #   PlanCard (S2 entitlement UI)
 │   ├── admin/              # shell/ (AdminShell, SearchField,
 │   │                       #   ImpersonateDialog, NotificationsBell, icons),
 │   │                       #   dashboard/ (M6 widgets + GreetingRow,
@@ -879,7 +888,7 @@ ScrimlyPro/
 │   ├── mvp/                # aggregate (within-team merge), lock
 │   │                       #   (validateMvpEntries + lockMvpList),
 │   │                       #   lifecycle (unlockMvp), index
-│   ├── subscriptions/      # S1 pure core: entitlement (precedence chain),
+│   ├── subscriptions/      # S2 pure core: entitlement (precedence chain),
 │   │                       #   quotas (entitlement-driven OCR gate), queries,
 │   │                       #   renewal (credits/expiry math)
 │   ├── eval/               # Phase E OCR scorer (pure, character-exact names)
@@ -935,7 +944,7 @@ public, rate-limited). Keep additions in this ONE place — a temporary
 `/sessions/[id]/mvp`.
 
 **Admin (platform role)**: `/admin`, `/admin/tenants`, `/admin/flags`,
-`/admin/audit`, `/admin/orgs`, `/admin/subscriptions` (S1 plan/quota editor).
+`/admin/audit`, `/admin/orgs`, `/admin/subscriptions` (S2 plan/quota editor).
 
 **API route handlers**:
 - `/api/auth/{signup,login,logout,forgot-password,reset-password}` —
@@ -1186,6 +1195,12 @@ Build history referenced in comments and reports:
 - **S1 subscriptions (2026-11-29)**: `5ab18e7` (merge #14) — entitlement
   precedence, `/admin/subscriptions`, migrations `0040`/`0041`, trial banner +
   plan card, write-time quota recheck; `ae816ea` (session cap → monthly).
+- **S2 admin-trials pivot (2026-12-01, branch `s2-admin-trials`)**: removed
+  global trial tier (`TrialBanner`, `TRIAL_ENDS_AT`, `TRIAL_OCR_QUOTA`); added
+  three plans (`monthly` / `weekly` / `trial-weekly`), 7d/30d/custom duration
+  picker, editable OCR quota, admin-only `contact_name`/`contact_phone`
+  (migration `0043_subscriptions_s2`, journal idx `14`), and `weekly × 30/7`
+  OCR capacity normalization.
 - **OCR campaign (Phases A–E-harness, 2026-11-29 — all merged and deployed)**:
   A = model chain (`b868b40` / PR #17; `46b3e3b`, `4afab9d`, `1d45817` —
   provider fall-through + fail-fast bad key); B = in-process queue (`dcb5622`,

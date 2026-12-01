@@ -276,8 +276,8 @@ describe("orgs: quotas", () => {
     expect(await countUserOcrSince(db, MEMBER, windowStart)).toBe(0);
     await recordUsage(db, orgA, MEMBER);
     // One call in org A: MEMBER still under the limit, OWNER untouched.
-    const trialGate = {
-      tier: "trial",
+    const paidGate = {
+      tier: "paid",
       aiEnabled: true,
       ocrAllowance: 2,
       ocrWindowStart: windowStart,
@@ -285,20 +285,20 @@ describe("orgs: quotas", () => {
       allGraphics: true,
     } as const;
     await expect(
-      assertEntitledOcrQuota(db, MEMBER, trialGate),
+      assertEntitledOcrQuota(db, MEMBER, paidGate),
     ).resolves.toBeUndefined();
 
     // Second call — but recorded in MEMBER's OWN org: a per-org meter would
     // leave org A's count at 1. The per-user count sees both.
     await recordUsage(db, orgB, MEMBER);
     expect(await countUserOcrSince(db, MEMBER, windowStart)).toBe(2);
-    await expect(assertEntitledOcrQuota(db, MEMBER, trialGate)).rejects.toMatchObject({
+    await expect(assertEntitledOcrQuota(db, MEMBER, paidGate)).rejects.toMatchObject({
       quota: "monthly_ocr_calls",
     });
     // Other members are not charged for MEMBER's usage.
     expect(await countUserOcrSince(db, OWNER, windowStart)).toBe(0);
     await expect(
-      assertEntitledOcrQuota(db, OWNER, trialGate),
+      assertEntitledOcrQuota(db, OWNER, paidGate),
     ).resolves.toBeUndefined();
   });
 });

@@ -11,12 +11,12 @@ import { testDb } from "../helpers/pg";
 import { ensureOrg } from "../helpers/orgs";
 
 /**
- * S1 OCR ENTITLEMENT gate (replaces the org-quota suite — the quota moved to
+ * S2 OCR ENTITLEMENT gate (replaces the org-quota suite — the quota moved to
  * the per-user subscription entitlement; org_quotas.monthly_ocr_calls is
  * vestigial, ERD §8). The transport fake COUNTS invocations, so every test
  * also proves which paths reach the model:
- *   - free (post-trial) → 403 SUBSCRIPTION_REQUIRED, NO usage row, NO model call
- *   - trial within 500 → 200 + metered; trial at 500 → 409 (envelope intact)
+ *   - no subscription → 403 SUBSCRIPTION_REQUIRED, NO usage row, NO model call
+ *   - active subscription at its quota → 409 (envelope intact)
  *   - paid within allowance → 200; paid expired-by-1ms → 403
  *   - paid quota counts only period usage (pre-period usage never counts)
  *   - platform-admin override → 200 (unlimited)
@@ -114,6 +114,17 @@ beforeEach(async () => {
     teamCount: 4,
     scoringRules: { kill_points: 1, placement_points: {}, default_placement_points: 0 },
   });
+  // S2: an active subscription is now required for the OCR gate. Default the
+  // fixture MEMBER to a 500-call monthly term; tests that exercise the gate
+  // override or delete this row explicitly.
+  const now = Date.now();
+  await insertSubscription({
+    userId: MEMBER,
+    status: "active",
+    periodStartedAt: new Date(now - 86_400_000),
+    expiresAt: new Date(now + 30 * 86_400_000),
+    ocrQuota: 500,
+  });
 });
 
 afterAll(async () => {
@@ -180,9 +191,12 @@ async function insertSubscription(row: {
   creditDays?: number | null;
   creditOcr?: number | null;
 }) {
+  await state.db!.execute(
+    sql`delete from subscriptions where user_id = ${row.userId}::uuid`,
+  );
   await state.db!.insert(schema.subscriptions).values({
     userId: row.userId,
-    plan: "monthly_paid",
+    plan: "monthly",
     status: row.status,
     periodStartedAt: row.periodStartedAt.toISOString(),
     expiresAt: row.expiresAt.toISOString(),
@@ -213,20 +227,26 @@ async function orgIdFor(): Promise<string> {
 }
 
 describe("POST /api/ocr — subscription entitlement gate", () => {
-  it("trial (no row, pre-2027): 202 ticket → done with one metered ingest, model called once", async () => {
-    await completedOcrRequest();
-    const rows = await state.db!.select().from(schema.usageEvents);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.userId).toBe(MEMBER);
-    expect(state.modelCalls).toBe(1);
+  it("no subscription → 403 SUBSCRIPTION_REQUIRED; no job, no usage row, no model call", async () => {
+    await state.db!.execute(
+      sql`delete from subscriptions where user_id = ${MEMBER}::uuid`,
+    );
+    const res = await ocrRequest();
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as {
+      ok: boolean;
+      error: { code: string; message: string };
+    };
+    expect(body.ok).toBe(false);
+    expect(body.error.code).toBe("SUBSCRIPTION_REQUIRED");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(0);
+    expect(state.modelCalls).toBe(0);
   });
 
-  it("trial at the 500 cap → 409 QUOTA_EXCEEDED before enqueue; no job, no usage row, no model call", async () => {
+  it("active subscription at the 500 cap → 409 QUOTA_EXCEEDED before enqueue; no job, no usage row, no model call", async () => {
     const orgId = await orgIdFor();
-    const monthStart = new Date();
-    monthStart.setUTCDate(1);
-    monthStart.setUTCHours(0, 0, 0, 0);
-    await insertUsage(MEMBER, orgId, monthStart, 500);
+    await insertUsage(MEMBER, orgId, new Date(Date.now() - 3_600_000), 500);
     const res = await ocrRequest();
     expect(res.status).toBe(409);
     const body = (await res.json()) as {
@@ -278,7 +298,7 @@ describe("POST /api/ocr — subscription entitlement gate", () => {
     expect(state.modelCalls).toBe(0);
   });
 
-  it("revoked row → 403 even mid-trial (revoke means something)", async () => {
+  it("revoked row → 403 even with a future expiry (revoke means something)", async () => {
     const now = new Date();
     await insertSubscription({
       userId: MEMBER,
@@ -366,7 +386,7 @@ describe("POST /api/ocr — subscription entitlement gate", () => {
     const res = await ocrRequest(SESSION, 4);
     expect(res.status).toBe(400);
     expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(0);
-    // The gate DID pass (trial, count 0) and the model never ran for the
+    // The gate DID pass (active sub, count 0) and the model never ran for the
     // failed guard — the ingest-state guard precedes the model call.
     expect(state.modelCalls).toBe(0);
   });
@@ -446,10 +466,7 @@ describe("POST /api/ocr — Phase C result cache", () => {
   it("cached images still get 409 QUOTA_EXCEEDED for an over-quota caller", async () => {
     await completedOcrRequest(); // cache is warm
     const orgId = await orgIdFor();
-    const monthStart = new Date();
-    monthStart.setUTCDate(1);
-    monthStart.setUTCHours(0, 0, 0, 0);
-    await insertUsage(MEMBER, orgId, monthStart, 500);
+    await insertUsage(MEMBER, orgId, new Date(Date.now() - 3_600_000), 500);
 
     const res = await ocrRequest();
     expect(res.status).toBe(409);
