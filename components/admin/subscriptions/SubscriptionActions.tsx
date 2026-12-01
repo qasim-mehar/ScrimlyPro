@@ -3,11 +3,13 @@
 import { useActionState, useEffect, useRef, useState } from "react";
 
 import type { SubscriptionListRow } from "@/lib/admin/subscriptions";
-import type { SubscriptionActionState } from "@/app/admin/subscriptions/actions";
+import {
+  initialState,
+  type SubscriptionActionState,
+} from "@/app/admin/subscriptions/state";
 import {
   continueSubscriptionAction,
   grantSubscriptionAction,
-  initialState,
   resumeSubscriptionAction,
   revokeSubscriptionAction,
 } from "@/app/admin/subscriptions/actions";

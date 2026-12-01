@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { PUBLIC_PAGES, isPublicPath } from "@/lib/auth/public-paths";
@@ -308,5 +309,112 @@ describe("impersonation banner mounts on every tenant surface (C-3)", () => {
       const src = read(file);
       expect(src, `${file}: banner mount`).toContain("<ImpersonationBanner />");
     }
+  });
+});
+
+/**
+ * Next.js `"use server"` runtime contract: every runtime export from a module
+ * carrying `"use server"` MUST be an `async` function (type-only exports are
+ * erased at compile time). Exporting an object or constant like `initialState`
+ * passes `next build` and unit tests, then throws at runtime when any action
+ * in the module is invoked in production (digest 1775821790).
+ */
+describe('"use server" modules export only async functions', () => {
+  const SCAN_ROOTS = ["app", "components", "lib"];
+
+  function collectCodeFiles(): string[] {
+    const files: string[] = [];
+    for (const rootName of SCAN_ROOTS) {
+      const dir = join(process.cwd(), rootName);
+      for (const file of walk(dir)) {
+        if (file.endsWith(".ts") || file.endsWith(".tsx")) {
+          files.push(file);
+        }
+      }
+    }
+    return files;
+  }
+
+  function hasDirective(sf: ts.SourceFile, directive: string): boolean {
+    for (const stmt of sf.statements) {
+      if (!ts.isExpressionStatement(stmt) || !ts.isStringLiteral(stmt.expression)) {
+        break;
+      }
+      if (stmt.expression.text === directive) return true;
+    }
+    return false;
+  }
+
+  function hasModifier(
+    node: ts.HasModifiers,
+    kind: ts.SyntaxKind,
+  ): boolean {
+    return (
+      ts.getModifiers(node)?.some((m) => m.kind === kind) ?? false
+    );
+  }
+
+  it("no 'use server' module has non-async-function runtime exports", () => {
+    const serverFiles = collectCodeFiles().filter((file) => {
+      const src = readFileSync(file, "utf8");
+      if (!src.includes("use server")) return false;
+      const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true);
+      return hasDirective(sf, "use server");
+    });
+
+    expect(serverFiles.length).toBeGreaterThan(0);
+
+    const violations: string[] = [];
+    for (const file of serverFiles) {
+      const src = readFileSync(file, "utf8");
+      const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true);
+      const shortPath = file.slice(process.cwd().length + 1).split(sep).join("/");
+
+      for (const stmt of sf.statements) {
+        if (
+          ts.isTypeAliasDeclaration(stmt) ||
+          ts.isInterfaceDeclaration(stmt)
+        ) {
+          continue;
+        }
+        if (ts.isExportDeclaration(stmt)) {
+          if (stmt.isTypeOnly) continue;
+          if (
+            stmt.exportClause &&
+            ts.isNamedExports(stmt.exportClause) &&
+            stmt.exportClause.elements.every((el) => el.isTypeOnly)
+          ) {
+            continue;
+          }
+          violations.push(`${shortPath}: non-type re-export`);
+          continue;
+        }
+        if (ts.isExportAssignment(stmt)) {
+          violations.push(`${shortPath}: export default assignment`);
+          continue;
+        }
+        if (!ts.canHaveModifiers(stmt) || !hasModifier(stmt, ts.SyntaxKind.ExportKeyword)) {
+          continue;
+        }
+        if (ts.isFunctionDeclaration(stmt)) {
+          if (!hasModifier(stmt, ts.SyntaxKind.AsyncKeyword)) {
+            violations.push(
+              `${shortPath}: non-async function ${stmt.name?.text ?? "<default>"}`,
+            );
+          }
+          continue;
+        }
+        if (ts.isVariableStatement(stmt)) {
+          for (const decl of stmt.declarationList.declarations) {
+            const name = ts.isIdentifier(decl.name) ? decl.name.text : "<destructured>";
+            violations.push(`${shortPath}: exported variable ${name}`);
+          }
+          continue;
+        }
+        violations.push(`${shortPath}: unsupported export kind ${ts.SyntaxKind[stmt.kind]}`);
+      }
+    }
+
+    expect(violations).toEqual([]);
   });
 });

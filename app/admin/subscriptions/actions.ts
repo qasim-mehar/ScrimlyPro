@@ -23,6 +23,7 @@ import {
   SUBSCRIPTION_PLANS,
 } from "@/lib/subscriptions/entitlement";
 import type { SubscriptionPlan } from "@/lib/db/schema";
+import type { SubscriptionActionState } from "./state";
 
 /**
  * S2 subscription admin actions (D9). EVERY action re-gates with requireAdmin
@@ -30,13 +31,6 @@ import type { SubscriptionPlan } from "@/lib/db/schema";
  * trusted. All writes + audit rows happen in lib/admin/subscriptions.ts
  * (service-role client, perimeter-confined).
  */
-
-export type SubscriptionActionState =
-  | { kind: "idle" }
-  | { kind: "ok"; message: string }
-  | { kind: "error"; message: string };
-
-export const initialState: SubscriptionActionState = { kind: "idle" };
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
