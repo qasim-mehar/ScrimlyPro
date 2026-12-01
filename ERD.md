@@ -220,15 +220,13 @@ CREATE INDEX subscriptions_active_expiry_idx
   month.
 - **Entitlement precedence chain** (`resolveEntitlement`): platform-admin
   override (D12 — unlimited AI, all graphics, no subscription row needed) →
-  paid (row `active` AND `expires_at > now`) → trial (**no subscription row**
-  AND now < `TRIAL_ENDS_AT` = `2027-01-01T00:00:00+05:00` Asia/Karachi; 500
-  successful calls per calendar month) → free (no AI at all — 403
-  `SUBSCRIPTION_REQUIRED` on `/api/ocr`; graphics limited to
-  `FREE_AESTHETIC_IDS`). A row that is NOT active-and-future — expired or
-  revoked — is a CANCEL under D4 ("silence at expiry = cancel — the user
-  becomes free"): lapsed users land in the free tier even before the trial
-  ends, never back in the trial (resume/renew restores them). Existing
-  sessions with paid aesthetics keep rendering forever (legacy-row law).
+  paid (row `active` AND `expires_at > now`, any plan: `monthly` / `weekly` /
+  `trial-weekly`) → free (no AI at all — 403 `SUBSCRIPTION_REQUIRED` on
+  `/api/ocr`; graphics limited to `FREE_AESTHETIC_IDS`). There is NO global
+  trial tier: a missing, expired, or revoked row lands in the free tier
+  immediately (D4: "silence at expiry = cancel"; resume/renew restores
+  access). Existing sessions with paid aesthetics keep rendering forever
+  (legacy-row law).
 - **One-user-one-org doctrine** (D10): every user holds exactly ONE
   auto-created "Personal" org (`ensurePersonalOrg` remains the tenancy
   anchor on the dashboard and `/sessions/new`). Org mutations (create org,

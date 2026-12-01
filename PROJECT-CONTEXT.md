@@ -1163,6 +1163,15 @@ plan UI, the graphics PRO lock, and the one-user-one-org enforcement. Ops:
 `scripts/subscription-expiry-audit.mjs` + the runbook crontab line `30 3 * * *`
 UTC + a dev seed subscription. Full record in README Assumptions (S1 entries).
 
+## 15c. S2 — admin-controlled trials & weekly plans (shipped 2026-12-01, branch `s2-admin-trials`)
+
+Campaign S2 replaces S1's global free trial with admin-granted subscriptions across three plans:
+
+- **No global trial tier:** `TRIAL_ENDS_AT`, `TRIAL_OCR_QUOTA`, `"trial"` tier, and `TrialBanner.tsx` are removed. Precedence in `resolveEntitlement` is `platform-admin override → active subscription (any plan, expires_at > now) → free (no access)`.
+- **Three plans (migration `0043_subscriptions_s2.sql`, journal idx `14`):** `monthly` (default, 600 OCR, 30d default grant / `addMonths` renewal), `weekly` (150 OCR, 7d default / `addDays(7)`), and `trial-weekly` (150 OCR, 7d default / `addDays(7)`, mechanically identical to `weekly` for operator follow-up).
+- **Admin grant console (`/admin/subscriptions`):** plan picker (`monthly` / `weekly` / `trial-weekly`), duration picker (`7d` / `30d` / `custom` days), always-editable OCR quota text field (prefilled per plan default), and admin-only `contact_name` / `contact_phone` fields with a UI privacy notice (preserved on continue/revoke/resume; surfaced in the table, `ExpiringSoonCard`, and `SubscriptionAttentionModal`; never in member APIs/UI).
+- **Capacity card (`lib/admin/ocr-capacity.ts`):** drops the trial term and computes `monthlyQuotaSum + round(weeklyQuotaSum × 30 / 7)` across active `'monthly'`, `'weekly'`, and `'trial-weekly'` rows.
+
 ## 16. Working rules for the next LLM
 
 1. **Understand before editing.** The codebase is heavily commented; comments
