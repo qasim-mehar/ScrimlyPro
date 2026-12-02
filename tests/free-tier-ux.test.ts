@@ -12,6 +12,7 @@ import {
 } from "@/app/sessions/[id]/matches/[matchNo]/actions";
 import { UploadPanel } from "@/components/matches/UploadPanel";
 import { ReviewForm } from "@/components/matches/ReviewForm";
+import { AccountHeader } from "@/components/auth/AccountHeader";
 
 import { testDb } from "./helpers/pg";
 import { ensureOrg } from "./helpers/orgs";
@@ -294,5 +295,14 @@ describe("free-tier match entry UI", () => {
     expect(html).toContain("Only 0 of 4 squads were read");
     expect(html).toContain("Add squad row");
     expect(html).toMatch(/disabled=""[^>]*>Confirm Match 1/);
+  });
+});
+
+describe("member header navigation", () => {
+  it("keeps Dashboard but no dead-end Organizations button on session pages", () => {
+    const html = renderToStaticMarkup(h(AccountHeader));
+    expect(html).toContain("Dashboard");
+    expect(html).not.toContain("Organizations");
+    expect(html).not.toContain('href="/orgs"');
   });
 });
