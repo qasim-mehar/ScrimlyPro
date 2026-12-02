@@ -3,6 +3,7 @@
 import clsx from "clsx";
 import { useState } from "react";
 
+import { WHATSAPP_URL } from "@/lib/contact";
 import {
   AESTHETICS,
   selectableAestheticIds,
@@ -113,11 +114,15 @@ export function AestheticChips({
       })}
       {hintShown ? (
         <p role="status" className="w-full text-[12px] font-medium text-dash-ink3">
-          That aesthetic is a Pro feature.{" "}
-          <span className="text-dash-ink2">
-            Free plan graphics stay available — contact us at scrimlypro.com to
-            upgrade.
-          </span>
+          That aesthetic is a Pro feature. Free plan graphics stay available.{" "}
+          <a
+            href={WHATSAPP_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-dash-ink2 underline decoration-dash-line underline-offset-2 hover:text-dash-ink"
+          >
+            Upgrade on WhatsApp
+          </a>
         </p>
       ) : null}
     </div>

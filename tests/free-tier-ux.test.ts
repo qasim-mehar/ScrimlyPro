@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { eq } from "drizzle-orm";
@@ -13,6 +14,10 @@ import {
 import { UploadPanel } from "@/components/matches/UploadPanel";
 import { ReviewForm } from "@/components/matches/ReviewForm";
 import { AccountHeader } from "@/components/auth/AccountHeader";
+import { WhatsAppCta } from "@/components/app/WhatsAppCta";
+import { PlanCard } from "@/components/dashboard/PlanCard";
+import { WHATSAPP_DISPLAY, WHATSAPP_URL } from "@/lib/contact";
+import type { Entitlement } from "@/lib/subscriptions/entitlement";
 
 import { testDb } from "./helpers/pg";
 import { ensureOrg } from "./helpers/orgs";
@@ -274,6 +279,10 @@ describe("free-tier match entry UI", () => {
     );
     expect(html).toContain("AI scanning is a Pro feature");
     expect(html).toContain("Enter results manually");
+    expect(html).toContain("Upgrade on WhatsApp");
+    expect(html).toContain(`href="${WHATSAPP_URL}"`);
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain('rel="noopener noreferrer"');
   });
 
   it("review form with zero rows renders the add-row path and disables Confirm", () => {
@@ -304,5 +313,51 @@ describe("member header navigation", () => {
     expect(html).toContain("Dashboard");
     expect(html).not.toContain("Organizations");
     expect(html).not.toContain('href="/orgs"');
+  });
+});
+
+describe("WhatsApp upgrade CTA", () => {
+  const freeEntitlement: Entitlement = {
+    tier: "free",
+    aiEnabled: false,
+    ocrAllowance: null,
+    ocrWindowStart: null,
+    expiringAt: null,
+    allGraphics: false,
+  };
+
+  it("renders a safe anchor to the canonical WhatsApp URL", () => {
+    const html = renderToStaticMarkup(h(WhatsAppCta));
+    expect(html).toContain(`href="${WHATSAPP_URL}"`);
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain('rel="noopener noreferrer"');
+    expect(html).toContain("Upgrade on WhatsApp");
+  });
+
+  it("appears on the free PlanCard with the display number", () => {
+    const html = renderToStaticMarkup(
+      h(PlanCard, { entitlement: freeEntitlement, usedCalls: 0 }),
+    );
+    expect(html).toContain("AI scanning is a Pro feature.");
+    expect(html).toContain("Upgrade on WhatsApp");
+    expect(html).toContain(`href="${WHATSAPP_URL}"`);
+    expect(html).toContain(WHATSAPP_DISPLAY);
+  });
+
+  it("AestheticChips hint uses the shared URL and new copy", () => {
+    const src = readFileSync("components/graphics/AestheticChips.tsx", "utf8");
+    expect(src).toContain("WHATSAPP_URL");
+    expect(src).toContain("Upgrade on WhatsApp");
+    expect(src).toContain(
+      "That aesthetic is a Pro feature. Free plan graphics stay available.",
+    );
+    expect(src).not.toContain("scrimlypro.com to");
+  });
+
+  it("OCR quota copy carries the display number, not the old upgrade copy", () => {
+    const src = readFileSync("app/api/ocr/route.ts", "utf8");
+    expect(src).toContain("WHATSAPP_DISPLAY");
+    expect(src).toContain("to renew or upgrade.");
+    expect(src).not.toContain("scrimlypro.com to upgrade");
   });
 });

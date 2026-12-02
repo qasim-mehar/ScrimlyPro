@@ -12,6 +12,7 @@ import {
   XIcon,
 } from "@/components/app/icons";
 import { buttonStyles, EmptyState, StatusChip } from "@/components/app/ui";
+import { WhatsAppCta } from "@/components/app/WhatsAppCta";
 import { CameraIcon } from "@/components/dashboard/icons";
 import { startManualEntryAction } from "@/app/sessions/[id]/matches/[matchNo]/actions";
 import { MAX_IMAGES, MAX_IMAGE_BYTES, TOTAL_PAYLOAD_BYTES } from "@/lib/ocr/form";
@@ -174,16 +175,19 @@ export function UploadPanel({
           title="AI scanning is a Pro feature"
           description="Your plan doesn't include AI screenshot reading. Your sessions and graphics still work —"
           action={
-            <button
-              type="button"
-              disabled={manualBusy}
-              onClick={() => {
-                void handleManualEntry();
-              }}
-              className={`${buttonStyles.primary} w-full sm:w-auto`}
-            >
-              {manualBusy ? "Opening manual entry…" : "Enter results manually"}
-            </button>
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+              <button
+                type="button"
+                disabled={manualBusy}
+                onClick={() => {
+                  void handleManualEntry();
+                }}
+                className={`${buttonStyles.primary} w-full sm:w-auto`}
+              >
+                {manualBusy ? "Opening manual entry…" : "Enter results manually"}
+              </button>
+              <WhatsAppCta className="w-full sm:w-auto" />
+            </div>
           }
         />
         {manualError ? (

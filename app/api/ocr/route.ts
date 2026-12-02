@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 
 import { withTenantRoute } from "@/lib/auth/route-guard";
 import { isPlatformAdmin } from "@/lib/auth/platform-role";
+import { WHATSAPP_DISPLAY } from "@/lib/contact";
 import { withUserDb } from "@/lib/db/user";
 import { sessions } from "@/lib/db/schema";
 import { orgMemberPredicate } from "@/lib/orgs/orgs";
@@ -49,8 +50,7 @@ const QUOTA_409 = {
   ok: false as const,
   error: {
     code: "QUOTA_EXCEEDED",
-    message:
-      "You've used every AI scan in your current plan period. Contact us to renew or upgrade.",
+    message: `You've used every AI scan in your current plan period. Contact us on WhatsApp at ${WHATSAPP_DISPLAY} to renew or upgrade.`,
     quota: "monthly_ocr_calls",
   },
 };

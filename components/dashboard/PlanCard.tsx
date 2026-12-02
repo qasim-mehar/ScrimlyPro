@@ -1,11 +1,12 @@
+import { WhatsAppCta } from "@/components/app/WhatsAppCta";
 import { ProgressBar, StatusChip } from "@/components/app/ui";
+import { WHATSAPP_DISPLAY } from "@/lib/contact";
 import type { Entitlement } from "@/lib/subscriptions/entitlement";
 
 /**
  * S2 unified plan card:
  * - paid:  "Pro · Active until {date}" + "AI scans: {used} of {allowance} this period"
- * - free:  "Free plan" + "AI scanning is a Pro feature. Contact us at
- *           scrimlypro.com to upgrade."
+ * - free:  "Free plan" + "AI scanning is a Pro feature." + WhatsApp CTA
  * Server-computed values only — the card renders, never computes. Admin
  * viewers render their own override line (D12, unlimited).
  */
@@ -85,8 +86,12 @@ export function PlanCard({
         <StatusChip>Free</StatusChip>
       </div>
       <p className="mt-1.5 text-[13px] leading-5 text-dash-ink3">
-        AI scanning is a Pro feature. Contact us at scrimlypro.com to upgrade.
+        AI scanning is a Pro feature.
       </p>
+      <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+        <WhatsAppCta />
+        <span className="text-[12px] text-dash-ink3">{WHATSAPP_DISPLAY}</span>
+      </div>
     </section>
   );
 }
