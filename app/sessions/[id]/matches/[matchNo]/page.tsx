@@ -118,7 +118,9 @@ export default async function MatchPage({
         title={`Match ${data.matchNo}`}
         description={
           data.kind === "review"
-            ? "Check what the AI read, match each squad to a team, then confirm."
+            ? data.squads.length === 0
+              ? "Add each squad's placement, players and eliminations, then confirm."
+              : "Check what the AI read, match each squad to a team, then confirm."
             : "Upload the result screenshots. ScrimlyPro reads placements, eliminations and player names."
         }
         badges={

@@ -12,7 +12,9 @@ import {
   XIcon,
 } from "@/components/app/icons";
 import { buttonStyles, EmptyState, StatusChip } from "@/components/app/ui";
+import { WhatsAppCta } from "@/components/app/WhatsAppCta";
 import { CameraIcon } from "@/components/dashboard/icons";
+import { startManualEntryAction } from "@/app/sessions/[id]/matches/[matchNo]/actions";
 import { MAX_IMAGES, MAX_IMAGE_BYTES, TOTAL_PAYLOAD_BYTES } from "@/lib/ocr/form";
 
 import { rawIndexAt, selectFrames, type FrameSelection } from "./dedup";
@@ -100,6 +102,8 @@ export function UploadPanel({
   const [error, setError] = useState<OcrError | null>(null);
   const [busy, setBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState("");
+  const [manualBusy, setManualBusy] = useState(false);
+  const [manualError, setManualError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [preparing, setPreparing] = useState(false);
   /** Explicit "Include anyway" frame indices (upload-order indices). */
@@ -146,13 +150,55 @@ export function UploadPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  async function handleManualEntry(): Promise<void> {
+    setManualBusy(true);
+    setManualError(null);
+    try {
+      const result = await startManualEntryAction(sessionId, matchNo);
+      if (!result.ok) {
+        setManualError(result.message);
+        return;
+      }
+      // The server created/reopened the draft; the page now renders ReviewForm
+      // with zero rows and its "Add squad row" control.
+      router.refresh();
+    } finally {
+      setManualBusy(false);
+    }
+  }
+
   if (aiLocked) {
     return (
-      <EmptyState
-        icon={<CameraIcon width="22" height="22" />}
-        title="AI scanning is a Pro feature"
-        description="Your plan doesn't include AI screenshot reading. Your sessions and graphics still work — contact us at scrimlypro.com to upgrade and unlock AI scanning."
-      />
+      <div className="flex flex-col gap-3">
+        <EmptyState
+          icon={<CameraIcon width="22" height="22" />}
+          title="AI scanning is a Pro feature"
+          description="Your plan doesn't include AI screenshot reading. Your sessions and graphics still work —"
+          action={
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+              <button
+                type="button"
+                disabled={manualBusy}
+                onClick={() => {
+                  void handleManualEntry();
+                }}
+                className={`${buttonStyles.primary} w-full sm:w-auto`}
+              >
+                {manualBusy ? "Opening manual entry…" : "Enter results manually"}
+              </button>
+              <WhatsAppCta className="w-full sm:w-auto" />
+            </div>
+          }
+        />
+        {manualError ? (
+          <p
+            role="alert"
+            className="rounded-[12px] border border-dash-danger-bg bg-dash-surface p-3 text-[13px] leading-5 font-medium text-dash-danger-ink"
+          >
+            {manualError}
+          </p>
+        ) : null}
+      </div>
     );
   }
 

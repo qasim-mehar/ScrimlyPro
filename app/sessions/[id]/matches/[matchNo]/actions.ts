@@ -47,6 +47,93 @@ export async function confirmMatchAction(
   return result;
 }
 
+/**
+ * Free-tier manual entry (R8): create/reopen a draft match with an EMPTY
+ * squad list so the page renders ReviewForm. Deliberately no entitlement
+ * gate, no Gemini call, and no usage_events row — manual entry is free and
+ * unmetered. Mirrors the ingest preconditions (active session, matchNo range,
+ * not confirmed) and the exact draft-insert shape.
+ */
+export async function startManualEntryAction(
+  sessionId: string,
+  matchNo: number,
+): Promise<ConfirmMatchResult> {
+  const { user } = await requireSessionAccess(sessionId);
+  const result = await withUserDb({ sub: user.id }, async (userDb) => {
+    const session =
+      (
+        await userDb
+          .select({
+            status: sessions.status,
+            plannedMatches: sessions.plannedMatches,
+          })
+          .from(sessions)
+          .where(and(eq(sessions.id, sessionId), orgMemberPredicate(user.id)))
+          .limit(1)
+      )[0] ?? null;
+    if (!session) {
+      return { ok: false, message: "Session not found." } as const;
+    }
+    if (session.status === "completed") {
+      return {
+        ok: false,
+        message: "Session is completed. Reopen the session first.",
+      } as const;
+    }
+    if (
+      !Number.isInteger(matchNo) ||
+      matchNo < 1 ||
+      matchNo > session.plannedMatches
+    ) {
+      return {
+        ok: false,
+        message: `matchNo must be an integer 1..${session.plannedMatches} (planned matches).`,
+      } as const;
+    }
+
+    const existing =
+      (
+        await userDb
+          .select({
+            id: matches.id,
+            status: matches.status,
+            rawSquadData: matches.rawSquadData,
+          })
+          .from(matches)
+          .where(
+            and(eq(matches.sessionId, sessionId), eq(matches.matchNo, matchNo)),
+          )
+          .limit(1)
+      )[0] ?? null;
+
+    if (existing?.status === "confirmed") {
+      return {
+        ok: false,
+        message: "Match is already confirmed. Unlock the match first.",
+      } as const;
+    }
+    if (!existing) {
+      await userDb.insert(matches).values({
+        id: crypto.randomUUID(),
+        sessionId,
+        matchNo,
+        status: "draft",
+        rawSquadData: [],
+        createdAt: new Date().toISOString(),
+      });
+    } else if (existing.rawSquadData === null) {
+      // Reopen after a reparse discard: [] is truthy → the page shows review.
+      await userDb
+        .update(matches)
+        .set({ rawSquadData: [] })
+        .where(eq(matches.id, existing.id));
+    }
+    return { ok: true } as const;
+  });
+  if (result.ok) revalidatePath(`/sessions/${sessionId}/matches/${matchNo}`);
+  return result;
+}
+
 /** Discard a bad OCR draft — the page returns to the upload state (R8). */
 export async function reparseAction(
   sessionId: string,

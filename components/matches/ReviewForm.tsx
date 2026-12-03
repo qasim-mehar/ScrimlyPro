@@ -185,7 +185,8 @@ export function ReviewForm({
   );
 
   const blockerCount = issues.length + (hasBlankName ? 1 : 0);
-  const canConfirm = issues.length === 0 && !hasBlankName && !busy;
+  const canConfirm =
+    rows.length > 0 && issues.length === 0 && !hasBlankName && !busy;
 
   function patchRow(key: string, patch: (row: RowState) => RowState): void {
     setRows((prev) => prev.map((row) => (row.key === key ? patch(row) : row)));

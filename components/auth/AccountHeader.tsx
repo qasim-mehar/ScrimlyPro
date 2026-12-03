@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import clsx from "clsx";
 
-import { PlusIcon, GridIcon, UsersIcon } from "@/components/dashboard/icons";
+import { PlusIcon, GridIcon } from "@/components/dashboard/icons";
 import { LogOutIcon } from "@/components/app/icons";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 
@@ -17,10 +17,12 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
  * deliberately returns null outside the app surfaces so the landing page,
  * both dashboards, login and the public share/invite pages keep their own
  * chrome untouched.
+ *
+ * The one-user-one-org doctrine (S1/D10) makes /orgs/** a platform-admin-only
+ * surface, so members get only Dashboard here. The routes stay for admins.
  */
 const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: GridIcon },
-  { href: "/orgs", label: "Organizations", icon: UsersIcon },
 ] as const;
 
 export function AccountHeader() {
@@ -83,10 +85,7 @@ export function AccountHeader() {
           className="ml-2 hidden items-center gap-1 md:flex"
         >
           {NAV.map((item) => {
-            const active =
-              item.href === "/orgs"
-                ? pathname.startsWith("/orgs")
-                : pathname === "/dashboard";
+            const active = pathname === item.href;
             return (
               <Link
                 key={item.href}
@@ -112,10 +111,7 @@ export function AccountHeader() {
           >
             {NAV.map((item) => {
               const Icon = item.icon;
-              const active =
-                item.href === "/orgs"
-                  ? pathname.startsWith("/orgs")
-                  : pathname === "/dashboard";
+              const active = pathname === item.href;
               return (
                 <Link
                   key={item.href}
