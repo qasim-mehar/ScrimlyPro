@@ -11,15 +11,21 @@ import {
 import type { GraphicVariant } from "@/lib/graphics/types";
 
 /**
- * GFX-A served-asset pins: every art src in aesthetics.ts is a real WebP in
- * public/ at the capped width with the master's exact aspect, and the master
- * itself has moved out of public/ to design-sources/templates/<id>/.
- * Measurement/geometry pins stay in the per-skin suites (they read the
- * masters); this file pins the SERVED bytes.
+ * GFX-A served-asset pins: every art src in aesthetics.ts resolves in
+ * public/; WebP-served art is real WebP at the capped width with the
+ * master's exact aspect; copy-served art (owner D1 rule: chosen WebP not
+ * smaller than the master) is byte-identical to the master. Masters live
+ * in design-sources/templates/<id>/; measurement/geometry pins stay in
+ * the per-skin suites (they read the masters).
+ *
+ * PSNR note (owner D2 sanity check): lossless outputs are pixel-identical
+ * to the master resized to the same size (verified at generation time);
+ * the optimizer's 1080px reference is built from a single full decode so
+ * JPEG shrink-on-load cannot skew it. Remaining sub-40 dB files
+ * (grunge-red/mvp, urban-slate/mvp) are pinned lossless below.
  *
  * The "no unreferenced files in public/templates" pin from the campaign
- * test plan lands in GFX-C, which owns moving those files — asserting it
- * here would be red for the whole of GFX-A.
+ * test plan lands in GFX-C, which owns moving those files.
  */
 
 /** WebP dimensions from magic bytes: VP8X canvas, VP8 frame, or VP8L header. */
@@ -81,6 +87,35 @@ for (const [id, config] of Object.entries(AESTHETICS)) {
   }
 }
 
+/**
+ * D1 copy-originals (owner decision): the smallest passing WebP — or the
+ * lossless last resort — was not smaller than the master, so the master
+ * bytes are served as-is under their original name/format. Exact pin:
+ * this set must equal the non-WebP cases, no more, no fewer.
+ */
+const COPIED_ORIGINALS = new Set([
+  "/templates/challengers-red/overall.png",
+  "/templates/ewc-yellow/overall.png",
+  "/templates/onyx-green/announcement.png",
+  "/templates/pmgc-crimson/overall.png",
+  "/templates/pmgc-aqua/overall.png",
+  "/templates/rundown-orange/announcement.png",
+  "/templates/court-orange/mvp.png",
+  "/templates/dusk-amber/mvp.png",
+]);
+
+/**
+ * Still sub-40 dB at 1080px even at lossless (resize-chain ceiling,
+ * sanity-checked pixel-identical at output size). Pinned lossless (VP8L)
+ * so nobody can silently downgrade them to a smaller lossy file. PSNR
+ * values are the optimizer script's printout (no WebP decoder is a
+ * devDependency) — re-run `node scripts/optimize-template-art.mjs`.
+ */
+const KNOWN_SUBFLOOR_LOSSLESS = new Set([
+  "/templates/grunge-red/mvp.webp",
+  "/templates/urban-slate/mvp.webp",
+]);
+
 /** The single moved master for a served src (same stem, non-WebP extension). */
 function masterPath(id: string, src: string): string {
   const stem = src.split("/").pop()!.replace(/\.[^.]+$/, "");
@@ -95,15 +130,19 @@ function masterPath(id: string, src: string): string {
   return join(dir, candidates[0]!);
 }
 
+const WEBP_CASES = CASES.filter((c) => !COPIED_ORIGINALS.has(c.src));
+const COPY_CASES = CASES.filter((c) => COPIED_ORIGINALS.has(c.src));
+
 describe("GFX-A served template art", () => {
-  it("covers every referenced art background", () => {
+  it("covers every referenced art background: WebP-served or pinned copy-original", () => {
     expect(CASES.length).toBeGreaterThanOrEqual(37);
     for (const { src } of CASES) {
-      expect(src.endsWith(".webp"), src).toBe(true);
+      expect(src.endsWith(".webp") || COPIED_ORIGINALS.has(src), src).toBe(true);
     }
+    expect(COPY_CASES.length).toBe(COPIED_ORIGINALS.size);
   });
 
-  it.each(CASES)(
+  it.each(WEBP_CASES)(
     "$id/$variant ($src) is a real WebP in public/ at the capped width with the master's aspect",
     ({ id, src }) => {
       const servedPath = join("public", src);
@@ -121,62 +160,28 @@ describe("GFX-A served template art", () => {
     },
   );
 
-  it.each(CASES)("$id/$variant master no longer sits in public/", ({ id, src }) => {
+  it.each(WEBP_CASES)("$id/$variant master no longer sits in public/", ({ id, src }) => {
     const master = masterPath(id, src);
     const publicCopy = join("public/templates", id, master.split("/").pop()!);
     expect(existsSync(publicCopy), publicCopy).toBe(false);
   });
-});
 
-/**
- * Pinned GFX-A exceptions (owner decision pending in the PR — see the PR's
- * proposal list). The proposed ladder (step up while PSNR < 40 dB, lossless
- * last resort) has two mechanical consequences the suites now pin exactly:
- *
- * - 10 JPEG masters encode LARGER as lossless WebP than as their original
- *   JPEG payload (lossless preserves JPEG noise). Every other served file
- *   must stay <= its master; an allowlist entry that stops being larger
- *   fails here so the list cannot go stale silently.
- * - 4 files miss the 40 dB floor even at lossless (resize-chain ceiling,
- *   flagged by the optimizer script). They are pinned to still BE lossless
- *   (VP8L), so nobody can silently downgrade them to a smaller lossy file.
- *   The PSNR values themselves are the script's printout (no WebP decoder
- *   is a devDependency) — re-run `node scripts/optimize-template-art.mjs`
- *   to re-derive them.
- */
-const KNOWN_LARGER_THAN_MASTER = new Set([
-  "/templates/challengers-red/overall.webp",
-  "/templates/ewc-yellow/overall.webp",
-  "/templates/onyx-green/announcement.webp",
-  "/templates/pmgc-crimson/overall.webp",
-  "/templates/pmgc-aqua/overall.webp",
-  "/templates/rundown-orange/announcement.webp",
-  "/templates/royal-blue/announcement.webp",
-  "/templates/court-orange/mvp.webp",
-  "/templates/dusk-amber/mvp.webp",
-  "/templates/cardinal-gold/mvp.webp",
-]);
+  it.each(COPY_CASES)("$id/$variant copy-original is byte-identical to its master", ({ id, src }) => {
+    const served = readFileSync(join("public", src));
+    const master = readFileSync(masterPath(id, src));
+    expect(served.equals(master), src).toBe(true);
+    // Original filename (and therefore format) preserved in public/.
+    expect(src.split("/").pop()).toBe(masterPath(id, src).split("/").pop());
+  });
 
-const KNOWN_SUBFLOOR_LOSSLESS = new Set([
-  "/templates/grunge-red/mvp.webp",
-  "/templates/urban-slate/mvp.webp",
-  "/templates/dusk-amber/mvp.webp",
-  "/templates/onyx-green/announcement.webp",
-]);
-
-describe("GFX-A pinned exceptions", () => {
-  it("keeps every non-allowlisted served file <= its master, and the allowlist exact", () => {
+  it("never serves a file larger than its master (owner budget rule for non-default skins)", () => {
     for (const { id, src } of CASES) {
       const servedBytes = statSync(join("public", src)).size;
       const masterBytes = statSync(masterPath(id, src)).size;
-      if (KNOWN_LARGER_THAN_MASTER.has(src)) {
-        expect(servedBytes, `${src} allowlist entry is stale`).toBeGreaterThan(masterBytes);
-      } else {
-        expect(servedBytes, src).toBeLessThanOrEqual(masterBytes);
+      expect(servedBytes, src).toBeLessThanOrEqual(masterBytes);
+      if (!COPIED_ORIGINALS.has(src)) {
+        expect(servedBytes, `${src} webp must be strictly smaller`).toBeLessThan(masterBytes);
       }
-    }
-    for (const src of KNOWN_LARGER_THAN_MASTER) {
-      expect(CASES.some((c) => c.src === src), src).toBe(true);
     }
   });
 
@@ -188,15 +193,10 @@ describe("GFX-A pinned exceptions", () => {
   });
 });
 
-describe("GFX-A default-skin byte budget (PROPOSAL — owner approval pending in PR)", () => {
+describe("GFX-A default-skin byte budgets (owner-approved)", () => {
   // Measured at generation time (scripts/optimize-template-art.mjs):
   // pmpl-light standings 73,080 B, pmpl-light announcement 87,086 B,
   // challengers-red mvp 231,108 B — trio 391,274 B (was ~16.2 MB).
-  // Budgets below leave ~25% headroom for a byte-identical re-encode drift
-  // (e.g. a sharp/libwebp upgrade) while still failing a quality-ladder
-  // regression that silently inflates the default skins. Scope: ONLY these
-  // three default files — the pinned larger-than-master exceptions above
-  // legitimately exceed 300,000 B and are not budget failures.
   const PER_FILE_BUDGET = 300_000;
   const TRIO_BUDGET = 500_000;
 
@@ -207,13 +207,13 @@ describe("GFX-A default-skin byte budget (PROPOSAL — owner approval pending in
     return statSync(join("public", bg.src)).size;
   }
 
-  it("keeps each variant's default skin under the proposed per-file budget", () => {
+  it("keeps each variant's default skin under the per-file budget", () => {
     for (const variant of ["standings", "mvp", "announcement"] as const) {
       expect(defaultArtBytes(variant), variant).toBeLessThanOrEqual(PER_FILE_BUDGET);
     }
   });
 
-  it("keeps the default trio under the proposed total budget", () => {
+  it("keeps the default trio under the total budget", () => {
     const trio =
       defaultArtBytes("standings") +
       defaultArtBytes("mvp") +

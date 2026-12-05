@@ -114,7 +114,7 @@ describe("dusk-amber — registry + config", () => {
   it("points MVP at the delivered art with a uniform, zero-distortion height fit", () => {
     expect(config.backgrounds.mvp).toMatchObject({
       type: "image",
-      src: "/templates/dusk-amber/mvp.webp",
+      src: "/templates/dusk-amber/mvp.png",
     });
     const style = imageFitStyle(config.backgrounds.mvp);
     expect(Number(style.width) / ART_W).toBeCloseTo(Number(style.height) / ART_H, 8);

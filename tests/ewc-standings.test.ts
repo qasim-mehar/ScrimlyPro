@@ -47,7 +47,7 @@ describe("ewc-yellow standings config (measured 24-slot art)", () => {
   it("points standings at the real art file, which exists on disk", () => {
     expect(CONFIG.backgrounds.standings).toEqual({
       type: "image",
-      src: "/templates/ewc-yellow/overall.webp",
+      src: "/templates/ewc-yellow/overall.png",
     });
     expect(() => readFileSync("design-sources/templates/ewc-yellow/overall.png")).not.toThrow();
   });

@@ -468,7 +468,7 @@ const CHALLENGERS_RED: TemplateConfig = {
   id: "challengers-red",
   name: "Challengers Red",
   backgrounds: {
-    standings: { type: "image", src: "/templates/challengers-red/overall.webp" },
+    standings: { type: "image", src: "/templates/challengers-red/overall.png" },
     mvp: { type: "image", src: "/templates/challengers-red/mvp.webp" },
     announcement: CHALLENGERS_RED_FALLBACK_BG,
   },
@@ -616,7 +616,7 @@ const EWC_YELLOW: TemplateConfig = {
   id: "ewc-yellow",
   name: "EWC Yellow",
   backgrounds: {
-    standings: { type: "image", src: "/templates/ewc-yellow/overall.webp" },
+    standings: { type: "image", src: "/templates/ewc-yellow/overall.png" },
     mvp: EWC_YELLOW_FALLBACK_BG,
     announcement: EWC_YELLOW_FALLBACK_BG,
   },
@@ -757,7 +757,7 @@ const ONYX_GREEN: TemplateConfig = {
   backgrounds: {
     standings: { type: "image", src: "/templates/onyx-green/overall.webp" },
     mvp: ONYX_GREEN_FALLBACK_BG,
-    announcement: { type: "image", src: "/templates/onyx-green/announcement.webp" },
+    announcement: { type: "image", src: "/templates/onyx-green/announcement.png" },
   },
   labelsBakedIn: true,
   subtitleMode: "matchNumber",
@@ -926,7 +926,7 @@ const PMGC_CRIMSON: TemplateConfig = {
   id: "pmgc-crimson",
   name: "PMGC Crimson",
   backgrounds: {
-    standings: { type: "image", src: "/templates/pmgc-crimson/overall.webp" },
+    standings: { type: "image", src: "/templates/pmgc-crimson/overall.png" },
     mvp: PMGC_CRIMSON_FALLBACK_BG,
     announcement: PMGC_CRIMSON_FALLBACK_BG,
   },
@@ -1227,7 +1227,7 @@ const PMGC_AQUA: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmgc-aqua/overall.webp",
+      src: "/templates/pmgc-aqua/overall.png",
       // Uniform ×1080/968 cover crop: art ratio 0.5957 is taller than 2:3,
       // so the centred crop removes art y0–86.5 and y1538.5–1625. No stretch.
       fit: { width: 1080, height: 1813.01652892562, left: 0, top: -96.50826446281 },
@@ -1621,7 +1621,7 @@ const RUNDOWN_ORANGE: TemplateConfig = {
   backgrounds: {
     standings: RUNDOWN_ORANGE_FALLBACK_BG,
     mvp: RUNDOWN_ORANGE_FALLBACK_BG,
-    announcement: { type: "image", src: "/templates/rundown-orange/announcement.webp" },
+    announcement: { type: "image", src: "/templates/rundown-orange/announcement.png" },
   },
   header: {
     title: { x: 0, y: 0, w: 0 },
@@ -1963,7 +1963,7 @@ const COURT_ORANGE: TemplateConfig = {
     standings: COURT_ORANGE_FALLBACK_BG,
     mvp: {
       type: "image",
-      src: "/templates/court-orange/mvp.webp",
+      src: "/templates/court-orange/mvp.png",
       fit: { width: 911.73445, height: 1620, left: 84.132775, top: 0 },
     },
     announcement: COURT_ORANGE_FALLBACK_BG,
@@ -2098,7 +2098,7 @@ const DUSK_AMBER: TemplateConfig = {
     standings: DUSK_AMBER_FALLBACK_BG,
     mvp: {
       type: "image",
-      src: "/templates/dusk-amber/mvp.webp",
+      src: "/templates/dusk-amber/mvp.png",
       fit: { width: 911.7344497607655, height: 1620, left: 84.13277511961724, top: 0 },
     },
     announcement: DUSK_AMBER_FALLBACK_BG,

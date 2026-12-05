@@ -95,7 +95,7 @@ describe("rundown-orange — registration & baked header suppression", () => {
   it("uses the baked announcement art with warm gradient fallbacks", () => {
     expect(config.backgrounds.announcement).toEqual({
       type: "image",
-      src: "/templates/rundown-orange/announcement.webp",
+      src: "/templates/rundown-orange/announcement.png",
     });
     for (const variant of ["standings", "mvp"] as const) {
       expect(config.backgrounds[variant].type).toBe("gradient");

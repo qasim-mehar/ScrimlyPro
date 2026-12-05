@@ -110,7 +110,7 @@ describe("onyx-green registration + header suppression", () => {
     });
     expect(T.backgrounds.announcement).toEqual({
       type: "image",
-      src: "/templates/onyx-green/announcement.webp",
+      src: "/templates/onyx-green/announcement.png",
     });
   });
 

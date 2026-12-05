@@ -311,7 +311,7 @@ describe("onyx-green fallback + SSR rendering", () => {
     // Announcement is art-backed now (pinned in tests/onyx-announcement.test.ts).
     expect(CONFIG.backgrounds.announcement).toEqual({
       type: "image",
-      src: "/templates/onyx-green/announcement.webp",
+      src: "/templates/onyx-green/announcement.png",
     });
     const html = renderToStaticMarkup(
       h(MvpGraphic, {
