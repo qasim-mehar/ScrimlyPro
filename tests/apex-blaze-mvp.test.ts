@@ -23,7 +23,7 @@ import {
   type MvpDisplayEntry,
 } from "@/lib/graphics/mvp";
 
-const ART_PATH = "public/templates/apex-blaze/mvp.jpeg";
+const ART_PATH = "design-sources/templates/apex-blaze/mvp.jpeg";
 const ART_W = 3072;
 const ART_H = 5440; // 3072×5440 portrait JPEG, height-fitted to the 2:3 canvas
 const SCALE = 1620 / ART_H; // 0.2977941176470588
@@ -138,7 +138,7 @@ describe("apex-blaze — registry, config and fallback", () => {
 
   it("points mvp at the art and keeps the whole poster unclipped", () => {
     const bg = config.backgrounds.mvp;
-    expect(bg).toMatchObject({ type: "image", src: "/templates/apex-blaze/mvp.jpeg" });
+    expect(bg).toMatchObject({ type: "image", src: "/templates/apex-blaze/mvp.webp" });
     if (bg.type !== "image" || !bg.fit) throw new Error("apex-blaze needs an image fit");
     const style = imageFitStyle(bg);
     expect(style.objectFit).toBe("fill");

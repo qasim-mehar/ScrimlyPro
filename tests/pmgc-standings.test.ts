@@ -51,9 +51,9 @@ describe("pmgc-crimson standings config (measured 24-slot art)", () => {
   it("points standings at overall.png, which exists on disk", () => {
     expect(CONFIG.backgrounds.standings).toEqual({
       type: "image",
-      src: "/templates/pmgc-crimson/overall.png",
+      src: "/templates/pmgc-crimson/overall.webp",
     });
-    expect(() => readFileSync("public/templates/pmgc-crimson/overall.png")).not.toThrow();
+    expect(() => readFileSync("design-sources/templates/pmgc-crimson/overall.png")).not.toThrow();
     // MVP + announcement have no art: clean gradient fallbacks, never broken paths.
     for (const variant of ["mvp", "announcement"] as const) {
       expect(CONFIG.backgrounds[variant].type).toBe("gradient");
@@ -61,7 +61,7 @@ describe("pmgc-crimson standings config (measured 24-slot art)", () => {
   });
 
   it("ships the 4096×6144 JPEG payload the measurements were taken from", () => {
-    const bytes = readFileSync("public/templates/pmgc-crimson/overall.png");
+    const bytes = readFileSync("design-sources/templates/pmgc-crimson/overall.png");
     expect(bytes[0]).toBe(0xff);
     expect(bytes[1]).toBe(0xd8);
     let pos = 2;

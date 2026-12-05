@@ -91,6 +91,7 @@ dev-auth.log
 
 # local tooling artifacts / sibling-lane scratch
 .tmp/
+/tmp/
 dev-server.log
 /shots/
 /sweep-out.txt

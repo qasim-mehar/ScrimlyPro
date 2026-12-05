@@ -23,7 +23,7 @@ describe("graphic art loading skeleton (SSR)", () => {
     expect(html).toContain('class="graphic-skeleton" data-loading="true"');
     expect(html).toContain('role="status"');
     expect(html).toContain("Loading graphic background…");
-    expect(html).toContain('src="/templates/pmpl-light/overall.png"');
+    expect(html).toContain('src="/templates/pmpl-light/overall.webp"');
     expect((html.match(/graphic-skeleton__row/g) ?? []).length).toBe(11);
     // The overlay comes AFTER the stage (which ends with the watermark), so
     // html-to-image's stage clone cannot capture it.

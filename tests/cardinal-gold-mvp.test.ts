@@ -105,7 +105,7 @@ function render(list: MvpDisplayEntry[] = entries()): string {
 
 describe("cardinal-gold — asset integrity", () => {
   it("ships the art as a 3764×6688 JPEG payload inside mvp.png", () => {
-    const buf = readFileSync("public/templates/cardinal-gold/mvp.png");
+    const buf = readFileSync("design-sources/templates/cardinal-gold/mvp.png");
     // The delivered file is a JPEG (SOI ffd8 / JFIF ffd8ffe0) in a .png name.
     expect(buf.subarray(0, 4).toString("hex")).toBe("ffd8ffe0");
     expect(buf.subarray(0, 8).readUInt32BE(0)).not.toBe(0x89504e47);
@@ -152,7 +152,7 @@ describe("cardinal-gold — registry + baked-header suppression", () => {
     // The announcement now renders on the baked 2-column participation art.
     expect(config.backgrounds.announcement).toEqual({
       type: "image",
-      src: "/templates/cardinal-gold/announcement.png",
+      src: "/templates/cardinal-gold/announcement.webp",
     });
     // WCAG: white ≥7:1 and varsity gold ≥4.5:1 against every gradient stop.
     const text = parseHexColor(config.palette.text);

@@ -21,7 +21,7 @@ import {
 import { announcementSlotLabels, orderTeamsBySlot } from "@/lib/sessions/slots";
 import type { StandingRow, TeamRow } from "@/lib/scoring";
 
-const ASSET = resolve(process.cwd(), "public/templates/varsity-purple/announcement.png");
+const ASSET = resolve(process.cwd(), "design-sources/templates/varsity-purple/announcement.png");
 
 /**
  * Exact painted-bar midlines measured (one-off, read-only) from the delivered
@@ -139,7 +139,7 @@ describe("varsity-purple registration + measured geometry", () => {
     expect(config.canvas).toEqual({ w: 1080, h: 1620 });
     expect(config.backgrounds.announcement).toEqual({
       type: "image",
-      src: "/templates/varsity-purple/announcement.png",
+      src: "/templates/varsity-purple/announcement.webp",
     });
     for (const variant of ["standings", "mvp"] as const) {
       const bg = config.backgrounds[variant];
