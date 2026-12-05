@@ -4145,6 +4145,7 @@ const PMNC_PAKISTAN_LIME: TemplateConfig = {
         stripX: 106,
         stripW: 420,
         ranksBakedIn: true,
+        rowsPerColumn: 12,
         fixedRowPitch: true,
       },
       {
@@ -4160,6 +4161,7 @@ const PMNC_PAKISTAN_LIME: TemplateConfig = {
         stripX: 634,
         stripW: 420,
         ranksBakedIn: true,
+        rowsPerColumn: 12,
         fixedRowPitch: true,
       },
     ],
@@ -4168,9 +4170,7 @@ const PMNC_PAKISTAN_LIME: TemplateConfig = {
     rowPitch: 110.2797756041427, // baked rank ink centres 320.41 … 1533.49 / 11
     rowHeight: 96, // ≤ pitch; painted bar interior 96–100px
     maxRowsLeft: 12,
-    // `rowsPerColumn` is deliberately NOT set: the engine's default splitRows()
-    // yields 24 → [12,12] but 16 → [8,8] — exactly the reference image's 8+8
-    // layout with the remaining baked rows left blank.
+    rowsPerColumn: 12,
     fixedRowPitch: true,
     ranksBakedIn: true,
     statBoxW: 46,

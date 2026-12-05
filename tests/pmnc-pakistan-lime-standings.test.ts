@@ -15,7 +15,7 @@ import {
   minContrastAgainstStops,
   parseHexColor,
   selectableAestheticIds,
-  splitRows,
+  splitRowsAt,
   type TemplateConfig,
 } from "@/lib/graphics";
 import { GLYPH_REFERENCE } from "@/lib/fixtures/glyphNames";
@@ -161,21 +161,21 @@ describe("pmnc-pakistan-lime 24-team 12+12 painted-bar geometry", () => {
     near(ST.headerLabelsY, cy(364), 0.5);
   });
 
-  it("is two columns of 12 with no rows dropped and the reference's 8+8 at 16", () => {
+  it("is two columns of 12 filling left (#1–#12) first before wrapping right (#13+)", () => {
     expect(ST.columns).toHaveLength(2);
     expect(ST.singleColumn).not.toBe(true);
     expect(ST.maxRowsLeft).toBe(12);
+    expect(ST.rowsPerColumn).toBe(12);
     expect(ST.fixedRowPitch).toBe(true);
     for (const col of ST.columns) {
       expect(col.fixedRowPitch ?? ST.fixedRowPitch).toBe(true);
       expect(col.ranksBakedIn ?? ST.ranksBakedIn).toBe(true);
+      expect(col.rowsPerColumn ?? ST.rowsPerColumn).toBe(12);
     }
-    // rowsPerColumn is deliberately unset so the engine uses splitRows():
-    expect(ST.rowsPerColumn).toBeUndefined();
-    expect(ST.columns[0].rowsPerColumn).toBeUndefined();
-    expect(splitRows(24)).toEqual([12, 12]);
-    expect(splitRows(16)).toEqual([8, 8]); // matches refrence.jpeg's 1–8 / 9–16
-    expect(splitRows(4)).toEqual([2, 2]); // 4-team minimum
+    expect(splitRowsAt(24, 12)).toEqual([12, 12]);
+    expect(splitRowsAt(19, 12)).toEqual([12, 7]);
+    expect(splitRowsAt(16, 12)).toEqual([12, 4]);
+    expect(splitRowsAt(4, 12)).toEqual([4, 0]);
     expect(12 + 12).toBe(24);
   });
 
@@ -349,29 +349,22 @@ describe("pmnc-pakistan-lime SSR at 4 / 16 / 24 teams", () => {
     expect(html).toContain(`SQUAD ${n}`);
     expect(html).not.toContain("NaN");
     expect(html).not.toContain("undefined");
-    const [left, right] = splitRows(n);
+    const [left, right] = splitRowsAt(n, 12);
     const names = (x: number) =>
       (html.match(new RegExp(`font:800 21px[^"]*left:${x}px`, "g")) ?? []).length;
     expect(names(106)).toBe(left);
     expect(names(634)).toBe(right);
     expect(left + right).toBe(n);
-    for (const x of [...LEFT_X, ...RIGHT_X]) expect(html).toContain(`left:${x}px`);
+    if (left > 0) for (const x of LEFT_X) expect(html).toContain(`left:${x}px`);
+    if (right > 0) for (const x of RIGHT_X) expect(html).toContain(`left:${x}px`);
   });
 
-  it("leaves the unpainted baked rows blank at 16 teams", () => {
+  it("fills all 12 left baked slots (#1–#12) before wrapping to #13–#16 at 16 teams", () => {
     const html = render(16);
-    // 8 names in the left column and 8 in the right — never 12/4 (reference
-    // parity). NOTE: the art bakes fixed #1–#12 / #13–#24 numerals, so on a
-    // 16-team session the right column's baked labels read #13–#20 while the
-    // dynamic rows are ranks 9–16. That is an inherent limitation of a single
-    // 24-slot art with baked ranks (no per-count art was supplied); there is no
-    // TemplateConfig field that can hide baked glyphs, so ranks stay baked.
-    expect((html.match(/font:800 21px[^"]*left:106px/g) ?? []).length).toBe(8);
-    expect((html.match(/font:800 21px[^"]*left:634px/g) ?? []).length).toBe(8);
-    // Only eight painted row tops are used per column (row index 0..7).
+    expect((html.match(/font:800 21px[^"]*left:106px/g) ?? []).length).toBe(12);
+    expect((html.match(/font:800 21px[^"]*left:634px/g) ?? []).length).toBe(4);
     expect(html).toContain(`top:${ST.rowY0}px`);
-    expect(html).toContain(`top:${ST.rowY0 + 7 * ST.rowPitch}px`);
-    expect(html).not.toContain(`top:${ST.rowY0 + 8 * ST.rowPitch}px`);
+    expect(html).toContain(`top:${ST.rowY0 + 11 * ST.rowPitch}px`);
   });
 
   it("centres glyphs with line-height declared AFTER the font shorthand", () => {
