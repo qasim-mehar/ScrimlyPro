@@ -3185,7 +3185,7 @@ const PMGC_SAPPHIRE: TemplateConfig = {
         ],
         stripX: 38,
         stripW: 486,
-        rowsPerColumn: 8,
+        rowsPerColumn: 14,
         fixedRowPitch: true,
       },
       {
@@ -3200,7 +3200,7 @@ const PMGC_SAPPHIRE: TemplateConfig = {
         ],
         stripX: 546,
         stripW: 486,
-        rowsPerColumn: 8,
+        rowsPerColumn: 14,
         fixedRowPitch: true,
       },
     ],
@@ -3208,8 +3208,8 @@ const PMGC_SAPPHIRE: TemplateConfig = {
     rowY0: 253, // bar 1 top canvas 250; 66px box centre 286 ≈ painted centre 284.5
     rowPitch: 78, // least-squares fit of the 14 painted bar centres (~78.1)
     rowHeight: 66,
-    maxRowsLeft: 8,
-    rowsPerColumn: 8,
+    maxRowsLeft: 14,
+    rowsPerColumn: 14,
     fixedRowPitch: true,
     ranksBakedIn: false, // table-wide default; art leaves the rank boxes empty
     statBoxW: 52,
