@@ -137,7 +137,7 @@ describe("pmhi-crimson 24-team two-column geometry (canvas px)", () => {
   it("keeps rowHeight ≤ rowPitch and seats rows 1/12/13/24 on the painted bar centres", () => {
     expect(st.rowHeight).toBeLessThanOrEqual(st.rowPitch);
     expect(st.fixedRowPitch).toBe(true);
-    near(st.rowY0, cy(747), 1); // first painted bar interior top (art y746–870)
+    near(st.rowY0, cy(747) + 4, 1); // +4px vertical alignment tweak
     near(st.rowPitch, 125.2 * S, 0.05);
     // Baked rank-1 ink centre art y808; least-squares pitch 125.2 art px
     // across all 12 rank centres → row 12 centre art y2186.
@@ -146,8 +146,8 @@ describe("pmhi-crimson 24-team two-column geometry (canvas px)", () => {
     const textCenter = (rowIdx: number) => st.rowY0 + rowIdx * st.rowPitch + st.rowHeight / 2;
     // Each column reuses the same 12 painted bars: #13 is right-column rowIdx 0
     // and #24 is right-column rowIdx 11 — identical centres to #1 and #12.
-    near(textCenter(0), painted1, 1.5); // rows #1 and #13
-    near(textCenter(11), painted12, 1.5); // rows #12 and #24
+    near(textCenter(0), painted1 + 4, 1.5); // rows #1 and #13
+    near(textCenter(11), painted12 + 4, 1.5); // rows #12 and #24
     for (let i = 0; i < 12; i++) {
       const top = st.rowY0 + i * st.rowPitch;
       expect(top).toBeGreaterThanOrEqual(st.headerLabelsY + st.rowHeight / 2);
@@ -208,11 +208,11 @@ describe("pmhi-crimson stat + team cells", () => {
     }
   });
 
-  it("starts TEAM on the measured divider ink and truncates long names inside it", () => {
-    near(LEFT.teamX, cx(205), 1);
-    near(RIGHT.teamX, cx(1036), 1);
-    expect(LEFT.teamW).toBe(130);
-    expect(RIGHT.teamW).toBe(130);
+  it("starts TEAM clear of the baked rank ink and truncates long names inside it", () => {
+    expect(LEFT.teamX).toBe(84);
+    expect(RIGHT.teamX).toBe(616);
+    expect(LEFT.teamW).toBe(178);
+    expect(RIGHT.teamW).toBe(175);
     expect(LEFT.teamX + LEFT.teamW).toBeLessThan(LEFT.statColumns[0]!.x);
     const longRows: StandingRow[] = [
       {
@@ -239,7 +239,7 @@ describe("pmhi-crimson stat + team cells", () => {
     expect(html).toContain("赤い星のとても長いチーム名");
     expect(html).toContain("overflow:hidden");
     expect(html).toContain("text-overflow:ellipsis");
-    expect(html).toContain("width:130px");
+    expect(html).toContain("width:178px");
   });
 
   it("bounds a logo plate inside the row and narrows the name box", () => {
@@ -325,21 +325,21 @@ describe("pmhi-crimson baked MATCH # digit slot", () => {
     expect(html).not.toContain(">TEAM<");
     expect(html).not.toContain(">WWCD<");
     expect(html).not.toContain(">TOTAL<");
-    expect((html.match(/left:136px/g) ?? []).length).toBe(12);
-    expect((html.match(/left:665px/g) ?? []).length).toBe(12);
+    expect((html.match(/left:84px/g) ?? []).length).toBe(12);
+    expect((html.match(/left:616px/g) ?? []).length).toBe(12);
     expect(html).toContain("4THRIVES ESPORTS"); // rank 1
     expect(html).toContain("DX RAIDERS"); // rank 24, not dropped
   });
 
   it("fills the left painted column first at 16 and renders no bogus right rows at 4", () => {
     const html16 = render(16, 6);
-    expect((html16.match(/left:136px/g) ?? []).length).toBe(12);
-    expect((html16.match(/left:665px/g) ?? []).length).toBe(4);
+    expect((html16.match(/left:84px/g) ?? []).length).toBe(12);
+    expect((html16.match(/left:616px/g) ?? []).length).toBe(4);
     expect(html16).toContain("VOIN ESPORTS"); // rank 16
 
     const html4 = render(4, 6);
-    expect((html4.match(/left:136px/g) ?? []).length).toBe(4);
-    expect(html4).not.toContain("left:665px");
+    expect((html4.match(/left:84px/g) ?? []).length).toBe(4);
+    expect(html4).not.toContain("left:616px");
     expect(html4).not.toContain("NaN");
   });
 });

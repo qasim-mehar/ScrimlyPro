@@ -3965,8 +3965,8 @@ const PMHI_CRIMSON: TemplateConfig = {
     columns: [
       {
         rankX: 43.3, // baked white rank ink x69–104 art; no code numeral
-        teamX: 136, // first clear pixel of the TEAM cell (art x205)
-        teamW: 130, // ends at 266, 2px before the WWCD box
+        teamX: 84, // ~13px clear of baked #12 ink (ends 70.7px)
+        teamW: 178, // ends at 262, ~6px before the WWCD box at 268.29
         statColumns: [
           { key: "wwcd", x: 268.29 },
           { key: "pp", x: 345.34 },
@@ -3981,8 +3981,8 @@ const PMHI_CRIMSON: TemplateConfig = {
       },
       {
         rankX: 565.47, // baked rank ink art x895–931
-        teamX: 665, // TEAM cell starts art x1036 (NOT +529 uniform)
-        teamW: 130,
+        teamX: 616, // ~12px clear of baked #24 ink (ends 603.7px)
+        teamW: 175, // ends at 791, ~6px before the WWCD box at 797.14
         statColumns: [
           { key: "wwcd", x: 797.14 },
           { key: "pp", x: 874.51 },
@@ -3997,7 +3997,7 @@ const PMHI_CRIMSON: TemplateConfig = {
       },
     ],
     headerLabelsY: 429.2, // cyan baked label band top (art y666)
-    rowY0: 480.72, // text box top art y747; row-1 centre = 519.7
+    rowY0: 484.72, // shifted +4px down so row text sits centered on baked bars
     rowPitch: 79.73, // least-squares fit of the 12 baked bar centres (125.2 art)
     rowHeight: 78, // painted interior height, always ≤ rowPitch
     maxRowsLeft: 12,
@@ -4009,7 +4009,7 @@ const PMHI_CRIMSON: TemplateConfig = {
     logoNameGap: 36,
     uniformRowInk: true, // rank-1 badge is baked; no synthetic highlight
     uniformStatInk: true,
-    nameFont: `800 22px ${FONTS}`,
+    nameFont: `800 20px ${FONTS}`,
     statFont: `800 26px ${FONTS}`,
     labelFont: `700 20px ${FONTS}`,
   },
