@@ -50,16 +50,6 @@ const LABEL_INK = { pp: 387.5, kp: 442.12, total: 495.92 } as const;
 const RIGHT_SHIFT = 518;
 /** Baked "MATCH #" ink: art x865–1246, y136–239. */
 const MATCH_INK_END_X = cx(1246);
-const MATCH_INK_CENTER_Y = cy(187.5);
-/** Measured RIGHT edge of the white banner parallelogram (canvas px) at the
- *  digit band's y values — it tapers left as y grows, so the digits must be
- *  small enough to stay on white. */
-const BANNER_RIGHT_EDGE = [
-  { y: cy(120), x: cx(1348) }, // 860.4
-  { y: cy(140), x: cx(1335) }, // 852.1
-  { y: cy(160), x: cx(1323) }, // 844.4
-  { y: cy(180), x: cx(1324) }, // 845.0
-] as const;
 /** Pinned stat box left edges (canvas px) measured off the art's label ink. */
 const LEFT_X = [310, 364.5, 419, 473] as const;
 const RIGHT_X = [828, 883, 936.5, 990.5] as const;
