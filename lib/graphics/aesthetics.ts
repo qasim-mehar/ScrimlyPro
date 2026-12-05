@@ -1362,7 +1362,7 @@ const GRUNGE_RED: TemplateConfig = {
     mvp: {
       type: "image",
       src: "/templates/grunge-red/mvp.png",
-      fit: { width: 1207.599624, height: 1508.961384, left: -11, top: -17 },
+      fit: { width: 1296.462197, height: 1620, left: -108.231098, top: 0 },
     },
     announcement: GRUNGE_RED_FALLBACK_BG,
   },
@@ -1384,24 +1384,24 @@ const GRUNGE_RED: TemplateConfig = {
     organizerFont: `500 24px ${FONTS}`,
   },
   mvp: {
-    rowY0: 226,
-    rowPitch: 232,
-    rowHeight: 204,
-    rankX: 370,
-    playerX: 482,
-    playerW: 340,
-    teamX: 482, // never rendered (mvpShowTeam: false)
-    teamW: 340,
-    killsX: 496,
+    rowY0: 259,
+    rowPitch: 250,
+    rowHeight: 216,
+    rankX: 336,
+    playerX: 446,
+    playerW: 410,
+    teamX: 446, // never rendered (mvpShowTeam: false)
+    teamW: 410,
+    killsX: 458,
     killsW: 290,
     rankFont: `700 64px ${FONTS}`,
     playerFont: `800 56px ${FONTS_FULL}`,
     statFont: `400 56px ${BRUSH_FONTS}`,
     subtitleBakedIn: true,
     brush: {
-      rowHeight: 204,
+      rowHeight: 216,
       badge: {
-        x: 370,
+        x: 336,
         w: 110,
         fontFamily: FONTS,
         // "#N FRAGGER" is a single-line callout inside the 110px frame.
@@ -1413,11 +1413,8 @@ const GRUNGE_RED: TemplateConfig = {
         rule: "rgba(255,255,255,0.78)",
       },
       name: {
-        x: 482,
-        // Widened from 340 → 400 (still inside the painted bar, which ends
-        // x≈911) and capped at 56px: the old 68px/340px pair ellipsized
-        // "4NM | BROKEN_X" and "TRB HANAN OP".
-        w: 400,
+        x: 446,
+        w: 410,
         maxFontSize: 56,
         minFontSize: 24,
         fontFamily: FONTS_FULL,
@@ -1425,7 +1422,7 @@ const GRUNGE_RED: TemplateConfig = {
         color: "#FFFFFF",
       },
       kills: {
-        x: 496,
+        x: 458,
         w: 290,
         fontFamily: BRUSH_FONTS,
         fontSize: 56,
@@ -1433,7 +1430,7 @@ const GRUNGE_RED: TemplateConfig = {
         color: "#E51920",
       },
       watermark: {
-        x: 650,
+        x: 616,
         w: 180,
         fontFamily: FONTS,
         fontSize: 152,
