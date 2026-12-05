@@ -475,6 +475,7 @@ const CHALLENGERS_RED: TemplateConfig = {
   labelsBakedIn: true,
   subtitleMode: "matchNumber",
   uniformMvpRows: true,
+  mvpShowTeam: false,
   header: {
     title: { x: 140, y: 18, w: 800, align: "center" },
     subtitle: { x: 190, y: 188, w: 700, align: "center" },
@@ -553,9 +554,9 @@ const CHALLENGERS_RED: TemplateConfig = {
     rowHeight: 140,
     rankX: 110,
     playerX: 280,
-    playerW: 200,
-    teamX: 490,
-    teamW: 210,
+    playerW: 580,
+    teamX: 880, // never rendered (mvpShowTeam: false)
+    teamW: 0,
     killsX: 900, // centers the 90-wide box under the baked KILLS ink (944.7)
     killsW: 90,
     rankFont: `700 64px ${FONTS}`,
@@ -2277,13 +2278,13 @@ const CARDINAL_GOLD: TemplateConfig = {
     rowY0: 261.8451,
     rowPitch: 171.7979,
     rowHeight: 152.7954,
-    rankX: 748,
-    playerX: 748,
-    playerW: 220,
-    teamX: 748, // never rendered (mvpShowTeam: false)
+    rankX: 742,
+    playerX: 742,
+    playerW: 210,
+    teamX: 742, // never rendered (mvpShowTeam: false)
     teamW: 0,
-    killsX: 748,
-    killsW: 220,
+    killsX: 742,
+    killsW: 210,
     rankFont: `800 21px ${FONTS_FULL}`,
     playerFont: `800 30px ${FONTS_FULL}`,
     statFont: `800 21px ${FONTS_FULL}`,
@@ -2294,8 +2295,8 @@ const CARDINAL_GOLD: TemplateConfig = {
       rowHeight: 152.7954,
       barTops: [261.8451, 438.1848, 609.4378, 780.933, 949.0371],
       barBottoms: [419.049, 591.2709, 762.7661, 930.3858, 1099.9432],
-      textLeft: 748,
-      textWidth: 220,
+      textLeft: 742,
+      textWidth: 210,
       kills: {
         fontFamily: FONTS_FULL,
         fontSize: 21,
@@ -3792,7 +3793,7 @@ const PMGO_TEAL: TemplateConfig = {
       title: { x: -9999, y: -9999, w: 0 },
       // Baked "#" ink ends canvas x624.7; digits start 9.3px right of it and
       // sit on the measured cyan-ink band (y283–323), below the baked title.
-      subtitle: { x: 634, y: 278, w: 68, align: "left" },
+      subtitle: { x: 634, y: 272, w: 68, align: "left" },
       organizer: { x: -9999, y: -9999, w: 0 },
       titleFont: `500 1px ${FONTS}`,
       subtitleFont: `800 56px ${FONTS}`,
@@ -4267,7 +4268,7 @@ const PMPL_SEA_PURPLE: TemplateConfig = {
     standings: {
       title: { x: -9999, y: -9999, w: 0 },
       // Digits only: the art already prints the brush "MATCH #" words.
-      subtitle: { x: 992, y: 156, w: 88, align: "left" },
+      subtitle: { x: 992, y: 150, w: 88, align: "left" },
       organizer: { x: -9999, y: -9999, w: 0 },
       titleFont: `500 1px ${FONTS}`,
       subtitleFont: `900 76px ${BRUSH_FONTS}`,
@@ -4764,7 +4765,7 @@ const PMWC_BLUE: TemplateConfig = {
       // title's #E6FBFF ink, baseline-aligned to the baked MATCH # bbox.
       title: { x: -9999, y: -9999, w: 0 },
       titleFont: `800 120px ${FONTS}`,
-      subtitle: { x: 958, y: 298, w: 100, align: "left" },
+      subtitle: { x: 958, y: 292, w: 100, align: "left" },
       subtitleFont: `800 66px ${FONTS}`,
       subtitleColor: "#E6FBFF",
       subtitleTextTransform: "uppercase",

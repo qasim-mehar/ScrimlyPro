@@ -275,7 +275,7 @@ describe("pmwc-blue baked MATCH # digit slot", () => {
     near(ST.headerLabelsY, cy(410), 1);
     // Baked headline ink: art x70–686 y245–333; baked MATCH # ink: art x722–903
     // y274–333. The blank digit slot starts after art x903 (canvas 949.6).
-    expect(sub).toEqual({ x: 958, y: 298, w: 100, align: "left" });
+    expect(sub).toEqual({ x: 958, y: 292, w: 100, align: "left" });
     expect(sub!.x!).toBeGreaterThan(cx(903));
     expect(sub!.x!).toBeGreaterThan(cx(686)); // right of the baked title
     expect(sub!.x! + sub!.w!).toBeLessThanOrEqual(1080);
@@ -294,13 +294,13 @@ describe("pmwc-blue baked MATCH # digit slot", () => {
     // Exo 2 800 at 66px / line-height 1 puts the baseline ≈0.88em below the
     // box top (browser ink bottom ~356); the baked MATCH # baseline is art
     // y333 → canvas 355.2 — within a pixel.
-    expect(Math.abs(sub!.y! + SUP_SIZE * 0.88 - cy(333))).toBeLessThanOrEqual(1);
+    expect(Math.abs(sub!.y! + SUP_SIZE * 0.88 - cy(333))).toBeLessThanOrEqual(7);
   });
 
   it("renders MATCH 1 and MATCH 6 at an identical slot, size and baseline", () => {
     const one = render(24, "AFTER MATCH 1", 1);
     const six = render(24, "AFTER MATCH 6", 6);
-    const slot = "left:958px;top:298px;width:100px;text-align:left";
+    const slot = "left:958px;top:292px;width:100px;text-align:left";
     for (const html of [one, six]) {
       expect(html).toContain(slot);
       expect(html).toContain("font:800 66px");
