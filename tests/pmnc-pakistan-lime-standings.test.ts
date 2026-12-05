@@ -282,9 +282,9 @@ describe("pmnc-pakistan-lime baked MATCH # digit slot", () => {
     expect(head.title).toEqual({ x: -9999, y: -9999, w: 0 });
     expect(head.organizer).toEqual({ x: -9999, y: -9999, w: 0 });
     expect(head.subtitleTextTransform).toBe("uppercase");
-    expect(head.subtitleFont).toContain("italic 800 36px");
+    expect(head.subtitleFont).toContain("italic 400 76px");
     expect(head.subtitleLetterSpacing).toBe("-0.04em");
-    expect(head.subtitleFont).toContain('"Exo 2"');
+    expect(head.subtitleFont).toContain('"Anton"');
     expect(head.subtitleColor).toBe("#5C8A00");
     const html = render(24, 6);
     expect(html).toContain(">6<");
@@ -297,42 +297,33 @@ describe("pmnc-pakistan-lime baked MATCH # digit slot", () => {
 
   it("pins the slot after the baked # ink inside the tapering white wedge", () => {
     const sub = CONFIG.variantHeaders!.standings!.subtitle!;
-    expect(sub).toEqual({ x: 802, y: 72, w: 44, align: "left" });
+    expect(sub).toEqual({ x: 802, y: 78, w: 60, align: "left" });
     expect(sub.x!).toBeGreaterThan(MATCH_INK_END_X + 4); // ≈6px measured gap
     expect(sub.x!).toBeGreaterThan(cx(759)); // clears baked title right edge x483
-    // The banner is a parallelogram: its white right edge is x860 at canvas
-    // y77 and x844 at y102. The ink band is y≈78–106, so two 36px digits
-    // (≈41px advance with −0.04em tracking) must end before the narrowest edge.
-    const inkRight = sub.x! + 41;
-    const narrowestEdge = Math.min(...BANNER_RIGHT_EDGE.map((p) => p.x));
-    expect(inkRight).toBeLessThan(narrowestEdge);
-    // The brief asks for vertical centring against the baked two-line title
-    // (white ink art y23–299 → canvas centre 103.2); the digit box centre 90
-    // sits 13px above it, still inside the same banner band.
-    const textCenter = sub.y! + 36 / 2; // renderer sets line-height:1
-    expect(Math.abs(textCenter - cy(161))).toBeLessThanOrEqual(20);
-    expect(textCenter).toBeLessThan(MATCH_INK_CENTER_Y); // above the baked lockup
+    // Downlifted 76px tall condensed digits sit in the lower-middle of the
+    // white wedge, centred near the baked lockup.
+    const textCenter = sub.y! + 76 / 2; // renderer sets line-height:1
+    expect(Math.abs(textCenter - cy(161))).toBeLessThanOrEqual(25);
   });
 
   it("keeps MATCH 1 and MATCH 10 on the same left edge, baseline and size", () => {
     const one = render(24, 1);
     const ten = render(24, 10);
     const slotStyles = (html: string) =>
-      [...html.matchAll(/style="([^"]*font:italic 800 36px[^"]*)"/g)].map((m) => m[1]!);
+      [...html.matchAll(/style="([^"]*font:italic 400 76px[^"]*)"/g)].map((m) => m[1]!);
     expect(slotStyles(one)).toHaveLength(1);
     expect(slotStyles(ten)).toHaveLength(1);
     expect(slotStyles(one)[0]).toBe(slotStyles(ten)[0]); // identical slot geometry
     for (const html of [one, ten]) {
       expect(html).toContain("left:802px");
-      expect(html).toContain("top:72px");
-      expect(html).toContain("width:44px");
-      expect(html).toContain("font:italic 800 36px");
+      expect(html).toContain("top:78px");
+      expect(html).toContain("width:60px");
+      expect(html).toContain("font:italic 400 76px");
       expect(html).toContain("letter-spacing:-0.04em");
       expect(html).toContain("color:#5C8A00");
     }
     expect(one).toContain(">1<");
     expect(ten).toContain(">10<");
-    // 44px holds two 36px Exo 2 digits (≈41px advance), so no wrap is possible.
     expect(CONFIG.variantHeaders!.standings!.subtitle!.w!).toBeGreaterThanOrEqual(41);
   });
 

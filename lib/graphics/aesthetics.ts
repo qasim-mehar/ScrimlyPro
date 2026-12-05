@@ -1,5 +1,5 @@
 import type { AestheticId, AnnouncementBarLayout, TemplateConfig } from "./types";
-import { BRUSH_FONTS, FONTS, FONTS_EDITORIAL, FONTS_FULL } from "./fonts";
+import { BRUSH_FONTS, FONTS, FONTS_EDITORIAL, FONTS_FULL, TALL_FONTS } from "./fonts";
 
 /** Geometry shared by the three gradient aesthetics — identical until real
  * PNG templates (P4) need per-template geometry. */
@@ -485,11 +485,11 @@ const CHALLENGERS_RED: TemplateConfig = {
   },
   variantHeaders: {
     standings: {
-      // Baked "MATCH #" ink ends x964.3; the cyan chip ends x1012.3. Digits
-      // fill that whole 48px slot instead of floating small inside it.
-      subtitle: { x: 964, y: 224, w: 48, align: "center" },
+      // Baked "MATCH #" ink ends x964.3; the cyan chip ends x1012.3. Tall
+      // condensed display digits sit slightly smaller and uplifted in the slot.
+      subtitle: { x: 964, y: 201, w: 48, align: "center" },
       subtitleColor: "#061014",
-      subtitleFont: `800 48px ${FONTS}`,
+      subtitleFont: `400 72px ${TALL_FONTS}`,
     },
   },
   variantHideScrimName: {
@@ -640,8 +640,8 @@ const EWC_YELLOW: TemplateConfig = {
       subtitle: { x: 1028, y: 228, w: 50, align: "left" },
       organizer: { x: 140, y: 130, w: 800, align: "center" },
       titleFont: `700 28px ${FONTS}`,
-      subtitleFont: `800 38px ${FONTS}`,
-      subtitleColor: "#2B0F00", // deep espresso inside the orange ribbon
+      subtitleFont: `400 38px ${TALL_FONTS}`,
+      subtitleColor: "#FFFFFF", // crisp white inside the orange ribbon
       organizerFont: `500 22px ${FONTS}`,
     },
   },
@@ -944,8 +944,8 @@ const PMGC_CRIMSON: TemplateConfig = {
     standings: {
       // Re-measured: baked "#" ink ends x1005; digits sit inside the gold slot
       // from x1012 (7px gap) to x1056, clear of the parallelogram's right edge.
-      subtitle: { x: 1012, y: 250, w: 44, align: "center" },
-      subtitleFont: `800 44px ${FONTS}`,
+      subtitle: { x: 1007, y: 254, w: 44, align: "center" },
+      subtitleFont: `400 44px ${TALL_FONTS}`,
       subtitleColor: "#140A00",
       // The generic organizer slot (y236) would land on the baked title; park
       // it in the clear dark band above "OVERALL RANKINGS" if ever supplied.
@@ -1093,7 +1093,7 @@ const PMWI_VIOLET: TemplateConfig = {
       // (11px gap) in the open dark slot above the cyan header band, shifted
       // 130.25px down now that the art is anchored to its top edge.
       subtitle: { x: 534, y: 382, w: 64, align: "left" },
-      subtitleFont: `800 56px ${FONTS}`,
+      subtitleFont: `400 56px ${TALL_FONTS}`,
       subtitleColor: "#FFFFFF", // white digits on the measured dark violet slot
       // Park the optional organizer in the dark band below "MATCH #" (ends
       // canvas y421.2) and above the cyan header (starts y451.4) — zero text
@@ -3638,7 +3638,7 @@ const PMGO_BRAZIL_GREEN: TemplateConfig = {
     subtitle: { x: 640.2, y: 284.7, w: 43, align: "center" },
     organizer: { x: -9999, y: -9999, w: 0 },
     titleFont: `500 1px ${FONTS}`,
-    subtitleFont: `900 36px ${FONTS}`,
+    subtitleFont: `400 36px ${TALL_FONTS}`,
     subtitleColor: "#000000",
     subtitleTextTransform: "uppercase",
     organizerFont: `500 1px ${FONTS}`,
@@ -4120,10 +4120,10 @@ const PMNC_PAKISTAN_LIME: TemplateConfig = {
       // park the optional organizer, and paint ONLY the confirmed-match digits
       // in the measured white slot after the "#" (ink ends canvas x795).
       title: { x: -9999, y: -9999, w: 0 },
-      subtitle: { x: 802, y: 72, w: 44, align: "left" },
+      subtitle: { x: 802, y: 78, w: 60, align: "left" },
       organizer: { x: -9999, y: -9999, w: 0 },
       titleFont: `500 1px ${FONTS}`,
-      subtitleFont: `italic 800 36px ${FONTS}`,
+      subtitleFont: `italic 400 76px ${TALL_FONTS}`,
       subtitleLetterSpacing: "-0.04em",
       subtitleColor: "#5C8A00",
       subtitleTextTransform: "uppercase",
