@@ -74,7 +74,7 @@ function over(bgLum: number, fgHex: string): number {
 
 describe("court-orange — asset verification", () => {
   it("ships a non-empty mvp.png with valid JPEG magic bytes and the measured dimensions", () => {
-    const buf = readFileSync("public/templates/court-orange/mvp.png");
+    const buf = readFileSync("design-sources/templates/court-orange/mvp.png");
     expect(buf.length).toBeGreaterThan(100_000);
     // JPEG-in-.png payload, like esports-clash / grunge-red.
     expect(buf.subarray(0, 3).toString("hex")).toBe("ffd8ff");
@@ -97,7 +97,7 @@ describe("court-orange — registration, header + team suppression", () => {
     expect(config.name).toBe("Court Orange (MVP)");
     expect(config.backgrounds.mvp).toMatchObject({
       type: "image",
-      src: "/templates/court-orange/mvp.png",
+      src: "/templates/court-orange/mvp.webp",
     });
     expect(config.mvpLayoutStyle).toBe("paper-banner");
   });

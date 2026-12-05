@@ -63,9 +63,9 @@ describe("grunge-red — registration + baked header flags", () => {
     expect(config.id).toBe("grunge-red");
     expect(config.backgrounds.mvp).toMatchObject({
       type: "image",
-      src: "/templates/grunge-red/mvp.png",
+      src: "/templates/grunge-red/mvp.webp",
     });
-    expect(() => readFileSync("public/templates/grunge-red/mvp.png")).not.toThrow();
+    expect(() => readFileSync("design-sources/templates/grunge-red/mvp.png")).not.toThrow();
   });
 
   it("suppresses every code-drawn mvp header slot (the art bakes 'MVP LIST')", () => {

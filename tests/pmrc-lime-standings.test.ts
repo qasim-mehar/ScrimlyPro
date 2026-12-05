@@ -96,7 +96,7 @@ describe("pmrc-lime registration + availability", () => {
   });
 
   it("ships the blank art as a true 1024×1536 PNG at the exact 2:3 ratio", () => {
-    const bytes = readFileSync(`public/templates/pmrc-lime/overall.png`);
+    const bytes = readFileSync(`design-sources/templates/pmrc-lime/overall.png`);
     expect(bytes.readUInt32BE(0)).toBe(0x89504e47); // PNG magic, not JPEG-in-.png
     expect(bytes.readUInt32BE(16)).toBe(1024);
     expect(bytes.readUInt32BE(20)).toBe(1536);
@@ -104,7 +104,7 @@ describe("pmrc-lime registration + availability", () => {
     const bg = CONFIG.backgrounds.standings;
     expect(bg.type).toBe("image");
     if (bg.type !== "image") throw new Error("standings must be art-backed");
-    expect(bg.src).toBe("/templates/pmrc-lime/overall.png");
+    expect(bg.src).toBe("/templates/pmrc-lime/overall.webp");
     // Uniform ×1080/1024 upscale to the exact canvas: no crop, no distortion.
     expect(bg.fit).toEqual({ width: 1080, height: 1620, left: 0, top: 0 });
   });

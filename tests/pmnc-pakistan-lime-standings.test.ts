@@ -26,7 +26,7 @@ const ID = "pmnc-pakistan-lime";
 const CONFIG: TemplateConfig = getTemplate(ID);
 const ST = CONFIG.standings;
 
-/** Measured from `public/templates/pmnc-pakistan-lime/overall.png` (art px).
+/** Measured from `design-sources/templates/pmnc-pakistan-lime/overall.png` (art px).
  *  The art is a TRUE 1696×2528 PNG, uniformly HEIGHT-fitted to the 1080×1620
  *  canvas: S = 1620/2528 = 0.6408227848, drawn 1086.835×1620 at left −3.4177
  *  (a 3.4px cover crop per side, zero distortion). Every pin below is in
@@ -99,8 +99,8 @@ describe("pmnc-pakistan-lime registration + art", () => {
     const bg = CONFIG.backgrounds.standings;
     expect(bg.type).toBe("image");
     if (bg.type !== "image") throw new Error("standings background must be art");
-    expect(bg.src).toBe("/templates/pmnc-pakistan-lime/overall.png");
-    const bytes = readFileSync("public/templates/pmnc-pakistan-lime/overall.png");
+    expect(bg.src).toBe("/templates/pmnc-pakistan-lime/overall.webp");
+    const bytes = readFileSync("design-sources/templates/pmnc-pakistan-lime/overall.png");
     expect(bytes.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
     expect(bytes.subarray(12, 16).toString("ascii")).toBe("IHDR"); // real PNG chunk
     expect({ w: bytes.readUInt32BE(16), h: bytes.readUInt32BE(20) }).toEqual(ART);

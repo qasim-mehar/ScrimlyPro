@@ -74,7 +74,7 @@ function over(bgLum: number, fgHex: string): number {
 
 describe("urban-slate — asset integrity", () => {
   it("ships a real PNG with the exact measured IHDR dimensions", () => {
-    const buf = readFileSync("public/templates/urban-slate/mvp.png");
+    const buf = readFileSync("design-sources/templates/urban-slate/mvp.png");
     expect(buf.length).toBeGreaterThan(1_000_000);
     expect(buf.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
     expect(buf.subarray(12, 16).toString("ascii")).toBe("IHDR");
@@ -99,7 +99,7 @@ describe("urban-slate — registry, config & baked-header suppression", () => {
     expect(config.mvpLayoutStyle).toBe("starting-five-slate-pills");
     expect(config.backgrounds.mvp).toMatchObject({
       type: "image",
-      src: "/templates/urban-slate/mvp.png",
+      src: "/templates/urban-slate/mvp.webp",
     });
   });
 

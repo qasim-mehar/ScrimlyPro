@@ -49,18 +49,18 @@ describe("challengers-red standings config (measured 24-slot art)", () => {
   it("points standings at the replaced overall.png, which exists on disk", () => {
     expect(CONFIG.backgrounds.standings).toEqual({
       type: "image",
-      src: "/templates/challengers-red/overall.png",
+      src: "/templates/challengers-red/overall.webp",
     });
-    expect(() => readFileSync("public/templates/challengers-red/overall.png")).not.toThrow();
+    expect(() => readFileSync("design-sources/templates/challengers-red/overall.png")).not.toThrow();
     // Still the mvp.png file for the MVP variant (never mvp.jpeg).
     expect(CONFIG.backgrounds.mvp).toEqual({
       type: "image",
-      src: "/templates/challengers-red/mvp.png",
+      src: "/templates/challengers-red/mvp.webp",
     });
   });
 
   it("ships the 4096×6144 JPEG payload the measurements were taken from", () => {
-    const bytes = readFileSync("public/templates/challengers-red/overall.png");
+    const bytes = readFileSync("design-sources/templates/challengers-red/overall.png");
     expect(bytes[0]).toBe(0xff);
     expect(bytes[1]).toBe(0xd8);
     let pos = 2;
