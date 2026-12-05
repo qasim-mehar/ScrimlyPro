@@ -18,3 +18,8 @@ export const FONTS_EDITORIAL =
  *  is guaranteed present before `document.fonts.ready` resolves on export
  *  (html-to-image captures identical typography). */
 export const BRUSH_FONTS = 'var(--font-brush), "Permanent Marker", "Caveat Brush", cursive';
+
+/** Tall condensed display face for baked-pill match numbers (challengers-red).
+ *  `--font-tall` is declared by next/font/google in the root layout and
+ *  self-hosted, so it is guaranteed present before `document.fonts.ready`. */
+export const TALL_FONTS = 'var(--font-tall), "Anton", "Bebas Neue", Impact, sans-serif';
