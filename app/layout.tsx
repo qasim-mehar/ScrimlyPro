@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Inter, Inter_Tight, Lexend, Permanent_Marker } from "next/font/google";
+import { Anton, Inter, Inter_Tight, Lexend, Permanent_Marker } from "next/font/google";
 
 import { AccountHeader } from "@/components/auth/AccountHeader";
 import "@fontsource/exo-2/500.css";
@@ -43,6 +43,14 @@ const brush = Permanent_Marker({
   display: "swap",
 });
 
+/* Tall condensed display face for match-number badges (challengers-red). */
+const tall = Anton({
+  subsets: ["latin"],
+  weight: "400",
+  variable: "--font-tall",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
   title: "ScrimlyPro",
   description:
@@ -55,7 +63,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body
-        className={`${interTight.variable} ${inter.variable} ${lexend.variable} ${brush.variable}`}
+        className={`${interTight.variable} ${inter.variable} ${lexend.variable} ${brush.variable} ${tall.variable}`}
       >
         <AccountHeader />
         {children}

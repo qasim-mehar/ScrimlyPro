@@ -98,16 +98,17 @@ describe("pmgc-sapphire registration + art fit", () => {
   });
 });
 
-describe("pmgc-sapphire 8+8 row geometry", () => {
-  it("splits 16 teams into exactly two columns of eight rows", () => {
-    expect(splitRowsAt(16, 8)).toEqual([8, 8]);
-    expect(splitRowsAt(19, 8)).toEqual([8, 11]); // overflow beyond the two painted columns
-    expect(st.rowsPerColumn).toBe(8);
-    expect(st.maxRowsLeft).toBe(8);
+describe("pmgc-sapphire 14+14 row geometry", () => {
+  it("fills the left column up to 14 rows before wrapping to the right column", () => {
+    expect(splitRowsAt(16, 14)).toEqual([14, 2]);
+    expect(splitRowsAt(19, 14)).toEqual([14, 5]);
+    expect(splitRowsAt(28, 14)).toEqual([14, 14]);
+    expect(st.rowsPerColumn).toBe(14);
+    expect(st.maxRowsLeft).toBe(14);
     expect(st.fixedRowPitch).toBe(true);
     expect(st.ranksBakedIn).toBe(false); // the art bakes NO rank numerals
     for (const col of st.columns) {
-      expect(col.rowsPerColumn ?? st.rowsPerColumn).toBe(8);
+      expect(col.rowsPerColumn ?? st.rowsPerColumn).toBe(14);
       expect(col.fixedRowPitch ?? st.fixedRowPitch).toBe(true);
       expect(col.ranksBakedIn ?? st.ranksBakedIn).toBe(false);
     }
@@ -196,19 +197,23 @@ describe("pmgc-sapphire two-tone ink + WCAG AA contrast", () => {
   });
 });
 
-describe("pmgc-sapphire standings SSR (16-team measured layout)", () => {
-  it("renders 8 left + 8 right rows with unbaked '#1'..'#16' rank badges", () => {
-    const html = render(16, "AFTER MATCH 3", 3);
-    expect((html.match(/left:116px/g) ?? []).length).toBe(8);
-    expect((html.match(/left:628px/g) ?? []).length).toBe(8);
-    expect((html.match(/left:40px/g) ?? []).length).toBe(8);
-    expect((html.match(/left:548px/g) ?? []).length).toBe(8);
-    for (const rank of ["#1", "#4", "#8", "#9", "#16"]) {
-      expect(html).toContain(`>${rank}<`);
+describe("pmgc-sapphire standings SSR (14+14 measured layout)", () => {
+  it("renders 14 left + 2 right rows for 16 teams and 14 left + 5 right for 19 teams", () => {
+    const html16 = render(16, "AFTER MATCH 3", 3);
+    expect((html16.match(/left:116px/g) ?? []).length).toBe(14);
+    expect((html16.match(/left:628px/g) ?? []).length).toBe(2);
+    expect((html16.match(/left:40px/g) ?? []).length).toBe(14);
+    expect((html16.match(/left:548px/g) ?? []).length).toBe(2);
+    for (const rank of ["#1", "#4", "#14", "#15", "#16"]) {
+      expect(html16).toContain(`>${rank}<`);
     }
-    expect(html).toContain("SAPPHIRE 1");
-    expect(html).toContain("SAPPHIRE 16");
-    expect(html).not.toContain("NaN");
+    expect(html16).toContain("SAPPHIRE 1");
+    expect(html16).toContain("SAPPHIRE 16");
+    expect(html16).not.toContain("NaN");
+
+    const html19 = render(19, "AFTER MATCH 3", 3);
+    expect((html19.match(/left:116px/g) ?? []).length).toBe(14);
+    expect((html19.match(/left:628px/g) ?? []).length).toBe(5);
   });
 
   it("paints ranks 1-3 in #141A29 and ranks 4-16 in white / cyan", () => {

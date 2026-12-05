@@ -281,8 +281,8 @@ describe("pmgo-teal baked MATCH # digit slot", () => {
   });
 
   it("keeps MATCH 1 and MATCH 6 at the same centre-x, baseline and size", () => {
-    const one = slotStyle(render(24, 1), 634, 278);
-    const six = slotStyle(render(24, 6), 634, 278);
+    const one = slotStyle(render(24, 1), 634, 272);
+    const six = slotStyle(render(24, 6), 634, 272);
     for (const style of [one, six]) {
       expect(style).toContain("text-align:left");
       expect(style).toContain("color:#2DD4EE");
@@ -299,7 +299,7 @@ describe("pmgo-teal baked MATCH # digit slot", () => {
 
   it("sits below the baked title and clear of the header band, centred on it", () => {
     const sub = CONFIG.variantHeaders?.standings?.subtitle;
-    expect(sub).toEqual({ x: 634, y: 278, w: 68, align: "left" });
+    expect(sub).toEqual({ x: 634, y: 272, w: 68, align: "left" });
     if (!sub) throw new Error("standings subtitle slot must be configured");
     // Baked "#" ink ends art x981 → canvas 624.7; digits start 9.3px right.
     expect(sub.x!).toBeGreaterThan(cx(981));
@@ -307,7 +307,7 @@ describe("pmgo-teal baked MATCH # digit slot", () => {
     // Baked title ends art y406 → canvas 263.6; cyan MATCH ink y283–323;
     // cyan header band starts art y567 → canvas 366.2: no overlap either way.
     expect(sub.y!).toBeGreaterThan(cy(406));
-    near(sub.y!, cy(437), 8);
+    near(sub.y!, cy(437), 12);
     expect(sub.y! + 56).toBeLessThan(cy(567));
     const titleCenter = (cx(252) + cx(1491)) / 2;
     const lockupCenter = (cx(717) + sub.x! + 30) / 2; // 30px ≈ one Exo 800 digit

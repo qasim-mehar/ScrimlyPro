@@ -167,7 +167,7 @@ describe("ewc-yellow standings config (measured 24-slot art)", () => {
     const header = CONFIG.variantHeaders?.standings;
     expect(header?.subtitle).toEqual({ x: 1028, y: 228, w: 50, align: "left" });
     near(header!.subtitle!.x!, 3898);
-    expect(header?.subtitleColor).toBe("#2B0F00");
+    expect(header?.subtitleColor).toBe("#FFFFFF");
   });
 
   it("uses the Spanish Orange primary ink with the measured palette and bold broadcast type", () => {
@@ -258,7 +258,7 @@ describe("ewc-yellow standings render (SSR)", () => {
     expect(html).toContain("left:140px");
     expect(html).toContain("top:130px");
     expect(html).toContain("left:1028px");
-    expect(html).toContain("color:#2B0F00");
+    expect(html).toContain("color:#FFFFFF");
     expect(html).toContain(">6<");
     expect(html).not.toContain("FINAL RESULTS");
   });

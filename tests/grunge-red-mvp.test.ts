@@ -25,13 +25,13 @@ const ART_H = 5608;
 const MEASURED_BAR_TOPS = [897, 1795, 2636, 3477, 4374];
 const MEASURED_BAR_BOTTOMS = [1682, 2524, 3421, 4262, 5107];
 
-/** Canvas-space bars from the calibration brief (fraction of 1620). */
+/** Canvas-space bars for the full-height 1620px uniform cover fit (fraction of 1620). */
 const BRIEF_FRACTIONS: Array<[number, number]> = [
-  [0.136, 0.268],
-  [0.28, 0.412],
-  [0.423, 0.555],
-  [0.567, 0.699],
-  [0.71, 0.843],
+  [0.155, 0.305],
+  [0.31, 0.455],
+  [0.465, 0.615],
+  [0.618, 0.765],
+  [0.775, 0.915],
 ];
 
 function entries(count = 5): MvpDisplayEntry[] {
@@ -110,7 +110,7 @@ describe("grunge-red — measured geometry", () => {
     const scaleY = Number(style.height) / ART_H;
     expect(scaleX).toBeCloseTo(scaleY, 6); // zero distortion
     expect(style.left).toBeLessThan(0); // portrait art is wider than the 2:3 canvas
-    expect(style.top).toBeLessThan(0);
+    expect(style.top).toBe(0); // full 1620 height — zero bottom letterbox gap
     expect(style.objectFit).toBe("fill"); // pre-scaled uniformly, never stretched
   });
 

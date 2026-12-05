@@ -317,8 +317,8 @@ describe("pmgo-brazil-green MATCH {n} badge digits", () => {
     expect(CONFIG.subtitleBakedIn?.standings).toBe(true);
     expect(hideScrimNameFor(CONFIG, "standings")).toBe(true);
     const header = CONFIG.header;
-    expect(header.subtitleFont.startsWith("900 36px ")).toBe(true);
-    expect(header.subtitleFont).toContain('"Exo 2"');
+    expect(header.subtitleFont.startsWith("400 36px ")).toBe(true);
+    expect(header.subtitleFont).toContain('"Anton"');
     expect(header.subtitleColor).toBe("#000000");
     expect(header.subtitleTextTransform).toBe("uppercase");
     const slot = header.subtitle;

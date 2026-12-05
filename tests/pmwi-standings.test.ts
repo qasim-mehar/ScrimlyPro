@@ -232,7 +232,7 @@ describe("pmwi-violet measured 12/12 bar geometry", () => {
     const sub = header?.subtitle;
     const organizer = header?.organizer;
     expect(sub).toEqual({ x: 534, y: 382, w: 64, align: "left" });
-    expect(header?.subtitleFont).toContain("800 56px");
+    expect(header?.subtitleFont).toContain("400 56px");
     // "MATCH #" white ink ends at art x456 → canvas 523.4; digits start after it.
     expect(sub!.x!).toBeGreaterThan(cx(456));
     expect(sub!.x!).toBeLessThan(cx(456) + 14);
