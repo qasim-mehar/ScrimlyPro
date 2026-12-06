@@ -2,9 +2,15 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { AESTHETICS, defaultAestheticId } from "@/lib/graphics";
+import {
+  AESTHETICS,
+  defaultAestheticId,
+  labelsBakedInFor,
+  subtitleBakedInFor,
+} from "@/lib/graphics";
 import {
   ART_MAX_WIDTH,
+  artNeedsLocalCheck,
   artOutputHeight,
   artOutputWidth,
 } from "@/lib/graphics/art-quality";
@@ -108,7 +114,29 @@ const LOSSLESS_WEBP_SERVED = new Set([
   "/templates/pmgc-league-blue/overall.webp",
   "/templates/pmpl-sea-purple/standings.webp",
   "/templates/pmwc-orange/standings.webp",
+  // pmrc-lime: lossy damage passes (40.05 dB) but p99.9 = 35 breaches
+  // the local check, so the smallest passing candidate is lossless.
+  "/templates/pmrc-lime/overall.webp",
 ]);
+
+/** Baked-in labels per config semantics (mirrors labelsBakedInFor + ranks/subtitle). */
+function bakedFor(
+  config: (typeof AESTHETICS)[keyof typeof AESTHETICS],
+  variant: GraphicVariant,
+): boolean {
+  if (labelsBakedInFor(config, variant)) return true;
+  if (subtitleBakedInFor(config, variant)) return true;
+  if (
+    variant === "standings" &&
+    (config.standings.ranksBakedIn === true ||
+      config.standings.columns.some((c) => c.ranksBakedIn === true))
+  ) {
+    return true;
+  }
+  if (variant === "announcement" && config.announcement.subtitleBakedIn === true) return true;
+  if (variant === "mvp" && config.mvp.subtitleBakedIn === true) return true;
+  return false;
+}
 
 /** The single moved master for a served src (same stem, non-WebP extension). */
 function masterPath(id: string, src: string): string {
@@ -195,6 +223,45 @@ describe("A2 served template art", () => {
       // there the served file IS at the master's public path by design.
       if (join("public", src) === join("public/templates", id, masterFile)) continue;
       expect(existsSync(join("public/templates", id, masterFile)), `${id}/${masterFile}`).toBe(false);
+    }
+  });
+
+  it("manifest records exactly the served set, with config-derived local-check flags", () => {
+    const manifest = JSON.parse(
+      readFileSync("scripts/optimize-template-art-manifest.json", "utf8"),
+    ) as {
+      version: number;
+      files: { src: string; path: string; mode: string; bytes: number; localCheck: boolean }[];
+    };
+    expect(manifest.version).toBe(1);
+    expect(manifest.files.length).toBe(CASES.length);
+    // Deterministic ordering (idempotent rewrites are byte-stable).
+    expect(manifest.files.map((f) => f.path)).toEqual(
+      manifest.files.map((f) => f.path).slice().sort(),
+    );
+    const byPath = new Map(manifest.files.map((f) => [f.path, f]));
+    for (const { id, variant, src } of CASES) {
+      const entry = byPath.get(`public${src}`);
+      expect(entry, src).toBeDefined();
+      expect(entry!.src).toBe(src);
+      expect(entry!.bytes).toBe(statSync(join("public", src)).size);
+      const master = sniffSize(readFileSync(masterPath(id, src)));
+      const expectedLocal = artNeedsLocalCheck(
+        master.w,
+        bakedFor(AESTHETICS[id as keyof typeof AESTHETICS], variant),
+      );
+      expect(entry!.localCheck, src).toBe(expectedLocal);
+      if (COPIED_ORIGINALS.has(src)) {
+        expect(entry!.mode, src).toBe("copy-original");
+      } else if (LOSSLESS_WEBP_SERVED.has(src)) {
+        expect(entry!.mode, src).toBe("lossless");
+      } else {
+        expect(entry!.mode, src).toMatch(/^(webq(90|95|98)|jpegq(90|95|98))$/);
+      }
+    }
+    // No manifest entry points outside the served public art tree.
+    for (const f of manifest.files) {
+      expect(f.path.startsWith("public/templates/"), f.path).toBe(true);
     }
   });
 

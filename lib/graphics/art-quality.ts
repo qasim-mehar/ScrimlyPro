@@ -26,6 +26,30 @@ export const ART_DEFAULT_WEBP_QUALITY = 90;
 /** Minimum acceptable ENCODER-DAMAGE PSNR (dB) at the compare width. */
 export const ART_MIN_PSNR_DB = 40;
 
+/**
+ * Stricter local check (A2 follow-up, owner-requested): for art that is
+ * at most compare-width natively OR carries baked-in labels, a passing
+ * candidate must ALSO keep the 99.9th-percentile absolute per-channel
+ * error (0-255, at the compare width vs the decoded lossless reference)
+ * at or below this bound — so a pass cannot be decided by flat-colour
+ * image averages while baked glyphs ring. PROPOSAL, from the measured
+ * distribution over the catalog: chosen-rung p99.9 values run 8-31
+ * (grain floor; quality rungs barely move them), with pmrc-lime the
+ * outlier at 34-35 on every lossy rung (q90/q95/q98). 32 therefore
+ * flips exactly that marginal file to lossless and leaves the rest of
+ * the catalog's picks unchanged. The 40 dB PSNR floor itself is unchanged.
+ */
+export const ART_LOCAL_P999_MAX = 32;
+
+/**
+ * Whether the stricter local check applies to one art file: native
+ * width at most the compare width (no downscale headroom — encode
+ * error lands at export scale), or baked-in labels in the art.
+ */
+export function artNeedsLocalCheck(nativeWidth: number, bakedLabels: boolean): boolean {
+  return nativeWidth <= ART_COMPARE_WIDTH || bakedLabels;
+}
+
 export type ArtQualityOption =
   | { kind: "lossy"; quality: number }
   | { kind: "lossless" };
@@ -58,6 +82,8 @@ export type ArtCandidateAttempt = {
   bytes: number;
   /** Encoder-damage PSNR vs the lossless served-size output (dB). */
   damageDb: number;
+  /** 99.9th-percentile absolute per-channel error vs the same reference (0-255). */
+  p999: number;
 };
 
 /** True when a damage measurement clears the floor. Infinity (identical) passes. */
@@ -67,21 +93,101 @@ export function isAcceptableDamage(damageDb: number): boolean {
 
 /**
  * The smallest passing candidate: fewest bytes among attempts whose
- * encoder damage clears the floor; ties keep the earlier attempt (the
- * optimizer evaluates cheaper rungs first). Null when nothing passes —
- * only possible when the caller excludes lossless (damage zero by
- * construction) from the pool. The caller serves master bytes as-is
- * when the smallest passing candidate is not smaller (owner D1 rule).
+ * encoder damage clears the floor — and, when `localCheck` applies,
+ * whose p99.9 error also clears ART_LOCAL_P999_MAX. Ties keep the
+ * earlier attempt (the optimizer evaluates cheaper rungs first). Null
+ * when nothing passes — only possible when the caller excludes
+ * lossless (damage zero, p99.9 zero, by construction) from the pool.
+ * The caller serves master bytes as-is when the smallest passing
+ * candidate is not smaller (owner D1 rule).
  */
 export function pickSmallestPassing<T extends ArtCandidateAttempt>(
   attempts: readonly T[],
+  opts?: { localCheck?: boolean },
 ): T | null {
   let best: T | null = null;
   for (const attempt of attempts) {
     if (!isAcceptableDamage(attempt.damageDb)) continue;
+    // Fail closed: a missing/non-finite p999 never clears the local check.
+    if (opts?.localCheck && !(attempt.p999 <= ART_LOCAL_P999_MAX)) continue;
     if (best === null || attempt.bytes < best.bytes) best = attempt;
   }
   return best;
+}
+
+/**
+ * Damage metrics between two RGBA raw buffers of identical shape:
+ * PSNR over RGB channels, the p99.9 absolute per-channel error, and the
+ * max absolute error. Identical buffers give { damageDb: Infinity,
+ * p999: 0, max: 0 }. Throws on length mismatch (programmer error).
+ * Percentile definition: smallest value whose cumulative count exceeds
+ * floor(0.999 * count) — one sample stricter than nearest-rank.
+ */
+export function damageMetrics(
+  reference: readonly number[],
+  candidate: readonly number[],
+): { damageDb: number; p999: number; max: number } {
+  if (reference.length !== candidate.length) {
+    throw new Error(
+      `damageMetrics: buffer length mismatch (${reference.length} vs ${candidate.length})`,
+    );
+  }
+  let mse = 0;
+  let count = 0;
+  let max = 0;
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < reference.length; i += 4) {
+    for (let channel = 0; channel < 3; channel += 1) {
+      const delta = Math.abs(reference[i + channel] - candidate[i + channel]);
+      hist[delta] += 1;
+      if (delta > max) max = delta;
+      mse += delta * delta;
+      count += 1;
+    }
+  }
+  mse /= count;
+  const depth = Math.floor(0.999 * count);
+  let acc = 0;
+  let p999 = 255;
+  for (let v = 0; v < 256; v++) {
+    acc += hist[v];
+    if (acc > depth) {
+      p999 = v;
+      break;
+    }
+  }
+  return {
+    damageDb: mse === 0 ? Number.POSITIVE_INFINITY : 10 * Math.log10((255 * 255) / mse),
+    p999,
+    max,
+  };
+}
+
+/**
+ * Manifest cleanup plan (pure): files the previous optimizer run
+ * recorded as served (`previousFiles`, repo-relative public paths) that
+ * are no longer served now. Only ever paths under public/templates/
+ * with no traversal segments — anything else in a hand-edited or
+ * corrupt manifest is refused, never guessed at or deleted.
+ */
+export function planManifestDeletions(
+  previousFiles: readonly string[],
+  currentFiles: readonly string[],
+): string[] {
+  const current = new Set(currentFiles);
+  // File-shaped served paths only: public/templates/<skin>/<file>.<ext>.
+  // Directory-shaped or extensionless entries (hand-corrupted manifest)
+  // are refused here so cleanup can never rm a directory tree.
+  const servedFile = /^public\/templates\/[^/]+\/[^/]+\.[^/]+$/;
+  return previousFiles
+    .filter(
+      (file) =>
+        typeof file === "string" &&
+        servedFile.test(file) &&
+        !file.split("/").includes("..") &&
+        !current.has(file),
+    )
+    .sort();
 }
 
 /** Served-art pixel width for a master of `nativeWidth`: capped, never upscales. */
