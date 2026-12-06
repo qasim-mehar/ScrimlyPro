@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { WHATSAPP_URL } from "@/lib/contact";
 import {
@@ -14,6 +14,10 @@ import {
 /** Shared across previews on the same page: hovering one chip warms the art
  *  for every other preview that offers the same skin. */
 const prefetchedSrcs = new Set<string>();
+
+// A passing hover (skimming across the chip row) is not intent: hold the
+// hover prefetch until the pointer has dwelled on a chip this long.
+const HOVER_PREFETCH_DWELL_MS = 200;
 
 /** Shared aesthetic switch for every graphic preview. Only templates with real
  *  art for the given variant are offered — gradient fallbacks are never a
@@ -38,9 +42,12 @@ export function AestheticChips({
   const locked = new Set(lockedIds ?? []);
   // Transient upgrade hint (cleared on any successful interaction).
   const [hintShown, setHintShown] = useState(false);
+  const pendingPrefetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Hover/focus is a strong intent signal: warm the art cache before the click
   // so switching aesthetics usually has nothing left to download.
+  // `prefetchedSrcs.add()` stays in here (fire time) — never at schedule
+  // time — so a cancelled hover can be re-hovered later.
   function prefetch(id: AestheticId): void {
     if (id === activeId) return;
     const background = AESTHETICS[id]?.backgrounds[variant];
@@ -50,6 +57,36 @@ export function AestheticChips({
     const image = new Image();
     image.src = background.src;
   }
+
+  function cancelPendingPrefetch(): void {
+    if (pendingPrefetchTimer.current !== null) {
+      clearTimeout(pendingPrefetchTimer.current);
+      pendingPrefetchTimer.current = null;
+    }
+  }
+
+  function scheduleHoverPrefetch(id: AestheticId): void {
+    cancelPendingPrefetch();
+    pendingPrefetchTimer.current = setTimeout(() => {
+      pendingPrefetchTimer.current = null;
+      prefetch(id);
+    }, HOVER_PREFETCH_DWELL_MS);
+  }
+
+  function prefetchOnFocus(id: AestheticId): void {
+    cancelPendingPrefetch();
+    prefetch(id);
+  }
+
+  // A pending dwell must not fire (or leak) after the chips unmount.
+  useEffect(() => {
+    return () => {
+      if (pendingPrefetchTimer.current !== null) {
+        clearTimeout(pendingPrefetchTimer.current);
+        pendingPrefetchTimer.current = null;
+      }
+    };
+  }, []);
 
   return (
     <div
@@ -68,10 +105,12 @@ export function AestheticChips({
               aria-disabled="true"
               aria-label={`${AESTHETICS[id]!.name} — Pro aesthetic`}
               onClick={() => {
+                cancelPendingPrefetch();
                 // Never selects: the hint IS the outcome (R8 — no dead end).
                 setHintShown(true);
               }}
-              onMouseEnter={() => prefetch(id)}
+              onMouseEnter={() => scheduleHoverPrefetch(id)}
+              onMouseLeave={() => cancelPendingPrefetch()}
               className={clsx(
                 "flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold opacity-45",
                 active
@@ -95,11 +134,13 @@ export function AestheticChips({
             key={id}
             type="button"
             onClick={() => {
+              cancelPendingPrefetch();
               setHintShown(false);
               onSelect(id);
             }}
-            onMouseEnter={() => prefetch(id)}
-            onFocus={() => prefetch(id)}
+            onMouseEnter={() => scheduleHoverPrefetch(id)}
+            onMouseLeave={() => cancelPendingPrefetch()}
+            onFocus={() => prefetchOnFocus(id)}
             aria-pressed={active}
             className={clsx(
               "min-h-9 rounded-full px-3.5 text-xs font-semibold transition-colors",
