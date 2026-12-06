@@ -22,6 +22,18 @@ const FONT_STACK = '"Exo 2", "Rajdhani", "Noto Sans Symbols 2", sans-serif';
 const WATERMARK_SLOT: Slot = { x: 730, y: 1570, w: 280, align: "right" };
 const WATERMARK_FONT = `600 26px ${FONT_STACK}`;
 
+// Module-level settled art (precedent: prefetchedSrcs in AestheticChips):
+// previews unmount when the session tab switches away, so per-instance
+// state alone would re-flash the skeleton on return. Mutated only from
+// load/error handlers and the commit-phase ref callback — never during
+// render — so SSR renders cannot leak into it.
+const SETTLED_SRCS = new Set<string>();
+
+// How long preview art may load before the canvas offers a retry instead of
+// shimmering indefinitely. Timing out never settles: `loading` stays true
+// (and Download stays disabled) until the art actually arrives or errors.
+const PREVIEW_LOAD_TIMEOUT_MS = 20_000;
+
 function DecorShapeView({ shape }: { shape: DecorShape }) {
   const style: CSSProperties = {
     position: "absolute",
@@ -55,18 +67,43 @@ export function GraphicCanvas({ config, variant, stageRef, onLoadingChange, chil
   // Settled srcs stay settled: switching back to a skin already seen must not
   // re-flash the skeleton. A failed art is settled too, so no infinite shimmer.
   const [settledSrcs, setSettledSrcs] = useState<Set<string>>(
-    () => new Set<string>(),
+    () => new Set(SETTLED_SRCS),
   );
+  // The src whose preview load timed out (Retry target), keyed by src so a
+  // stale timeout can never flash Retry for a different skin.
+  const [timedOutSrc, setTimedOutSrc] = useState<string | null>(null);
+  // Bumped on each Retry so the img remounts (fresh fetch) and the timer
+  // re-arms; repeated timeouts re-show Retry.
+  const [retryNonce, setRetryNonce] = useState(0);
   function settle(src: string): void {
+    SETTLED_SRCS.add(src);
     setSettledSrcs((prev) =>
       prev.has(src) ? prev : new Set(prev).add(src),
     );
   }
   const loading = imageSrc !== null && !settledSrcs.has(imageSrc);
+  const timedOut = loading && timedOutSrc === imageSrc;
 
   useEffect(() => {
     onLoadingChange?.(loading);
   }, [loading, onLoadingChange]);
+
+  // Arm the preview-load timeout while art for the current src is pending.
+  // Cleanup (on settle, src change, retry, unmount) clears the timer; the
+  // callback deliberately does NOT settle — loading stays true.
+  useEffect(() => {
+    if (!loading || imageSrc === null) return;
+    const src = imageSrc;
+    const timer = setTimeout(() => {
+      setTimedOutSrc(src);
+    }, PREVIEW_LOAD_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [loading, imageSrc, retryNonce]);
+
+  function handleRetry(): void {
+    setTimedOutSrc(null);
+    setRetryNonce((nonce) => nonce + 1);
+  }
 
   // P7: only the announcement variant honors watermarkYOffset (pmpl-light's
   // footer strip); standings/mvp keep the brand-law y exactly.
@@ -116,9 +153,10 @@ export function GraphicCanvas({ config, variant, stageRef, onLoadingChange, chil
           ) : (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              key={background.src}
+              key={`${background.src}#${retryNonce}`}
               src={background.src}
               alt=""
+              decoding="async"
               style={imageFitStyle(background)}
               // A cached image can finish before React attaches onLoad —
               // `complete` in the commit-phase ref closes that gap.
@@ -145,9 +183,54 @@ export function GraphicCanvas({ config, variant, stageRef, onLoadingChange, chil
         </div>
       </div>
       <GraphicLoadingOverlay loading={loading} />
+      {/* Retry lives outside stageRef (export must never capture it) and
+          outside the aria-hidden overlay (it must stay focusable). */}
+      {timedOut ? (
+        <div
+          style={{
+            position: "absolute",
+            left: "50%",
+            bottom: "8%",
+            transform: "translateX(-50%)",
+            zIndex: 3,
+            pointerEvents: "auto",
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            color: "#fff",
+            fontFamily: FONT_STACK,
+            fontSize: 14,
+          }}
+        >
+          <span>Still loading…</span>
+          <button
+            type="button"
+            onClick={handleRetry}
+            style={{
+              pointerEvents: "auto",
+              minHeight: 36,
+              padding: "0 16px",
+              borderRadius: 999,
+              border: "none",
+              background: "#fff",
+              color: "#0b0d12",
+              fontFamily: FONT_STACK,
+              fontSize: 14,
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
       {/* Live region stays mounted so assistive tech reliably announces it. */}
       <span className="sr-only" role="status">
-        {loading ? "Loading graphic background…" : ""}
+        {timedOut
+          ? "Still loading… graphic background is taking longer than expected."
+          : loading
+            ? "Loading graphic background…"
+            : ""}
       </span>
     </div>
   );
