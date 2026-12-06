@@ -232,7 +232,7 @@ describe("pmpl-light art table-zone contrast (measured from the PNG, ≥ 4.5:1)"
   const ZONE = { x: 60, y: 380, w: 960, h: 1080 };
 
   it("palette.text vs the art's mean table-zone luminance ≥ 4.5", () => {
-    const { w: artW, px } = decodePngToRgb("public/templates/pmpl-light/overall.png");
+    const { w: artW, px } = decodePngToRgb("design-sources/templates/pmpl-light/overall.png");
     const scale = artW / 1080;
     const zoneLum = averageLuminance(px, artW, {
       x: Math.round(ZONE.x * scale),
@@ -509,7 +509,7 @@ describe("P6 recorded zone luminances → contrast thresholds", () => {
 
 describe("pmpl-light announcement art contrast (live PNG decode)", () => {
   it("text vs panel interior, muted slots ≥ 4.5; accent slot ≥ 3; title on strip ≥ 4.5", () => {
-    const { w: artW, px } = decodePngToRgb("public/templates/pmpl-light/announcement.png");
+    const { w: artW, px } = decodePngToRgb("design-sources/templates/pmpl-light/announcement.png");
     const scale = artW / 1080;
     // canvas(160,500,760,900) → the white panel interior rows render on
     const interior = averageLuminance(px, artW, {
@@ -634,7 +634,7 @@ describe("pmsl-cobalt standings contrast (live PNG decode)", () => {
   /** The art is a true 1686×2528 PNG fitted by width (S = artW/1080) with a
    *  0.32px centred letterbox — the exact mapping used by `imageFitStyle`. */
   const zones = () => {
-    const { w: artW, h: artH, px } = decodePngToRgb("public/templates/pmsl-cobalt/overall.png");
+    const { w: artW, h: artH, px } = decodePngToRgb("design-sources/templates/pmsl-cobalt/overall.png");
     const S = artW / 1080;
     const TOP = (1620 - artH / S) / 2;
     const zone = (x0: number, y0: number, x1: number, y1: number) =>
@@ -698,7 +698,7 @@ describe("varsity-orange announcement art contrast (live PNG decode)", () => {
     // The art is a TRUE 2048×3072 PNG (exact 2:3) → width-fit to 1080 with no
     // crop. Sample the clean card between the two dashed pipes: canvas
     // x300..1000, y480..1246 (the 12 baked row dashes).
-    const { w: artW, px } = decodePngToRgb("public/templates/varsity-orange/announcement.png");
+    const { w: artW, px } = decodePngToRgb("design-sources/templates/varsity-orange/announcement.png");
     const scale = artW / 1080;
     const cardLum = averageLuminance(px, artW, {
       x: Math.round(300 * scale),

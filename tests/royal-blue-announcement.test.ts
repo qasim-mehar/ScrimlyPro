@@ -17,7 +17,7 @@ import {
 } from "@/lib/graphics";
 import type { TeamRow } from "@/lib/scoring";
 
-const ASSET = resolve(process.cwd(), "public/templates/royal-blue/announcement.png");
+const ASSET = resolve(process.cwd(), "design-sources/templates/royal-blue/announcement.png");
 const SAFE_TOP = 425;
 const SAFE_BOTTOM = 1145;
 const GOLD = "#FFB81C";
@@ -89,7 +89,7 @@ describe("royal-blue registration + header suppression", () => {
     expect(AESTHETIC_IDS).toContain("royal-blue");
     expect(t.backgrounds.announcement).toEqual({
       type: "image",
-      src: "/templates/royal-blue/announcement.png",
+      src: "/templates/royal-blue/announcement.webp",
     });
   });
 

@@ -69,8 +69,8 @@ describe("pmgc-sapphire registration + art fit", () => {
     const bg = CONFIG.backgrounds.standings;
     expect(bg.type).toBe("image");
     if (bg.type !== "image") throw new Error("standings background must be art");
-    expect(bg.src).toBe("/templates/pmgc-sapphire/overall.png");
-    const bytes = readFileSync("public/templates/pmgc-sapphire/overall.png");
+    expect(bg.src).toBe("/templates/pmgc-sapphire/overall.webp");
+    const bytes = readFileSync("design-sources/templates/pmgc-sapphire/overall.png");
     expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
     expect(bytes.readUInt32BE(16)).toBe(1536);
     expect(bytes.readUInt32BE(20)).toBe(2730);

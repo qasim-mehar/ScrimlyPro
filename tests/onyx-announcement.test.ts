@@ -18,7 +18,7 @@ import {
 } from "@/lib/graphics";
 import type { TeamRow } from "@/lib/scoring";
 
-const ASSET = resolve(process.cwd(), "public/templates/onyx-green/announcement.png");
+const ASSET = resolve(process.cwd(), "design-sources/templates/onyx-green/announcement.png");
 const DARK_FIELD = "#0B140C";
 const NEON = "#66FF1A";
 const WHITE = "#FFFFFF";
@@ -106,11 +106,11 @@ describe("onyx-green registration + header suppression", () => {
     expect(AESTHETIC_IDS).toContain("onyx-green");
     expect(T.backgrounds.standings).toEqual({
       type: "image",
-      src: "/templates/onyx-green/overall.png",
+      src: "/templates/onyx-green/overall.webp",
     });
     expect(T.backgrounds.announcement).toEqual({
       type: "image",
-      src: "/templates/onyx-green/announcement.png",
+      src: "/templates/onyx-green/announcement.webp",
     });
   });
 

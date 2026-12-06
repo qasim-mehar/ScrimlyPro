@@ -67,9 +67,9 @@ describe("esports-clash — registration + baked header suppression", () => {
     expect(config.id).toBe("esports-clash");
     expect(config.backgrounds.mvp).toMatchObject({
       type: "image",
-      src: "/templates/esports-clash/mvp.png",
+      src: "/templates/esports-clash/mvp.webp",
     });
-    expect(() => readFileSync("public/templates/esports-clash/mvp.png")).not.toThrow();
+    expect(() => readFileSync("design-sources/templates/esports-clash/mvp.png")).not.toThrow();
   });
 
   it("suppresses every code-drawn mvp header slot (the art bakes 'TOP MVP LIST')", () => {

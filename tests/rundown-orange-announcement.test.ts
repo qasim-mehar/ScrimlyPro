@@ -15,7 +15,7 @@ import { announcementRows } from "@/lib/graphics/announcement";
 import { announcementSlotLabels } from "@/lib/sessions/slots";
 
 const ID = "rundown-orange" as const;
-const ART = "public/templates/rundown-orange/announcement.png";
+const ART = "design-sources/templates/rundown-orange/announcement.png";
 
 /**
  * Exact canvas Y centres of the 29 baked white divider lines, measured from
@@ -95,7 +95,7 @@ describe("rundown-orange — registration & baked header suppression", () => {
   it("uses the baked announcement art with warm gradient fallbacks", () => {
     expect(config.backgrounds.announcement).toEqual({
       type: "image",
-      src: "/templates/rundown-orange/announcement.png",
+      src: "/templates/rundown-orange/announcement.webp",
     });
     for (const variant of ["standings", "mvp"] as const) {
       expect(config.backgrounds[variant].type).toBe("gradient");

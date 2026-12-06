@@ -20,7 +20,7 @@ import { VALID_TEMPLATE_IDS } from "@/lib/sessions/input";
 import type { TeamRow } from "@/lib/scoring";
 
 const ID = "varsity-orange";
-const ASSET = resolve(process.cwd(), "public/templates/varsity-orange/announcement.png");
+const ASSET = resolve(process.cwd(), "design-sources/templates/varsity-orange/announcement.png");
 const REF = resolve(process.cwd(), "public/templates/varsity-orange/refrence-image/announcement-ref.png");
 const CHARCOAL = "#111111"; // team names on the cream art
 const ORANGE = "#E85319"; // slot numerals on the cream art
@@ -103,7 +103,7 @@ describe("varsity-orange registration + assets", () => {
     expect(art.w / art.h).toBeCloseTo(2 / 3, 6); // R9: exactly 2:3, no crop
     expect(getTemplate(ID).backgrounds.announcement).toEqual({
       type: "image",
-      src: "/templates/varsity-orange/announcement.png",
+      src: "/templates/varsity-orange/announcement.webp",
     });
     expect(existsSync(REF)).toBe(true);
     expect(readFileSync(REF).length).toBeGreaterThan(0);

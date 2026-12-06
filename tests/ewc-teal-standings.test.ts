@@ -82,8 +82,8 @@ describe("ewc-teal registration + art fit", () => {
     const bg = CONFIG.backgrounds.standings;
     expect(bg.type).toBe("image");
     if (bg.type !== "image") throw new Error("standings background must be art");
-    expect(bg.src).toBe("/templates/ewc-teal/overall.png");
-    const bytes = readFileSync("public/templates/ewc-teal/overall.png");
+    expect(bg.src).toBe("/templates/ewc-teal/overall.webp");
+    const bytes = readFileSync("design-sources/templates/ewc-teal/overall.png");
     expect(bytes.subarray(0, 4)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     expect(bytes.readUInt32BE(16)).toBe(ART_W);
     expect(bytes.readUInt32BE(20)).toBe(ART_H);
