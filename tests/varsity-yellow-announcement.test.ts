@@ -18,7 +18,7 @@ import {
 } from "@/lib/graphics";
 import type { TeamRow } from "@/lib/scoring";
 
-const ASSET = resolve(process.cwd(), "public/templates/varsity-yellow/announcement.png");
+const ASSET = resolve(process.cwd(), "design-sources/templates/varsity-yellow/announcement.png");
 const INK = "#074725";
 const WHITE = "#FFFFFF";
 
@@ -73,7 +73,7 @@ describe("varsity-yellow registration + baked header suppression", () => {
     expect(AESTHETIC_IDS).toContain("varsity-yellow");
     expect(t.backgrounds.announcement).toEqual({
       type: "image",
-      src: "/templates/varsity-yellow/announcement.png",
+      src: "/templates/varsity-yellow/announcement.webp",
     });
     expect(t.announcement.singleColumn).toBe(true);
     expect(t.announcement.fixedRowPitch).toBe(true);

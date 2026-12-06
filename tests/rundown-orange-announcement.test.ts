@@ -15,7 +15,7 @@ import { announcementRows } from "@/lib/graphics/announcement";
 import { announcementSlotLabels } from "@/lib/sessions/slots";
 
 const ID = "rundown-orange" as const;
-const ART = "public/templates/rundown-orange/announcement.png";
+const ART = "design-sources/templates/rundown-orange/announcement.png";
 
 /**
  * Exact canvas Y centres of the 29 baked white divider lines, measured from

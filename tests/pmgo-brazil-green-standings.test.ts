@@ -191,8 +191,8 @@ describe("pmgo-brazil-green registration + real art", () => {
     const bg = CONFIG.backgrounds.standings;
     expect(bg.type).toBe("image");
     if (bg.type !== "image") throw new Error("standings background must be art");
-    expect(bg.src).toBe("/templates/pmgo-brazil-green/overall.png");
-    const bytes = readFileSync("public/templates/pmgo-brazil-green/overall.png");
+    expect(bg.src).toBe("/templates/pmgo-brazil-green/overall.webp");
+    const bytes = readFileSync("design-sources/templates/pmgo-brazil-green/overall.png");
     expect(bytes.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
     expect({ w: bytes.readUInt32BE(16), h: bytes.readUInt32BE(20) }).toEqual(ART);
   });
@@ -408,7 +408,7 @@ describe("pmgo-brazil-green SSR at 4 / 16 / 24 teams", () => {
 });
 
 describe("pmgo-brazil-green measured contrast", () => {
-  const { w: artW, px } = decodePng("public/templates/pmgo-brazil-green/overall.png");
+  const { w: artW, px } = decodePng("design-sources/templates/pmgo-brazil-green/overall.png");
 
   it("reads #0B0F1A ≥ 7:1 on the white row and the lime rank-1 badge", () => {
     const zone = (x: number, y: number, width: number, height: number) =>

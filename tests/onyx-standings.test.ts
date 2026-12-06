@@ -54,13 +54,13 @@ describe("onyx-green standings config (measured 24-slot Pro League art)", () => 
   it("points standings at the delivered overall.png, which exists on disk", () => {
     expect(CONFIG.backgrounds.standings).toEqual({
       type: "image",
-      src: "/templates/onyx-green/overall.png",
+      src: "/templates/onyx-green/overall.webp",
     });
-    expect(() => readFileSync("public/templates/onyx-green/overall.png")).not.toThrow();
+    expect(() => readFileSync("design-sources/templates/onyx-green/overall.png")).not.toThrow();
   });
 
   it("ships the 4096×6144 JPEG payload the measurements were taken from", () => {
-    const bytes = readFileSync("public/templates/onyx-green/overall.png");
+    const bytes = readFileSync("design-sources/templates/onyx-green/overall.png");
     expect(bytes[0]).toBe(0xff); // JPEG SOI, not PNG magic
     expect(bytes[1]).toBe(0xd8);
     let pos = 2;

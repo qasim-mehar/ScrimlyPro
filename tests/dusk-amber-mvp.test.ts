@@ -91,7 +91,7 @@ function imageSize(bytes: Buffer): { w: number; h: number } {
 
 describe("dusk-amber — asset integrity", () => {
   it("ships the delivered art with exact magic bytes and pinned dimensions", () => {
-    const bytes = readFileSync("public/templates/dusk-amber/mvp.png");
+    const bytes = readFileSync("design-sources/templates/dusk-amber/mvp.png");
     expect(bytes.length).toBeGreaterThan(1_000_000);
     // ff d8 ff e0 = JPEG SOI + JFIF APP0 (NOT a true PNG, despite the name).
     expect([...bytes.subarray(0, 4)]).toEqual([0xff, 0xd8, 0xff, 0xe0]);

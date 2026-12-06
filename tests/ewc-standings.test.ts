@@ -49,11 +49,11 @@ describe("ewc-yellow standings config (measured 24-slot art)", () => {
       type: "image",
       src: "/templates/ewc-yellow/overall.png",
     });
-    expect(() => readFileSync("public/templates/ewc-yellow/overall.png")).not.toThrow();
+    expect(() => readFileSync("design-sources/templates/ewc-yellow/overall.png")).not.toThrow();
   });
 
   it("ships the 4096×6144 JPEG payload the measurements were taken from", () => {
-    const bytes = readFileSync("public/templates/ewc-yellow/overall.png");
+    const bytes = readFileSync("design-sources/templates/ewc-yellow/overall.png");
     expect(bytes[0]).toBe(0xff);
     expect(bytes[1]).toBe(0xd8);
     let pos = 2;

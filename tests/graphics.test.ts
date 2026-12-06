@@ -269,16 +269,17 @@ describe("pmpl-light config", () => {
   it("points standings at the real art file, which exists on disk", () => {
     expect(config.backgrounds.standings).toEqual({
       type: "image",
-      src: "/templates/pmpl-light/overall.png",
+      src: "/templates/pmpl-light/overall.webp",
     });
-    // Public-dir file backing the src above — a missing file fails the build,
-    // not the organizer's export.
-    expect(() => readFileSync("public/templates/pmpl-light/overall.png")).not.toThrow();
+    // Master file (design-sources) measured for the geometry below — a
+    // missing file fails the build, not the organizer's export. Served-WebP
+    // existence is pinned in tests/graphics-art-assets.test.ts.
+    expect(() => readFileSync("design-sources/templates/pmpl-light/overall.png")).not.toThrow();
   });
 
   it("ships art within ratio tolerance and at canvas resolution (IHDR header)", () => {
     // Amended P5 gate (user-accepted 2132×3200): |w/h − 2/3| ≤ 0.01, width ≥ 1080.
-    const bytes = readFileSync("public/templates/pmpl-light/overall.png");
+    const bytes = readFileSync("design-sources/templates/pmpl-light/overall.png");
     const w = bytes.readUInt32BE(16);
     const h = bytes.readUInt32BE(20);
     expect(Math.abs(w / h - 2 / 3)).toBeLessThanOrEqual(0.01);
@@ -319,9 +320,9 @@ describe("pmpl-light config", () => {
   it("points announcement at the real art file, which exists on disk", () => {
     expect(config.backgrounds.announcement).toEqual({
       type: "image",
-      src: "/templates/pmpl-light/announcement.png",
+      src: "/templates/pmpl-light/announcement.webp",
     });
-    expect(() => readFileSync("public/templates/pmpl-light/announcement.png")).not.toThrow();
+    expect(() => readFileSync("design-sources/templates/pmpl-light/announcement.png")).not.toThrow();
   });
 
   it("sits the announcement list between the baked divider and bottom border", () => {
@@ -433,9 +434,9 @@ describe("neon-green config (P6 art calibration)", () => {
   it("points standings at the real art file, which exists on disk", () => {
     expect(config.backgrounds.standings).toEqual({
       type: "image",
-      src: "/templates/neon-green/overall.png",
+      src: "/templates/neon-green/overall.webp",
     });
-    expect(() => readFileSync("public/templates/neon-green/overall.png")).not.toThrow();
+    expect(() => readFileSync("design-sources/templates/neon-green/overall.png")).not.toThrow();
   });
 
   it("is a single full-width table with baked labels and match number", () => {
@@ -507,9 +508,9 @@ describe("challengers-red config (P6 art calibration)", () => {
   it("points mvp at the real art file, which exists on disk", () => {
     expect(config.backgrounds.mvp).toEqual({
       type: "image",
-      src: "/templates/challengers-red/mvp.png",
+      src: "/templates/challengers-red/mvp.webp",
     });
-    expect(() => readFileSync("public/templates/challengers-red/mvp.png")).not.toThrow();
+    expect(() => readFileSync("design-sources/templates/challengers-red/mvp.png")).not.toThrow();
   });
 
   it("bakes the TOP 5 FRAGGERS subtitle away", () => {
@@ -563,10 +564,10 @@ describe("challengers-red standings config (measured 24-slot art)", () => {
       type: "image",
       src: "/templates/challengers-red/overall.png",
     });
-    expect(() => readFileSync("public/templates/challengers-red/overall.png")).not.toThrow();
+    expect(() => readFileSync("design-sources/templates/challengers-red/overall.png")).not.toThrow();
     expect(config.backgrounds.mvp).toEqual({
       type: "image",
-      src: "/templates/challengers-red/mvp.png",
+      src: "/templates/challengers-red/mvp.webp",
     });
   });
 
@@ -642,7 +643,7 @@ describe("ewc-yellow config (measured 24-slot art)", () => {
       type: "image",
       src: "/templates/ewc-yellow/overall.png",
     });
-    expect(() => readFileSync("public/templates/ewc-yellow/overall.png")).not.toThrow();
+    expect(() => readFileSync("design-sources/templates/ewc-yellow/overall.png")).not.toThrow();
   });
 
   it("bakes labels, ranks, and subtitleMode matchNumber", () => {
@@ -713,13 +714,36 @@ describe("image art quality gates (P5 Fix B, P6 sniff extension)", () => {
 
   /** Dimensions from magic bytes — the P6 arts deliver JPEG payloads inside
    * .png-named files (neon-green, challengers-red), so the P5 IHDR read-off
-   * is not enough: PNG → IHDR, JPEG → first SOF marker. Malformed input
-   * throws a descriptive error rather than a RangeError. */
+   * is not enough: PNG → IHDR, JPEG → first SOF marker. Served art is WebP
+   * since GFX-A (RIFF/WEBP: VP8X canvas, VP8 frame, or VP8L header dims);
+   * the master-reading assertions below still sniff the PNG/JPEG masters.
+   * Malformed input throws a descriptive error rather than a RangeError. */
   function imageSize(bytes: Buffer): { w: number; h: number } {
     if (bytes.length < 4) throw new Error("unrecognized image payload (truncated)");
     if (bytes.readUInt32BE(0) === 0x89504e47) {
       if (bytes.length < 24) throw new Error("truncated PNG (no complete IHDR)");
       return { w: bytes.readUInt32BE(16), h: bytes.readUInt32BE(20) };
+    }
+    if (
+      bytes.length >= 30 &&
+      bytes.subarray(0, 4).toString("ascii") === "RIFF" &&
+      bytes.subarray(8, 12).toString("ascii") === "WEBP"
+    ) {
+      const chunk = bytes.subarray(12, 16).toString("ascii");
+      if (chunk === "VP8X") {
+        return {
+          w: bytes.readUIntLE(24, 3) + 1,
+          h: bytes.readUIntLE(27, 3) + 1,
+        };
+      }
+      if (chunk === "VP8 ") {
+        return { w: bytes.readUInt16LE(26) & 0x3fff, h: bytes.readUInt16LE(28) & 0x3fff };
+      }
+      if (chunk === "VP8L") {
+        const packed = bytes.readUInt32LE(21);
+        return { w: (packed & 0x3fff) + 1, h: ((packed >> 14) & 0x3fff) + 1 };
+      }
+      throw new Error(`WebP with unrecognized chunk ${chunk}`);
     }
     if (bytes[0] === 0xff && bytes[1] === 0xd8) {
       let pos = 2;
@@ -756,35 +780,35 @@ describe("image art quality gates (P5 Fix B, P6 sniff extension)", () => {
   it("covers every delivered art variant (parallel-safe: at least the known ones)", () => {
     expect(CASES).toEqual(
       expect.arrayContaining([
-        { id: "pmpl-light", variant: "standings", file: "public/templates/pmpl-light/overall.png", fitted: false },
-        { id: "pmpl-light", variant: "announcement", file: "public/templates/pmpl-light/announcement.png", fitted: false },
-        { id: "neon-green", variant: "standings", file: "public/templates/neon-green/overall.png", fitted: false },
+        { id: "pmpl-light", variant: "standings", file: "public/templates/pmpl-light/overall.webp", fitted: false },
+        { id: "pmpl-light", variant: "announcement", file: "public/templates/pmpl-light/announcement.webp", fitted: false },
+        { id: "neon-green", variant: "standings", file: "public/templates/neon-green/overall.webp", fitted: false },
         { id: "challengers-red", variant: "standings", file: "public/templates/challengers-red/overall.png", fitted: false },
-        { id: "challengers-red", variant: "mvp", file: "public/templates/challengers-red/mvp.png", fitted: false },
+        { id: "challengers-red", variant: "mvp", file: "public/templates/challengers-red/mvp.webp", fitted: false },
         { id: "ewc-yellow", variant: "standings", file: "public/templates/ewc-yellow/overall.png", fitted: false },
-        { id: "onyx-green", variant: "standings", file: "public/templates/onyx-green/overall.png", fitted: false },
+        { id: "onyx-green", variant: "standings", file: "public/templates/onyx-green/overall.webp", fitted: false },
         { id: "pmgc-crimson", variant: "standings", file: "public/templates/pmgc-crimson/overall.png", fitted: false },
         // pmwi-violet's true PNG is 941×1672 (taller than 2:3) → uniformly
         // fitted by width (×1080/941, top -130.25) like the other fitted arts.
-        { id: "pmwi-violet", variant: "standings", file: "public/templates/pmwi-violet/overall.png", fitted: true },
-        { id: "grunge-red", variant: "mvp", file: "public/templates/grunge-red/mvp.png", fitted: true },
-        { id: "esports-clash", variant: "mvp", file: "public/templates/esports-clash/mvp.png", fitted: true },
+        { id: "pmwi-violet", variant: "standings", file: "public/templates/pmwi-violet/overall.webp", fitted: true },
+        { id: "grunge-red", variant: "mvp", file: "public/templates/grunge-red/mvp.webp", fitted: true },
+        { id: "esports-clash", variant: "mvp", file: "public/templates/esports-clash/mvp.webp", fitted: true },
       ]),
     );
     expect(CASES.length).toBeGreaterThanOrEqual(10);
   });
 
   it("sniffs both PNG and JPEG payloads (all three new arts are JPEG-in-.png)", () => {
-    const neon = readFileSync("public/templates/neon-green/overall.png");
-    const chalMvp = readFileSync("public/templates/challengers-red/mvp.png");
-    const chalStandings = readFileSync("public/templates/challengers-red/overall.png");
+    const neon = readFileSync("design-sources/templates/neon-green/overall.png");
+    const chalMvp = readFileSync("design-sources/templates/challengers-red/mvp.png");
+    const chalStandings = readFileSync("design-sources/templates/challengers-red/overall.png");
     expect(neon[0]).toBe(0xff); // JPEG SOI, not PNG magic
     expect(chalMvp[0]).toBe(0xff);
     expect(chalStandings[0]).toBe(0xff);
     expect(imageSize(neon)).toEqual({ w: 4096, h: 6144 });
     expect(imageSize(chalMvp)).toEqual({ w: 4096, h: 6144 });
     expect(imageSize(chalStandings)).toEqual({ w: 4096, h: 6144 });
-    const pmpl = readFileSync("public/templates/pmpl-light/announcement.png");
+    const pmpl = readFileSync("design-sources/templates/pmpl-light/announcement.png");
     expect(pmpl.readUInt32BE(0)).toBe(0x89504e47);
     expect(imageSize(pmpl)).toEqual({ w: 2132, h: 3200 });
   });

@@ -223,9 +223,9 @@ const PMPL_LIGHT: TemplateConfig = {
   id: "pmpl-light",
   name: "PMPL Light",
   backgrounds: {
-    standings: { type: "image", src: "/templates/pmpl-light/overall.png" },
+    standings: { type: "image", src: "/templates/pmpl-light/overall.webp" },
     mvp: PMPL_LIGHT_FALLBACK_BG,
-    announcement: { type: "image", src: "/templates/pmpl-light/announcement.png" },
+    announcement: { type: "image", src: "/templates/pmpl-light/announcement.webp" },
   },
   labelsBakedIn: true,
   subtitleMode: "matchNumber",
@@ -355,7 +355,7 @@ const NEON_GREEN: TemplateConfig = {
   id: "neon-green",
   name: "Neon Green",
   backgrounds: {
-    standings: { type: "image", src: "/templates/neon-green/overall.png" },
+    standings: { type: "image", src: "/templates/neon-green/overall.webp" },
     mvp: NEON_GREEN_STANDINGS_FALLBACK_BG,
     announcement: NEON_GREEN_STANDINGS_FALLBACK_BG,
   },
@@ -469,7 +469,7 @@ const CHALLENGERS_RED: TemplateConfig = {
   name: "Challengers Red",
   backgrounds: {
     standings: { type: "image", src: "/templates/challengers-red/overall.png" },
-    mvp: { type: "image", src: "/templates/challengers-red/mvp.png" },
+    mvp: { type: "image", src: "/templates/challengers-red/mvp.webp" },
     announcement: CHALLENGERS_RED_FALLBACK_BG,
   },
   labelsBakedIn: true,
@@ -755,7 +755,7 @@ const ONYX_GREEN: TemplateConfig = {
   id: "onyx-green",
   name: "Onyx Green",
   backgrounds: {
-    standings: { type: "image", src: "/templates/onyx-green/overall.png" },
+    standings: { type: "image", src: "/templates/onyx-green/overall.webp" },
     mvp: ONYX_GREEN_FALLBACK_BG,
     announcement: { type: "image", src: "/templates/onyx-green/announcement.png" },
   },
@@ -1068,7 +1068,7 @@ const PMWI_VIOLET: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmwi-violet/overall.png",
+      src: "/templates/pmwi-violet/overall.webp",
       // Uniform ×1080/1882 width fit, anchored at the top so the baked PUBG
       // MOBILE logo is fully visible; the art's bottom y1620..1919 is cropped.
       fit: { width: 1080, height: 1918.979809, left: 0, top: 0 },
@@ -1362,7 +1362,7 @@ const GRUNGE_RED: TemplateConfig = {
     standings: GRUNGE_RED_FALLBACK_BG,
     mvp: {
       type: "image",
-      src: "/templates/grunge-red/mvp.png",
+      src: "/templates/grunge-red/mvp.webp",
       fit: { width: 1296.462197, height: 1620, left: -108.231098, top: 0 },
     },
     announcement: GRUNGE_RED_FALLBACK_BG,
@@ -1485,7 +1485,7 @@ const ESPORTS_CLASH: TemplateConfig = {
     standings: ESPORTS_CLASH_FALLBACK_BG,
     mvp: {
       type: "image",
-      src: "/templates/esports-clash/mvp.png",
+      src: "/templates/esports-clash/mvp.webp",
       fit: { width: 911.73445, height: 1620, left: 84.132775, top: 0 },
     },
     announcement: ESPORTS_CLASH_FALLBACK_BG,
@@ -1732,7 +1732,7 @@ const ROYAL_BLUE: TemplateConfig = {
   backgrounds: {
     standings: ROYAL_BLUE_FALLBACK_BG,
     mvp: ROYAL_BLUE_FALLBACK_BG,
-    announcement: { type: "image", src: "/templates/royal-blue/announcement.png" },
+    announcement: { type: "image", src: "/templates/royal-blue/announcement.webp" },
   },
   header: {
     title: { x: -9999, y: -9999, w: 0 },
@@ -1847,7 +1847,7 @@ const VARSITY_YELLOW: TemplateConfig = {
   backgrounds: {
     standings: VARSITY_YELLOW_FALLBACK_BG,
     mvp: VARSITY_YELLOW_FALLBACK_BG,
-    announcement: { type: "image", src: "/templates/varsity-yellow/announcement.png" },
+    announcement: { type: "image", src: "/templates/varsity-yellow/announcement.webp" },
   },
   header: {
     title: { x: -9999, y: -9999, w: 0 },
@@ -2222,7 +2222,7 @@ const CARDINAL_GOLD: TemplateConfig = {
     standings: CARDINAL_GOLD_FALLBACK_BG,
     mvp: {
       type: "image",
-      src: "/templates/cardinal-gold/mvp.png",
+      src: "/templates/cardinal-gold/mvp.webp",
       fit: { width: 911.73445, height: 1620, left: 84.132775, top: 0 },
     },
     // announcement.png is a TRUE 1664×2496 art — exactly the 2:3 canvas
@@ -2230,7 +2230,7 @@ const CARDINAL_GOLD: TemplateConfig = {
     // (×0.6490385, zero crop), so every coordinate below is already measured
     // in canvas space. The baked PUBG MOBILE / "TEAM PARTICIPATION" hero owns
     // y0..~405 and the KRAFTON footer y~1500+, leaving the 24-team grid clear.
-    announcement: { type: "image", src: "/templates/cardinal-gold/announcement.png" },
+    announcement: { type: "image", src: "/templates/cardinal-gold/announcement.webp" },
   },
   canvasBackground: "#141210",
   uniformMvpRows: true,
@@ -2419,7 +2419,7 @@ const APEX_BLAZE: TemplateConfig = {
     standings: APEX_BLAZE_FALLBACK_BG,
     mvp: {
       type: "image",
-      src: "/templates/apex-blaze/mvp.jpeg",
+      src: "/templates/apex-blaze/mvp.webp",
       fit: { width: 914.823529, height: 1620, left: 82.588235, top: 0 },
     },
     announcement: APEX_BLAZE_FALLBACK_BG,
@@ -2546,7 +2546,7 @@ const URBAN_SLATE: TemplateConfig = {
     standings: URBAN_SLATE_FALLBACK_BG,
     mvp: {
       type: "image",
-      src: "/templates/urban-slate/mvp.png",
+      src: "/templates/urban-slate/mvp.webp",
       fit: { width: 903.461538, height: 1620, left: 88.269231, top: 0 },
     },
     announcement: URBAN_SLATE_FALLBACK_BG,
@@ -2700,7 +2700,7 @@ const VARSITY_PURPLE: TemplateConfig = {
   backgrounds: {
     standings: VARSITY_PURPLE_FALLBACK_BG,
     mvp: VARSITY_PURPLE_FALLBACK_BG,
-    announcement: { type: "image", src: "/templates/varsity-purple/announcement.png" },
+    announcement: { type: "image", src: "/templates/varsity-purple/announcement.webp" },
   },
   uniformMvpRows: true,
   header: {
@@ -2877,7 +2877,7 @@ const VARSITY_ORANGE: TemplateConfig = {
   backgrounds: {
     standings: VARSITY_ORANGE_FALLBACK_BG,
     mvp: VARSITY_ORANGE_FALLBACK_BG,
-    announcement: { type: "image", src: "/templates/varsity-orange/announcement.png" },
+    announcement: { type: "image", src: "/templates/varsity-orange/announcement.webp" },
   },
   uniformMvpRows: true,
   header: {
@@ -2994,7 +2994,7 @@ const PMSL_COBALT: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmsl-cobalt/overall.png",
+      src: "/templates/pmsl-cobalt/overall.webp",
       // Uniform width fit; centred 0.32px letterbox. No distortion.
       fit: { width: 1080, height: 1619.3594306049824, left: 0, top: 0.3202846975088968 },
     },
@@ -3139,7 +3139,7 @@ const PMGC_SAPPHIRE: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmgc-sapphire/overall.png",
+      src: "/templates/pmgc-sapphire/overall.webp",
       fit: { width: 1080, height: 1919.53125, left: 0, top: -149.765625 },
     },
     mvp: PMGC_SAPPHIRE_FALLBACK_BG,
@@ -3286,7 +3286,7 @@ const EWC_TEAL: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/ewc-teal/overall.png",
+      src: "/templates/ewc-teal/overall.webp",
       // Uniform ×1620/1532 height fit; centred object-fit: cover crop (3px
       // per side). No distortion, so every measured slot stays pixel-exact.
       fit: {
@@ -3452,7 +3452,7 @@ const PMGC_LEAGUE_BLUE: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmgc-league-blue/overall.png",
+      src: "/templates/pmgc-league-blue/overall.webp",
       // Native 2:3 art: exact full-canvas fit, no letterbox, no distortion.
       fit: { width: 1080, height: 1620, left: 0, top: 0 },
     },
@@ -3615,7 +3615,7 @@ const PMGO_BRAZIL_GREEN: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmgo-brazil-green/overall.png",
+      src: "/templates/pmgo-brazil-green/overall.webp",
       // Uniform ×1080/1024 width fit: exact 2:3 art, so the image lands at
       // 1080×1620 with no crop. The black edge ink fills behind it.
       fit: { width: 1080, height: 1620, left: 0, top: 0 },
@@ -3761,7 +3761,7 @@ const PMGO_TEAL: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmgo-teal/overall.png",
+      src: "/templates/pmgo-teal/overall.webp",
       // Uniform width fit; centred 5.09px letterbox. No distortion.
       fit: {
         width: 1080,
@@ -3918,7 +3918,7 @@ const PMHI_CRIMSON: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmhi-crimson/standings.png",
+      src: "/templates/pmhi-crimson/standings.webp",
       fit: {
         width: 1080,
         height: 1609.811320754717,
@@ -4085,7 +4085,7 @@ const PMNC_PAKISTAN_LIME: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmnc-pakistan-lime/overall.png",
+      src: "/templates/pmnc-pakistan-lime/overall.webp",
       // Uniform ×1620/2528 height fit; centred cover crop (3.42px/side), no
       // distortion, so every measured slot lands exactly on the config coords.
       fit: {
@@ -4248,7 +4248,7 @@ const PMPL_SEA_PURPLE: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmpl-sea-purple/standings.png",
+      src: "/templates/pmpl-sea-purple/standings.webp",
     },
     mvp: PMPL_SEA_PURPLE_FALLBACK_BG,
     announcement: PMPL_SEA_PURPLE_FALLBACK_BG,
@@ -4401,7 +4401,7 @@ const PMRC_LIME: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmrc-lime/overall.png",
+      src: "/templates/pmrc-lime/overall.webp",
       // The 1024×1536 source is uniformly upscaled to the exact canvas —
       // zero crop, zero distortion (art px × 1080/1024 = every coordinate).
       fit: { width: 1080, height: 1620, left: 0, top: 0 },
@@ -4564,7 +4564,7 @@ const PMSL_CSA_AMBER: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmsl-csa-amber/standings.png",
+      src: "/templates/pmsl-csa-amber/standings.webp",
       // Uniform ×1620/2528 height fit; 3.42px cover crop per side, no
       // distortion and no vertical letterbox (every painted slot stays exact).
       fit: {
@@ -4731,7 +4731,7 @@ const PMWC_BLUE: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmwc-blue/overall.png",
+      src: "/templates/pmwc-blue/overall.webp",
       // Uniform width fit; centred 4.9951px letterbox filled by canvasBackground.
       fit: { width: 1080, height: 1610.0097370983447, left: 0, top: 4.995131450827671 },
     },
@@ -4889,7 +4889,7 @@ const PMWC_ORANGE: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmwc-orange/standings.png",
+      src: "/templates/pmwc-orange/standings.webp",
       fit: {
         width: 1080,
         height: 1610.0097370983447,

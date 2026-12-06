@@ -83,7 +83,7 @@ describe("pmpl-sea-purple registration + art-backed availability", () => {
   });
 
   it("ships a readable 1080×1620 standings PNG plus the reference", () => {
-    const bytes = readFileSync("public/templates/pmpl-sea-purple/standings.png");
+    const bytes = readFileSync("design-sources/templates/pmpl-sea-purple/standings.png");
     expect(bytes.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
     expect({ w: bytes.readUInt32BE(16), h: bytes.readUInt32BE(20) }).toEqual({ w: 1080, h: 1620 });
     expect(() => readFileSync("public/templates/pmpl-sea-purple/reference.png")).not.toThrow();
