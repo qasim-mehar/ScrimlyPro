@@ -132,11 +132,48 @@ describe("graphic art loading guarantees (source)", () => {
     expect(src).toContain("onError={() => settle(background.src)}");
   });
 
-  it("prefetches art once per src on hover and focus", () => {
+  it("dwell-gates hover prefetch; focus stays immediate", () => {
     const src = read("components/graphics/AestheticChips.tsx");
-    expect(src).toContain("onMouseEnter={() => prefetch(id)}");
-    expect(src).toContain("onFocus={() => prefetch(id)}");
-    expect(src).toContain("prefetchedSrcs.has(background.src)");
+    expect(src).toContain("const HOVER_PREFETCH_DWELL_MS = 200;");
+    // Hover schedules (both locked and unlocked chips); it never fires
+    // immediately, and leaving a chip cancels the pending dwell.
+    expect(src).not.toContain("onMouseEnter={() => prefetch(id)}");
+    expect((src.match(/onMouseEnter=\{\(\) => scheduleHoverPrefetch\(id\)\}/g) ?? []).length).toBe(2);
+    expect((src.match(/onMouseLeave=\{\(\) => cancelPendingPrefetch\(\)\}/g) ?? []).length).toBe(2);
+    // Scheduling clears any prior pending timer, then fires after the
+    // dwell — the once-per-src mark happens at fire time, not schedule time.
+    const scheduleBody = src.match(
+      /function scheduleHoverPrefetch\(id: AestheticId\): void \{([\s\S]*?)\n  \}/,
+    )?.[1];
+    expect(scheduleBody).toBeDefined();
+    expect(scheduleBody).toContain("cancelPendingPrefetch()");
+    expect(scheduleBody).toContain("setTimeout");
+    expect(scheduleBody).toContain("HOVER_PREFETCH_DWELL_MS");
+    expect(scheduleBody).toContain("prefetch(id)");
+    expect(scheduleBody).not.toContain("prefetchedSrcs.add");
+    // Focus clears pending and prefetches immediately (no dwell timer).
+    expect(src).toContain("onFocus={() => prefetchOnFocus(id)}");
+    const focusBody = src.match(
+      /function prefetchOnFocus\(id: AestheticId\): void \{([\s\S]*?)\n  \}/,
+    )?.[1];
+    expect(focusBody).toBeDefined();
+    expect(focusBody).toContain("cancelPendingPrefetch()");
+    expect(focusBody).toContain("prefetch(id)");
+    expect(focusBody).not.toContain("setTimeout");
+    // Clicking (select or locked hint) clears any pending dwell.
+    expect((src.match(/cancelPendingPrefetch\(\);\n\s+setHintShown\(false\);/g) ?? []).length).toBe(1);
+    expect((src.match(/cancelPendingPrefetch\(\);\n\s+\/\/ Never selects/g) ?? []).length).toBe(1);
+    // Unmount cleanup clears the pending timer.
+    const cleanupBody = src.match(/return \(\) => \{([\s\S]*?)\};\s*\}, \[\]\);/)?.[1];
+    expect(cleanupBody).toBeDefined();
+    expect(cleanupBody).toContain("clearTimeout(pendingPrefetchTimer.current)");
+    // Fire-time dedupe is unchanged: once per src, marked inside prefetch().
+    const prefetchBody = src.match(
+      /function prefetch\(id: AestheticId\): void \{([\s\S]*?)\n  \}/,
+    )?.[1];
+    expect(prefetchBody).toBeDefined();
+    expect(prefetchBody).toContain("prefetchedSrcs.has(background.src)");
+    expect(prefetchBody).toContain("prefetchedSrcs.add(background.src)");
   });
 
   it("parks the share panel and its header anchor behind one flag", () => {
