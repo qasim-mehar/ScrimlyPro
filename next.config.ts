@@ -34,6 +34,14 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      {
+        // Template art filenames are unhashed (owned by the geometry-pinned
+        // templates), so no `immutable`: bounded revalidation instead.
+        source: "/templates/:path*",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" },
+        ],
+      },
     ];
   },
 };
