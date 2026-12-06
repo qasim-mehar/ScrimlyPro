@@ -1,0 +1,268 @@
+/* LP-1 "How it works" — light-gray surface, huge two-line headline,
+   paragraph + black CTA at the headline's first line, and a row of
+   three sticky-note step cards (StepCard.module.css).
+   Reveal pattern mirrors BenefitsSection: IntersectionObserver toggles
+   data-inview on the root; reduced motion forces the final state. */
+
+.root {
+  --bg: #f0f0f0;
+  --ink: #111110;
+  --body: #262622;
+  --font-sans: var(--font-inter-tight), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-lexend), ui-sans-serif, system-ui, sans-serif;
+
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  padding: clamp(72px, 9vw, 120px) 24px clamp(84px, 9vw, 124px);
+  /* tape / peeled corners / the dashed outline must never create
+     horizontal page scroll */
+  overflow-x: clip;
+}
+
+.inner {
+  max-width: 1200px;
+  margin-inline: auto;
+}
+
+/* ---------- Top block: headline left, paragraph + CTA right ---------- */
+
+.top {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(240px, 1fr);
+  align-items: start;
+  gap: clamp(24px, 4vw, 64px);
+}
+
+.headline {
+  margin: 0;
+  font-family: var(--font-display);
+  /* Lexend is wide: held at 80px so each explicit headline line stays
+     inside its column at the 1200px container (the earlier 92px cap
+     with a longer first line wrapped mid-line; measured in-browser). */
+  font-size: clamp(42px, 6.5vw, 80px);
+  font-weight: 500;
+  line-height: 1.02;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.headlineLine {
+  display: block;
+}
+
+.side {
+  /* align the paragraph with the headline's first line, as in the reference */
+  padding-top: clamp(8px, 1.2vw, 18px);
+}
+
+.paragraph {
+  margin: 0;
+  max-width: 32ch;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--body);
+}
+
+.cta {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 20px;
+  padding: 11px 22px;
+  border-radius: 3px;
+  background: var(--ink);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.2s ease;
+}
+
+.cta:hover {
+  background: #000000;
+  transform: translateY(-1px);
+}
+
+.cta:active {
+  transform: translateY(0);
+}
+
+.cta:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+
+/* ---------- Steps row ---------- */
+
+.steps {
+  list-style: none;
+  margin: clamp(56px, 7vw, 88px) 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(20px, 2.5vw, 36px);
+}
+
+/* ---------- Scroll reveal (staggered rise-in) ---------- */
+
+.headline[data-reveal],
+.side[data-reveal],
+.steps > li {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.root[data-inview="true"] .headline[data-reveal],
+.root[data-inview="true"] .side[data-reveal],
+.root[data-inview="true"] .steps > li {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.root[data-inview="true"] .side[data-reveal] {
+  transition-delay: 90ms;
+}
+.root[data-inview="true"] .steps > li:nth-child(1) {
+  transition-delay: 160ms;
+}
+.root[data-inview="true"] .steps > li:nth-child(2) {
+  transition-delay: 260ms;
+}
+.root[data-inview="true"] .steps > li:nth-child(3) {
+  transition-delay: 360ms;
+}
+
+/* Keyboard users tabbing to the CTA before the reveal fires must still
+   see the section (and the focus outline) instead of focusing invisible
+   content. */
+.root:focus-within .headline[data-reveal],
+.root:focus-within .side[data-reveal],
+.root:focus-within .steps > li {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---------- Illustration stroke draw-on ----------
+   Shapes opt out with data-draw="false" (dashed arc, scan line).
+   vector-effect keeps the ~3px outline weight constant at every
+   rendered card size. Filled bars carry stroke="none", so the dash
+   animation only ever traces outlines. */
+
+.steps svg :is(path, rect, circle, line, polyline, polygon):not([data-draw="false"]) {
+  vector-effect: non-scaling-stroke;
+}
+
+.root[data-inview="true"]
+  .steps
+  svg
+  :is(path, rect, circle, line, polyline, polygon):not([data-draw="false"]) {
+  stroke-dasharray: 1000;
+  animation: hiw-draw 1.1s ease both;
+}
+
+.root[data-inview="true"] .steps > li:nth-child(2) svg :is(path, rect, circle, line, polyline, polygon):not([data-draw="false"]) {
+  animation-delay: 140ms;
+}
+.root[data-inview="true"] .steps > li:nth-child(3) svg :is(path, rect, circle, line, polyline, polygon):not([data-draw="false"]) {
+  animation-delay: 280ms;
+}
+
+@keyframes hiw-draw {
+  from {
+    stroke-dashoffset: 1000;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* ---------- Responsive: stacked single column ---------- */
+
+@media (max-width: 860px) {
+  .top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .side {
+    padding-top: 0;
+  }
+
+  .paragraph {
+    max-width: 46ch;
+  }
+
+  .steps {
+    grid-template-columns: minmax(0, 420px);
+    justify-content: center;
+    gap: 44px;
+  }
+}
+
+@media (max-width: 480px) {
+  .root {
+    padding-inline: 20px;
+  }
+
+  .headline {
+    font-size: clamp(30px, 9.5vw, 44px);
+  }
+}
+
+/* ---------- Reduced motion: final state, no animation ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .headline[data-reveal],
+  .side[data-reveal],
+  .steps > li {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .root[data-inview="true"] .headline[data-reveal],
+  .root[data-inview="true"] .side[data-reveal],
+  .root[data-inview="true"] .steps > li {
+    transition: none;
+  }
+
+  /* Same selector as the draw-on rule above: equal specificity, later in
+     source order, so this wins under reduced motion. The data-draw="false"
+     exclusion keeps UploadArt's dotted arc dotted. */
+  .root[data-inview="true"]
+    .steps
+    svg
+    :is(path, rect, circle, line, polyline, polygon):not([data-draw="false"]) {
+    animation: none;
+    stroke-dasharray: none;
+    stroke-dashoffset: 0;
+  }
+
+  .cta {
+    transition: none;
+  }
+
+  .cta:hover {
+    transform: none;
+  }
+}
+
+/* ---------- No JS: never hide the section ----------
+   The reveal's hidden start state is a JS-driven enhancement; without
+   scripting the final state applies immediately (SSR HTML is complete).
+   Mirrors the intent of the reduced-motion block above. */
+
+@media (scripting: none) {
+  .headline[data-reveal],
+  .side[data-reveal],
+  .steps > li {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}

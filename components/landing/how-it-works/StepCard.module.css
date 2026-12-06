@@ -1,0 +1,295 @@
+/* One sticky-note step card. The <li> itself carries the scroll-reveal
+   transform (HowItWorks.module.css); hover lift lives on .stack so the
+   two transforms never fight. */
+
+.step {
+  position: relative;
+  min-width: 0;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- tab row above the note ---------- */
+
+.tabRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding-inline: 2px;
+}
+
+.tabLabel {
+  display: inline-flex;
+  align-items: center;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #171712;
+}
+
+.tabBar {
+  flex: none;
+  width: 4px;
+  height: 14px;
+  margin-right: 9px;
+  border-radius: 1px;
+}
+
+.toneBarPurple {
+  background: #a655f5;
+}
+.toneBarYellow {
+  background: #e79e00;
+}
+.toneBarOrange {
+  background: #f05a1a;
+}
+
+.count {
+  font-size: 14px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: #55565e; /* 6.4:1 on the section's #f0f0f0 surface */
+  white-space: nowrap;
+}
+
+/* ---------- note stack (card + paper details) ---------- */
+
+.stack {
+  position: relative;
+  transform: rotate(var(--note-rot, 0deg));
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.step:hover .stack {
+  transform: translateY(-6px) rotate(calc(var(--note-rot, 0deg) * 0.35));
+}
+
+.noteWrap {
+  position: relative;
+  z-index: 1;
+  aspect-ratio: 1 / 1;
+  /* Shadow follows the clipped (peeled-corner) shape, not the box. */
+  filter: drop-shadow(0 18px 22px rgba(23, 23, 18, 0.16));
+}
+
+.note {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  color: #111111;
+}
+
+.tonePurple {
+  --note-rot: -1.4deg;
+}
+.tonePurple .note {
+  /* soft light glow toward the bottom-right; kept clear of the
+     bottom-left caption so its contrast stays on the flat fill */
+  background:
+    radial-gradient(circle at 82% 80%, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 55%),
+    #a655f5; /* lightened from #9b3ff0: near-black caption is 4.71:1 (AA) */
+}
+
+.toneYellow {
+  --note-rot: 0.5deg;
+}
+.toneYellow .note {
+  background: #ffb31a;
+  clip-path: polygon(58px 0, 100% 0, 100% 100%, 0 100%, 0 58px);
+}
+
+.toneOrange {
+  --note-rot: 1.3deg;
+}
+.toneOrange .note {
+  background: #ff6b2c;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 64px), calc(100% - 64px) 100%, 0 100%);
+}
+
+.artSlot {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 26px 4px;
+}
+
+.artSlot svg {
+  display: block;
+  width: 100%;
+  max-width: 300px;
+  height: auto;
+}
+
+.caption {
+  margin: 0;
+  padding: 0 22px 20px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: #111111;
+}
+
+/* dashed selection outline, offset behind the orange note */
+.dashedOutline {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  transform: translate(13px, -13px);
+  border: 2px dashed rgba(23, 23, 18, 0.45);
+  pointer-events: none;
+}
+
+/* ---------- peeled-corner folds ---------- */
+
+.fold {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.foldYellow {
+  top: 0;
+  left: 0;
+  width: 58px;
+  height: 58px;
+  background: linear-gradient(225deg, #ffe3a8 0%, #ffce66 78%);
+  clip-path: polygon(100% 0, 0 100%, 100% 100%);
+  transform-origin: 100% 100%;
+}
+
+.foldOrange {
+  right: 0;
+  bottom: 0;
+  width: 64px;
+  height: 64px;
+  background: linear-gradient(45deg, #ffb98c 0%, #ff9a5e 80%);
+  clip-path: polygon(0 100%, 100% 0, 0 0);
+  transform-origin: 0 0;
+}
+
+.step:hover .foldYellow {
+  transform: scale(1.09);
+}
+.step:hover .foldOrange {
+  transform: scale(1.09);
+}
+
+/* ---------- tape pieces ---------- */
+
+.tape {
+  position: absolute;
+  z-index: 3;
+  background: rgba(228, 228, 222, 0.55);
+  box-shadow: 0 1px 3px rgba(23, 23, 18, 0.16);
+  clip-path: polygon(2% 8%, 98% 0, 100% 88%, 97% 100%, 3% 96%, 0 18%);
+  transform: rotate(var(--tape-rot, -6deg));
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.tapePurple {
+  --tape-rot: -7deg;
+  top: -12px;
+  left: 14px;
+  width: 112px;
+  height: 28px;
+}
+
+.tapeYellow {
+  --tape-rot: 38deg;
+  right: -6px;
+  bottom: 10px;
+  width: 84px;
+  height: 26px;
+}
+
+.tapeOrange {
+  --tape-rot: -42deg;
+  top: 30px;
+  right: -20px;
+  width: 138px;
+  height: 36px;
+}
+
+.step:hover .tape {
+  transform: rotate(var(--tape-rot, -6deg)) translateY(-3px);
+}
+
+/* ---------- copy under the note ---------- */
+
+.description {
+  margin: 18px 2px 0;
+  max-width: 34ch;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #2e2e2a;
+}
+
+/* On narrow screens keep the diagonal tape fully inside the section's
+   20px inline padding instead of amputating it at the viewport edge. */
+@media (max-width: 480px) {
+  .tapeOrange {
+    right: -4px;
+    width: 112px;
+  }
+}
+
+/* ---------- reduced motion: final state, no hover drift ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .stack,
+  .step:hover .stack,
+  .step:hover .foldYellow,
+  .step:hover .foldOrange {
+    transform: none;
+  }
+
+  .step:hover .tapePurple {
+    transform: rotate(-7deg);
+  }
+  .step:hover .tapeYellow {
+    transform: rotate(38deg);
+  }
+  .step:hover .tapeOrange {
+    transform: rotate(-42deg);
+  }
+
+  .foldYellow,
+  .foldOrange {
+    transform: none;
+  }
+
+  .tapePurple {
+    transform: rotate(-7deg);
+  }
+  .tapeYellow {
+    transform: rotate(38deg);
+  }
+  .tapeOrange {
+    transform: rotate(-42deg);
+  }
+
+  .stack,
+  .fold,
+  .tape {
+    transition: none;
+  }
+}

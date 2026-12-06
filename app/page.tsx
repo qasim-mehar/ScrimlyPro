@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 
 import BenefitsSection from "@/components/landing/BenefitsSection";
 import Hero from "@/components/landing/Hero";
+import HowItWorks from "@/components/landing/HowItWorks";
 import ReserveSection from "@/components/reserve-section";
 import SiteFooter from "@/components/site-footer";
 import { requireUser } from "@/lib/auth/action-guard";
@@ -30,6 +31,7 @@ function LandingPage() {
   return (
     <>
       <Hero />
+      <HowItWorks />
       <BenefitsSection />
       <ReserveSection />
       <SiteFooter />
