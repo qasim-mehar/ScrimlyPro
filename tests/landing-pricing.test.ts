@@ -125,6 +125,22 @@ describe("LP-2 Pricing section (render)", () => {
     }
   });
 
+  it("renders none of the removed claims (owner decisions, PR #31 round 2)", () => {
+    const html = renderPricing();
+    for (const removed of [
+      "every style, every type",
+      "Re-scans count as a scan",
+      "We activate your plan on WhatsApp",
+    ]) {
+      expect(html).not.toContain(removed);
+    }
+    // …and renders their replacements exactly.
+    expect(html).toContain("Prices in PKR. Paid plans are activated on WhatsApp.");
+    expect(html).toContain("One scan reads one match&#x27;s screenshots.");
+    expect(html).toContain("AI scans are on paid plans");
+    expect(html).toContain("Enter results by hand");
+  });
+
   it("shows the real free style counts and total from the graphics config", () => {
     const html = renderPricing();
     const standings = selectableAestheticIds("standings", "free").length;
@@ -133,7 +149,12 @@ describe("LP-2 Pricing section (render)", () => {
     expect(html).toContain(
       `${standings} Standings, ${mvp} MVP, ${announcement} Announcement styles`,
     );
-    expect(html).toContain(`(${selectableAestheticIds().length} styles)`);
+    const allS = selectableAestheticIds("standings").length;
+    const allM = selectableAestheticIds("mvp").length;
+    const allA = selectableAestheticIds("announcement").length;
+    const allGraphics = `All ${allS + allM + allA} graphics: ${allS} Standings, ${allM} MVP, ${allA} Announcement`;
+    // Weekly and Monthly both show the derived all-graphics line.
+    expect(html.split(allGraphics).length - 1).toBe(2);
     // price is readable by screen readers as a full phrase
     expect(html).toContain("PKR 300 per week");
     expect(html).toContain("PKR 1,000 per month");

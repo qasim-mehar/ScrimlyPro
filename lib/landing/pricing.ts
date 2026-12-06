@@ -94,19 +94,28 @@ export function buildWhatsAppUrl(planId: WhatsAppPlanId): string {
   return `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(WHATSAPP_MESSAGES[planId])}`;
 }
 
+/** Paid-plan graphics line, derived from the per-variant selectable counts:
+ *  "All 37 graphics: 21 Standings, 8 MVP, 8 Announcement" — the total is
+ *  the sum of the three per-type counts (style×type offerings). */
+export function allGraphicsLabel(standings: number, mvp: number, announcement: number): string {
+  return `All ${standings + mvp + announcement} graphics: ${standings} Standings, ${mvp} MVP, ${announcement} Announcement`;
+}
+
 /** All rendered copy lives here so the owner can edit strings in one place.
  *  Dynamic fragments (style counts, derived prices) are functions of the
  *  real facts passed in by the server component. */
 export const COPY = {
   heading: "Simple pricing for scrim organizers",
-  subheading: "Prices in PKR. We activate your plan on WhatsApp.",
-  footnote: "One scan reads one match's screenshots. Re-scans count as a scan.",
+  subheading: "Prices in PKR. Paid plans are activated on WhatsApp.",
+  footnote: "One scan reads one match's screenshots.",
   free: {
     subline: "Generate as many graphics as you want",
     chip: (standings: number, mvp: number, announcement: number) =>
       `${standings} Standings, ${mvp} MVP, ${announcement} Announcement styles`,
     bullets: [
       "Unlimited graphics",
+      "Enter results by hand",
+      "AI scans are on paid plans",
       "Download as a 1080x1620 PNG",
       "Starter styles for every graphic type",
       "Upgrade anytime on WhatsApp",
@@ -118,8 +127,8 @@ export const COPY = {
     subline: "150 AI scans per week",
     chip: () => `${formatPKR(costPerScan(planById("weekly"))!)} per scan`,
     bulletWithScans: "150 AI OCR scans every week",
-    bulletAllGraphics: (totalStyles: number) =>
-      `All graphics: every style, every type (${totalStyles} styles)`,
+    bulletAllGraphics: (standings: number, mvp: number, announcement: number) =>
+      allGraphicsLabel(standings, mvp, announcement),
     bulletsTail: ["Download as a 1080x1620 PNG", "Activated on WhatsApp"],
     ctaLabel: "Activate on WhatsApp",
     ctaAriaLabel: "Activate Weekly plan on WhatsApp (opens in a new tab)",
@@ -128,12 +137,10 @@ export const COPY = {
     subline: "600 AI scans per month",
     chip: () =>
       `${formatPKR(costPerScan(planById("monthly"))!)} per scan, save ${formatPKR(monthlySavingsVsWeekly())} vs 4 weekly plans`,
-    bullets: [
-      "600 AI OCR scans every month",
-      "All graphics: every style, every type",
-      "Download as a 1080x1620 PNG",
-      "The lowest price per scan",
-    ],
+    bulletWithScans: "600 AI OCR scans every month",
+    bulletAllGraphics: (standings: number, mvp: number, announcement: number) =>
+      allGraphicsLabel(standings, mvp, announcement),
+    bulletsTail: ["Download as a 1080x1620 PNG", "The lowest price per scan"],
     ctaLabel: "Activate on WhatsApp",
     ctaAriaLabel: "Activate Monthly plan on WhatsApp (opens in a new tab)",
   },

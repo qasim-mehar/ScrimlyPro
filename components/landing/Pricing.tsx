@@ -18,7 +18,9 @@ export default function Pricing() {
   const freeStandings = selectableAestheticIds("standings", "free").length;
   const freeMvp = selectableAestheticIds("mvp", "free").length;
   const freeAnnouncement = selectableAestheticIds("announcement", "free").length;
-  const totalStyles = selectableAestheticIds().length;
+  const allStandings = selectableAestheticIds("standings").length;
+  const allMvp = selectableAestheticIds("mvp").length;
+  const allAnnouncement = selectableAestheticIds("announcement").length;
 
   return (
     <PricingReveal>
@@ -53,7 +55,7 @@ export default function Pricing() {
                 chip={COPY.weekly.chip()}
                 bullets={[
                   COPY.weekly.bulletWithScans,
-                  COPY.weekly.bulletAllGraphics(totalStyles),
+                  COPY.weekly.bulletAllGraphics(allStandings, allMvp, allAnnouncement),
                   ...COPY.weekly.bulletsTail,
                 ]}
                 cta={{
@@ -70,7 +72,11 @@ export default function Pricing() {
                 tone="monthly"
                 subline={COPY.monthly.subline}
                 chip={COPY.monthly.chip()}
-                bullets={COPY.monthly.bullets}
+                bullets={[
+                  COPY.monthly.bulletWithScans,
+                  COPY.monthly.bulletAllGraphics(allStandings, allMvp, allAnnouncement),
+                  ...COPY.monthly.bulletsTail,
+                ]}
                 cta={{
                   label: COPY.monthly.ctaLabel,
                   href: buildWhatsAppUrl("monthly"),
