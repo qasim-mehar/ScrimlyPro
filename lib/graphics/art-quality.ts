@@ -42,6 +42,55 @@ export const ART_MIN_PSNR_DB = 40;
 export const ART_LOCAL_P999_MAX = 32;
 
 /**
+ * Named per-file exceptions to the gates above (owner decision, PR #30
+ * review): these files serve the listed WebP quality despite missing
+ * the 40 dB damage floor (and, for ewc-yellow, the p99.9 bound),
+ * because the owner inspected 100% crops at that quality and accepted
+ * them. The floors themselves are NOT lowered. Each entry pins the
+ * measured damage/p99.9 at generation time; the optimizer asserts the
+ * measured values still match (within 0.01 dB / exactly for p99.9)
+ * before serving an exception, and fails loudly otherwise — an
+ * exception can never silently widen to any other file, and a stale
+ * entry that matches no referenced art also fails the run.
+ */
+export type ArtPerFileException = {
+  /** "<skin>/<stem>" key, e.g. "ewc-yellow/overall". */
+  file: string;
+  /** Forced WebP quality for this file. */
+  quality: number;
+  /** Measured encoder damage (dB) of that candidate at exception time. */
+  damageDb: number;
+  /** Measured p99.9 absolute error of that candidate. */
+  p999: number;
+  /** Why this exception exists (owner decision reference). */
+  reason: string;
+};
+
+export const ART_PER_FILE_EXCEPTIONS: readonly ArtPerFileException[] = [
+  {
+    file: "ewc-yellow/overall",
+    quality: 95,
+    damageDb: 38.125,
+    p999: 35,
+    reason:
+      "Owner per-file exception (PR #30): accept webq95 below the 40 dB floor after 100% crop inspection (docs/reviews/gfx-a2-ewc-crimson-crops); best lossy damage overall was jpegq98 38.478 dB, still below floor, lossless exceeds master.",
+  },
+  {
+    file: "pmgc-crimson/overall",
+    quality: 95,
+    damageDb: 39.562,
+    p999: 34,
+    reason:
+      "Owner per-file exception (PR #30): accept webq95 below the 40 dB floor after 100% crop inspection (docs/reviews/gfx-a2-ewc-crimson-crops); best lossy damage overall was webq98 39.646 dB, still below floor, lossless exceeds master.",
+  },
+];
+
+/** The exception for one "<skin>/<stem>" file key, if any. */
+export function artPerFileException(fileKey: string): ArtPerFileException | undefined {
+  return ART_PER_FILE_EXCEPTIONS.find((e) => e.file === fileKey);
+}
+
+/**
  * Whether the stricter local check applies to one art file: native
  * width at most the compare width (no downscale headroom — encode
  * error lands at export scale), or baked-in labels in the art.

@@ -1,10 +1,15 @@
 # GFX-A2 review crops — ewc-yellow & pmgc-crimson (owner decision input)
 
-These two skins remain **copy-original** after GFX-A2: no lossy candidate
-clears the 40 dB encoder-damage floor, and the lossless WebP is not
-smaller than the master (see table). The owner decides whether to grant
-a per-file exception to the floor. The floor itself is **not** changed
-by these crops.
+**Decision applied (PR #30 follow-up):** the owner granted a named
+per-file exception for both skins at **WebP q95** (below). They no
+longer serve copy-original; the 40 dB floor and p99.9 limit are
+unchanged for every other file. These crops are the evidence reviewed
+for that decision and are kept for audit; delete this directory once
+the decision is final.
+
+Before that decision: both skins remained **copy-original** after
+GFX-A2 — no lossy candidate clears the 40 dB encoder-damage floor, and
+the lossless WebP is not smaller than the master (see table).
 
 Each PNG stacks three 100%-zoom panels (1080px-wide compare renders,
 magenta separators, labelled strips): decoded lossless reference at

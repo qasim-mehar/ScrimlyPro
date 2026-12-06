@@ -10,9 +10,11 @@ import {
 } from "@/lib/graphics";
 import {
   ART_MAX_WIDTH,
+  ART_PER_FILE_EXCEPTIONS,
   artNeedsLocalCheck,
   artOutputHeight,
   artOutputWidth,
+  artPerFileException,
 } from "@/lib/graphics/art-quality";
 import type { GraphicVariant } from "@/lib/graphics/types";
 
@@ -93,11 +95,14 @@ for (const [id, config] of Object.entries(AESTHETICS)) {
   }
 }
 
-/** D1 copy-originals: smallest passing candidate not smaller than master. */
-const COPIED_ORIGINALS = new Set([
-  "/templates/ewc-yellow/overall.png",
-  "/templates/pmgc-crimson/overall.png",
-]);
+/**
+ * D1 copy-originals: smallest passing candidate not smaller than master.
+ * Currently empty: the last two (ewc-yellow, pmgc-crimson) moved to
+ * named per-file exceptions below (owner decision, PR #30) and now
+ * serve exception-webq95. Exact pin — a future copy-original must be
+ * added here deliberately.
+ */
+const COPIED_ORIGINALS = new Set<string>([]);
 
 /**
  * Resized-JPEG-served skins (A2 candidate pool). Currently empty: under
@@ -240,6 +245,7 @@ describe("A2 served template art", () => {
       manifest.files.map((f) => f.path).slice().sort(),
     );
     const byPath = new Map(manifest.files.map((f) => [f.path, f]));
+    const matchedExceptions = new Set<string>();
     for (const { id, variant, src } of CASES) {
       const entry = byPath.get(`public${src}`);
       expect(entry, src).toBeDefined();
@@ -251,14 +257,26 @@ describe("A2 served template art", () => {
         bakedFor(AESTHETICS[id as keyof typeof AESTHETICS], variant),
       );
       expect(entry!.localCheck, src).toBe(expectedLocal);
+      const fileKey = `${id}/${src.split("/").pop()!.replace(/\.[^.]+$/, "")}`;
+      const exception = artPerFileException(fileKey);
       if (COPIED_ORIGINALS.has(src)) {
         expect(entry!.mode, src).toBe("copy-original");
+      } else if (exception) {
+        // Named per-file exception: exactly the lib list, nothing wider.
+        expect(entry!.mode, src).toBe(`exception-webq${exception.quality}`);
+        matchedExceptions.add(fileKey);
       } else if (LOSSLESS_WEBP_SERVED.has(src)) {
         expect(entry!.mode, src).toBe("lossless");
       } else {
         expect(entry!.mode, src).toMatch(/^(webq(90|95|98)|jpegq(90|95|98))$/);
       }
     }
+    // The exception set matches the lib list exactly, in both
+    // directions: no exception may silently widen to another file, and
+    // no listed exception may silently stop applying.
+    expect([...matchedExceptions].sort()).toEqual(
+      ART_PER_FILE_EXCEPTIONS.map((e) => e.file).sort(),
+    );
     // No manifest entry points outside the served public art tree.
     for (const f of manifest.files) {
       expect(f.path.startsWith("public/templates/"), f.path).toBe(true);

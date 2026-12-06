@@ -616,7 +616,7 @@ const EWC_YELLOW: TemplateConfig = {
   id: "ewc-yellow",
   name: "EWC Yellow",
   backgrounds: {
-    standings: { type: "image", src: "/templates/ewc-yellow/overall.png" },
+    standings: { type: "image", src: "/templates/ewc-yellow/overall.webp" },
     mvp: EWC_YELLOW_FALLBACK_BG,
     announcement: EWC_YELLOW_FALLBACK_BG,
   },
@@ -926,7 +926,7 @@ const PMGC_CRIMSON: TemplateConfig = {
   id: "pmgc-crimson",
   name: "PMGC Crimson",
   backgrounds: {
-    standings: { type: "image", src: "/templates/pmgc-crimson/overall.png" },
+    standings: { type: "image", src: "/templates/pmgc-crimson/overall.webp" },
     mvp: PMGC_CRIMSON_FALLBACK_BG,
     announcement: PMGC_CRIMSON_FALLBACK_BG,
   },

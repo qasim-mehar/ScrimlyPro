@@ -641,7 +641,7 @@ describe("ewc-yellow config (measured 24-slot art)", () => {
   it("points standings at the real art file, which exists on disk", () => {
     expect(config.backgrounds.standings).toEqual({
       type: "image",
-      src: "/templates/ewc-yellow/overall.png",
+      src: "/templates/ewc-yellow/overall.webp",
     });
     expect(() => readFileSync("design-sources/templates/ewc-yellow/overall.png")).not.toThrow();
   });
@@ -785,9 +785,9 @@ describe("image art quality gates (P5 Fix B, P6 sniff extension)", () => {
         { id: "neon-green", variant: "standings", file: "public/templates/neon-green/overall.webp", fitted: false },
         { id: "challengers-red", variant: "standings", file: "public/templates/challengers-red/overall.webp", fitted: false },
         { id: "challengers-red", variant: "mvp", file: "public/templates/challengers-red/mvp.webp", fitted: false },
-        { id: "ewc-yellow", variant: "standings", file: "public/templates/ewc-yellow/overall.png", fitted: false },
+        { id: "ewc-yellow", variant: "standings", file: "public/templates/ewc-yellow/overall.webp", fitted: false },
         { id: "onyx-green", variant: "standings", file: "public/templates/onyx-green/overall.webp", fitted: false },
-        { id: "pmgc-crimson", variant: "standings", file: "public/templates/pmgc-crimson/overall.png", fitted: false },
+        { id: "pmgc-crimson", variant: "standings", file: "public/templates/pmgc-crimson/overall.webp", fitted: false },
         // pmwi-violet's true PNG is 941×1672 (taller than 2:3) → uniformly
         // fitted by width (×1080/941, top -130.25) like the other fitted arts.
         { id: "pmwi-violet", variant: "standings", file: "public/templates/pmwi-violet/overall.webp", fitted: true },

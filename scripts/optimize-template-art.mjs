@@ -88,10 +88,12 @@ try {
 const {
   ART_COMPARE_WIDTH,
   ART_JPEG_CANDIDATE_QUALITIES,
+  ART_PER_FILE_EXCEPTIONS,
   ART_QUALITY_LADDER,
   artNeedsLocalCheck,
   artOutputHeight,
   artOutputWidth,
+  artPerFileException,
   damageMetrics,
   pickSmallestPassing,
   planManifestDeletions,
@@ -231,6 +233,7 @@ const prevManifestPaths = previousManifestFiles();
 
 const rows = [];
 const manifestEntries = [];
+const exceptionsMatched = new Set();
 let totalMasterBytes = 0;
 let totalServedBytes = 0;
 let rewrites = 0;
@@ -316,8 +319,37 @@ for (const src of referencedSrcs(aestheticsText)) {
   // the optimizer picks the smallest passing candidate overall.
   attempts.push({ label: "lossless", kind: "webp", bytes: losslessBuf.length, ...(await damageOf(losslessBuf)), buf: losslessBuf });
 
-  const picked = pickSmallestPassing(attempts, { localCheck });
+  let picked = pickSmallestPassing(attempts, { localCheck });
   if (!picked) throw new Error("internal: lossless candidate must always pass");
+
+  // Named per-file exceptions (owner decision): force the pinned
+  // candidate despite the floors, after verifying its measured
+  // damage/p99.9 still match the pinned values. The floors themselves
+  // are unchanged for every other file.
+  const fileKey = `${id}/${stem}`;
+  const exception = artPerFileException(fileKey);
+  let modeLabel = picked.label;
+  if (exception) {
+    const forced = attempts.find((a) => a.label === `webq${exception.quality}`);
+    if (!forced) {
+      console.error(`optimize-template-art: exception ${fileKey} candidate webq${exception.quality} missing`);
+      process.exit(1);
+    }
+    if (Math.abs(forced.damageDb - exception.damageDb) > 0.01 || forced.p999 !== exception.p999) {
+      console.error(
+        `optimize-template-art: exception ${fileKey} measured drift (damage ${forced.damageDb.toFixed(3)} vs pinned ${exception.damageDb}, p999 ${forced.p999} vs pinned ${exception.p999}) — refusing to serve unreviewed bytes`,
+      );
+      process.exit(1);
+    }
+    if (forced.bytes >= master.length) {
+      console.error(`optimize-template-art: exception ${fileKey} candidate is not smaller than its master`);
+      process.exit(1);
+    }
+    picked = forced;
+    modeLabel = `exception-${forced.label}`;
+    exceptionsMatched.add(fileKey);
+    console.log(`  note: per-file exception ${fileKey} (${exception.reason})`);
+  }
   const lossyAttempts = attempts.filter((a) => a.label !== "lossless");
   const bestLossy = lossyAttempts.reduce((a, b) => (b.damageDb > a.damageDb ? b : a), lossyAttempts[0]);
 
@@ -348,7 +380,7 @@ for (const src of referencedSrcs(aestheticsText)) {
   manifestEntries.push({
     src: servedSrc,
     path: servedRel,
-    mode: serveCopy ? "copy-original" : picked.label,
+    mode: serveCopy ? "copy-original" : modeLabel,
     bytes: servedBytes.length,
     localCheck,
   });
@@ -358,7 +390,7 @@ for (const src of referencedSrcs(aestheticsText)) {
     servedBytes: servedBytes.length,
     servedDims: `${servedMeta.width}x${servedMeta.height}`,
     format: meta.format,
-    mode: serveCopy ? "copy-original" : picked.label,
+    mode: serveCopy ? "copy-original" : modeLabel,
     damageDb: report.damageDb,
     p999: report.p999,
     max: report.max,
@@ -367,6 +399,17 @@ for (const src of referencedSrcs(aestheticsText)) {
     losslessBytes: losslessBuf.length,
     changed,
   });
+}
+
+// Every named exception must have matched exactly one referenced file —
+// a stale entry that matches nothing fails loudly instead of rotting.
+for (const exception of ART_PER_FILE_EXCEPTIONS) {
+  if (!exceptionsMatched.has(exception.file)) {
+    console.error(
+      `optimize-template-art: per-file exception ${exception.file} matched no referenced art — refusing (stale exception?)`,
+    );
+    process.exit(1);
+  }
 }
 
 // Manifest-recorded cleanup: delete only paths the PREVIOUS run served

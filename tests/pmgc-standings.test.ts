@@ -51,7 +51,7 @@ describe("pmgc-crimson standings config (measured 24-slot art)", () => {
   it("points standings at overall.png, which exists on disk", () => {
     expect(CONFIG.backgrounds.standings).toEqual({
       type: "image",
-      src: "/templates/pmgc-crimson/overall.png",
+      src: "/templates/pmgc-crimson/overall.webp",
     });
     expect(() => readFileSync("design-sources/templates/pmgc-crimson/overall.png")).not.toThrow();
     // MVP + announcement have no art: clean gradient fallbacks, never broken paths.

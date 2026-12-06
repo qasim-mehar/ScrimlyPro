@@ -65,10 +65,10 @@
       "localCheck": true
     },
     {
-      "src": "/templates/ewc-yellow/overall.png",
-      "path": "public/templates/ewc-yellow/overall.png",
-      "mode": "copy-original",
-      "bytes": 1728838,
+      "src": "/templates/ewc-yellow/overall.webp",
+      "path": "public/templates/ewc-yellow/overall.webp",
+      "mode": "exception-webq95",
+      "bytes": 336410,
       "localCheck": true
     },
     {
@@ -107,10 +107,10 @@
       "localCheck": true
     },
     {
-      "src": "/templates/pmgc-crimson/overall.png",
-      "path": "public/templates/pmgc-crimson/overall.png",
-      "mode": "copy-original",
-      "bytes": 1582858,
+      "src": "/templates/pmgc-crimson/overall.webp",
+      "path": "public/templates/pmgc-crimson/overall.webp",
+      "mode": "exception-webq95",
+      "bytes": 308978,
       "localCheck": true
     },
     {

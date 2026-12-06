@@ -6,10 +6,12 @@ import {
   ART_LOCAL_P999_MAX,
   ART_MAX_WIDTH,
   ART_MIN_PSNR_DB,
+  ART_PER_FILE_EXCEPTIONS,
   ART_QUALITY_LADDER,
   artNeedsLocalCheck,
   artOutputHeight,
   artOutputWidth,
+  artPerFileException,
   damageMetrics,
   isAcceptableDamage,
   pickSmallestPassing,
@@ -217,6 +219,38 @@ describe("manifest cleanup plan", () => {
         ["public/templates/a/x.webp"],
       ),
     ).toEqual([]);
+  });
+});
+
+describe("per-file exceptions (owner decisions, floors unchanged)", () => {
+  it("pins the exact exception list with measured values", () => {
+    expect(ART_PER_FILE_EXCEPTIONS).toHaveLength(2);
+    expect(ART_PER_FILE_EXCEPTIONS).toEqual([
+      expect.objectContaining({
+        file: "ewc-yellow/overall",
+        quality: 95,
+        damageDb: 38.125,
+        p999: 35,
+      }),
+      expect.objectContaining({
+        file: "pmgc-crimson/overall",
+        quality: 95,
+        damageDb: 39.562,
+        p999: 34,
+      }),
+    ]);
+    for (const e of ART_PER_FILE_EXCEPTIONS) {
+      expect(e.reason.length).toBeGreaterThan(20);
+      expect(e.damageDb).toBeLessThan(ART_MIN_PSNR_DB);
+    }
+  });
+
+  it("looks up exceptions by file key and misses everything else", () => {
+    expect(artPerFileException("ewc-yellow/overall")?.quality).toBe(95);
+    expect(artPerFileException("pmgc-crimson/overall")?.quality).toBe(95);
+    expect(artPerFileException("pmpl-light/overall")).toBeUndefined();
+    expect(artPerFileException("ewc-yellow/mvp")).toBeUndefined();
+    expect(artPerFileException("")).toBeUndefined();
   });
 });
 
