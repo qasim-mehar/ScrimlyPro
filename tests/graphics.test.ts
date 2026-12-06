@@ -562,7 +562,7 @@ describe("challengers-red standings config (measured 24-slot art)", () => {
   it("points standings at the real art file, which exists on disk", () => {
     expect(config.backgrounds.standings).toEqual({
       type: "image",
-      src: "/templates/challengers-red/overall.png",
+      src: "/templates/challengers-red/overall.webp",
     });
     expect(() => readFileSync("design-sources/templates/challengers-red/overall.png")).not.toThrow();
     expect(config.backgrounds.mvp).toEqual({
@@ -783,7 +783,7 @@ describe("image art quality gates (P5 Fix B, P6 sniff extension)", () => {
         { id: "pmpl-light", variant: "standings", file: "public/templates/pmpl-light/overall.webp", fitted: false },
         { id: "pmpl-light", variant: "announcement", file: "public/templates/pmpl-light/announcement.webp", fitted: false },
         { id: "neon-green", variant: "standings", file: "public/templates/neon-green/overall.webp", fitted: false },
-        { id: "challengers-red", variant: "standings", file: "public/templates/challengers-red/overall.png", fitted: false },
+        { id: "challengers-red", variant: "standings", file: "public/templates/challengers-red/overall.webp", fitted: false },
         { id: "challengers-red", variant: "mvp", file: "public/templates/challengers-red/mvp.webp", fitted: false },
         { id: "ewc-yellow", variant: "standings", file: "public/templates/ewc-yellow/overall.png", fitted: false },
         { id: "onyx-green", variant: "standings", file: "public/templates/onyx-green/overall.webp", fitted: false },
