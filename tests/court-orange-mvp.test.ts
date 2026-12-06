@@ -97,7 +97,7 @@ describe("court-orange — registration, header + team suppression", () => {
     expect(config.name).toBe("Court Orange (MVP)");
     expect(config.backgrounds.mvp).toMatchObject({
       type: "image",
-      src: "/templates/court-orange/mvp.png",
+      src: "/templates/court-orange/mvp.webp",
     });
     expect(config.mvpLayoutStyle).toBe("paper-banner");
   });

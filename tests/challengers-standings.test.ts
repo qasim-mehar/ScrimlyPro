@@ -46,10 +46,10 @@ describe("challengers-red standings config (measured 24-slot art)", () => {
   const standings = CONFIG.standings;
   const [left, right] = standings.columns;
 
-  it("points standings at the replaced overall.png, which exists on disk", () => {
+  it("points standings at the replaced overall.webp, which exists on disk", () => {
     expect(CONFIG.backgrounds.standings).toEqual({
       type: "image",
-      src: "/templates/challengers-red/overall.png",
+      src: "/templates/challengers-red/overall.webp",
     });
     expect(() => readFileSync("design-sources/templates/challengers-red/overall.png")).not.toThrow();
     // Still the mvp.png file for the MVP variant (never mvp.jpeg).

@@ -1,0 +1,264 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "src": "/templates/apex-blaze/mvp.webp",
+      "path": "public/templates/apex-blaze/mvp.webp",
+      "mode": "webq90",
+      "bytes": 167420,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/cardinal-gold/announcement.webp",
+      "path": "public/templates/cardinal-gold/announcement.webp",
+      "mode": "webq90",
+      "bytes": 180830,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/cardinal-gold/mvp.webp",
+      "path": "public/templates/cardinal-gold/mvp.webp",
+      "mode": "webq90",
+      "bytes": 209678,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/challengers-red/mvp.webp",
+      "path": "public/templates/challengers-red/mvp.webp",
+      "mode": "webq90",
+      "bytes": 231108,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/challengers-red/overall.webp",
+      "path": "public/templates/challengers-red/overall.webp",
+      "mode": "webq90",
+      "bytes": 169658,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/court-orange/mvp.webp",
+      "path": "public/templates/court-orange/mvp.webp",
+      "mode": "webq90",
+      "bytes": 476350,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/dusk-amber/mvp.webp",
+      "path": "public/templates/dusk-amber/mvp.webp",
+      "mode": "webq90",
+      "bytes": 989956,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/esports-clash/mvp.webp",
+      "path": "public/templates/esports-clash/mvp.webp",
+      "mode": "webq90",
+      "bytes": 188834,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/ewc-teal/overall.webp",
+      "path": "public/templates/ewc-teal/overall.webp",
+      "mode": "lossless",
+      "bytes": 1346578,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/ewc-yellow/overall.webp",
+      "path": "public/templates/ewc-yellow/overall.webp",
+      "mode": "exception-webq95",
+      "bytes": 336410,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/grunge-red/mvp.webp",
+      "path": "public/templates/grunge-red/mvp.webp",
+      "mode": "webq90",
+      "bytes": 354422,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/neon-green/overall.webp",
+      "path": "public/templates/neon-green/overall.webp",
+      "mode": "webq90",
+      "bytes": 93154,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/onyx-green/announcement.webp",
+      "path": "public/templates/onyx-green/announcement.webp",
+      "mode": "webq90",
+      "bytes": 316686,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/onyx-green/overall.webp",
+      "path": "public/templates/onyx-green/overall.webp",
+      "mode": "webq90",
+      "bytes": 293362,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmgc-aqua/overall.webp",
+      "path": "public/templates/pmgc-aqua/overall.webp",
+      "mode": "webq90",
+      "bytes": 251972,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmgc-crimson/overall.webp",
+      "path": "public/templates/pmgc-crimson/overall.webp",
+      "mode": "exception-webq95",
+      "bytes": 308978,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmgc-league-blue/overall.webp",
+      "path": "public/templates/pmgc-league-blue/overall.webp",
+      "mode": "lossless",
+      "bytes": 1200142,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmgc-sapphire/overall.webp",
+      "path": "public/templates/pmgc-sapphire/overall.webp",
+      "mode": "webq90",
+      "bytes": 144706,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmgo-brazil-green/overall.webp",
+      "path": "public/templates/pmgo-brazil-green/overall.webp",
+      "mode": "webq95",
+      "bytes": 198674,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmgo-teal/overall.webp",
+      "path": "public/templates/pmgo-teal/overall.webp",
+      "mode": "webq90",
+      "bytes": 570614,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmhi-crimson/standings.webp",
+      "path": "public/templates/pmhi-crimson/standings.webp",
+      "mode": "webq90",
+      "bytes": 448690,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmnc-pakistan-lime/overall.webp",
+      "path": "public/templates/pmnc-pakistan-lime/overall.webp",
+      "mode": "webq98",
+      "bytes": 730222,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmpl-light/announcement.webp",
+      "path": "public/templates/pmpl-light/announcement.webp",
+      "mode": "webq90",
+      "bytes": 87086,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmpl-light/overall.webp",
+      "path": "public/templates/pmpl-light/overall.webp",
+      "mode": "webq90",
+      "bytes": 73080,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmpl-sea-purple/standings.webp",
+      "path": "public/templates/pmpl-sea-purple/standings.webp",
+      "mode": "lossless",
+      "bytes": 1596692,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmrc-lime/overall.webp",
+      "path": "public/templates/pmrc-lime/overall.webp",
+      "mode": "lossless",
+      "bytes": 1185502,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmsl-cobalt/overall.webp",
+      "path": "public/templates/pmsl-cobalt/overall.webp",
+      "mode": "webq90",
+      "bytes": 166706,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmsl-csa-amber/standings.webp",
+      "path": "public/templates/pmsl-csa-amber/standings.webp",
+      "mode": "webq90",
+      "bytes": 353796,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmwc-blue/overall.webp",
+      "path": "public/templates/pmwc-blue/overall.webp",
+      "mode": "webq90",
+      "bytes": 109008,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmwc-orange/standings.webp",
+      "path": "public/templates/pmwc-orange/standings.webp",
+      "mode": "lossless",
+      "bytes": 1013462,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/pmwi-violet/overall.webp",
+      "path": "public/templates/pmwi-violet/overall.webp",
+      "mode": "webq90",
+      "bytes": 232624,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/royal-blue/announcement.webp",
+      "path": "public/templates/royal-blue/announcement.webp",
+      "mode": "webq90",
+      "bytes": 191530,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/rundown-orange/announcement.webp",
+      "path": "public/templates/rundown-orange/announcement.webp",
+      "mode": "webq90",
+      "bytes": 130966,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/urban-slate/mvp.webp",
+      "path": "public/templates/urban-slate/mvp.webp",
+      "mode": "webq90",
+      "bytes": 636428,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/varsity-orange/announcement.webp",
+      "path": "public/templates/varsity-orange/announcement.webp",
+      "mode": "webq90",
+      "bytes": 135754,
+      "localCheck": true
+    },
+    {
+      "src": "/templates/varsity-purple/announcement.webp",
+      "path": "public/templates/varsity-purple/announcement.webp",
+      "mode": "webq90",
+      "bytes": 309056,
+      "localCheck": false
+    },
+    {
+      "src": "/templates/varsity-yellow/announcement.webp",
+      "path": "public/templates/varsity-yellow/announcement.webp",
+      "mode": "lossless",
+      "bytes": 429984,
+      "localCheck": true
+    }
+  ]
+}
