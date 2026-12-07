@@ -1,11 +1,12 @@
 "use client";
 
 import clsx from "clsx";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
-import { WHATSAPP_URL } from "@/lib/contact";
+import { DiamondIcon } from "@/components/dashboard/icons";
 import {
   AESTHETICS,
+  isPremiumFreeAesthetic,
   selectableAestheticIds,
   type AestheticId,
   type GraphicVariant,
@@ -21,27 +22,19 @@ const HOVER_PREFETCH_DWELL_MS = 200;
 
 /** Shared aesthetic switch for every graphic preview. Only templates with real
  *  art for the given variant are offered — gradient fallbacks are never a
- *  selectable option.
- *  S1/D8: `lockedIds` (server-computed) renders those chips dimmed with a PRO
- *  badge; they are aria-disabled and clicking shows the upgrade hint instead
- *  of selecting. Default behavior is unchanged (admin + dev surfaces pass
- *  nothing). */
+ *  selectable option. Every graphic is free for everyone; the premium subset
+ *  renders first (see selectableAestheticIds) and is diamond-marked with
+ *  "premium design, free for everyone" wording for assistive tech. */
 export function AestheticChips({
   variant,
   activeId,
   onSelect,
-  lockedIds,
 }: {
   variant: GraphicVariant;
   activeId: AestheticId;
   onSelect: (id: AestheticId) => void;
-  /** Skins the viewer may not select (visible but locked). */
-  lockedIds?: AestheticId[];
 }) {
   const ids = selectableAestheticIds(variant);
-  const locked = new Set(lockedIds ?? []);
-  // Transient upgrade hint (cleared on any successful interaction).
-  const [hintShown, setHintShown] = useState(false);
   const pendingPrefetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Hover/focus is a strong intent signal: warm the art cache before the click
@@ -94,78 +87,49 @@ export function AestheticChips({
       aria-label={`Graphic aesthetic — ${variant}`}
       className="flex flex-wrap gap-1.5"
     >
+      {ids.some((id) => isPremiumFreeAesthetic(id, variant)) ? (
+        <p className="flex w-full items-center gap-1.5 text-[11px] font-medium text-dash-ink3">
+          <DiamondIcon width="12" height="12" aria-hidden="true" />
+          Premium design — free for everyone
+        </p>
+      ) : null}
       {ids.map((id) => {
         const active = id === activeId;
-        const isLocked = locked.has(id);
-        if (isLocked) {
-          return (
-            <button
-              key={id}
-              type="button"
-              aria-disabled="true"
-              aria-label={`${AESTHETICS[id]!.name} — Pro aesthetic`}
-              onClick={() => {
-                cancelPendingPrefetch();
-                // Never selects: the hint IS the outcome (R8 — no dead end).
-                setHintShown(true);
-              }}
-              onMouseEnter={() => scheduleHoverPrefetch(id)}
-              onMouseLeave={() => cancelPendingPrefetch()}
-              className={clsx(
-                "flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold opacity-45",
-                active
-                  ? "bg-dash-ink text-white"
-                  : "bg-dash-bg text-dash-ink2 hover:bg-dash-line/60 hover:text-dash-ink",
-                "cursor-not-allowed",
-              )}
-            >
-              {AESTHETICS[id]!.name}
-              <span
-                aria-hidden="true"
-                className="rounded-full bg-dash-ink px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white"
-              >
-                Pro
-              </span>
-            </button>
-          );
-        }
+        const premium = isPremiumFreeAesthetic(id, variant);
+        const name = AESTHETICS[id]!.name;
         return (
           <button
             key={id}
             type="button"
+            aria-pressed={active}
+            aria-label={
+              premium ? `${name} — premium design, free for everyone` : undefined
+            }
+            title={premium ? "Premium design, free for everyone" : undefined}
             onClick={() => {
               cancelPendingPrefetch();
-              setHintShown(false);
               onSelect(id);
             }}
             onMouseEnter={() => scheduleHoverPrefetch(id)}
             onMouseLeave={() => cancelPendingPrefetch()}
             onFocus={() => prefetchOnFocus(id)}
-            aria-pressed={active}
             className={clsx(
-              "min-h-9 rounded-full px-3.5 text-xs font-semibold transition-colors",
+              "flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors",
               active
                 ? "bg-dash-ink text-white"
                 : "bg-dash-bg text-dash-ink2 hover:bg-dash-line/60 hover:text-dash-ink",
             )}
           >
-            {AESTHETICS[id]!.name}
+            {premium ? (
+              <DiamondIcon width="13" height="13" aria-hidden="true" />
+            ) : null}
+            {name}
+            {premium ? (
+              <span className="sr-only"> — premium design, free for everyone</span>
+            ) : null}
           </button>
         );
       })}
-      {hintShown ? (
-        <p role="status" className="w-full text-[12px] font-medium text-dash-ink3">
-          That aesthetic is a Pro feature. Free plan graphics stay available.{" "}
-          <a
-            href={WHATSAPP_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-semibold text-dash-ink2 underline decoration-dash-line underline-offset-2 hover:text-dash-ink"
-          >
-            Upgrade on WhatsApp
-          </a>
-        </p>
-      ) : null}
     </div>
   );
 }

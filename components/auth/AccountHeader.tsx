@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import clsx from "clsx";
 
 import { PlusIcon, GridIcon } from "@/components/dashboard/icons";
-import { LogOutIcon } from "@/components/app/icons";
+import { AccountMenu } from "@/components/app/AccountMenu";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 
 /**
@@ -20,13 +20,15 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
  *
  * The one-user-one-org doctrine (S1/D10) makes /orgs/** a platform-admin-only
  * surface, so members get only Dashboard here. The routes stay for admins.
+ * Sign-out lives ONLY in the profile menu (AccountMenu, mounted below) —
+ * this header deliberately renders no standalone sign-out button, so the
+ * profile menu is reachable on every session surface too.
  */
 const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: GridIcon },
 ] as const;
 
 export function AccountHeader() {
-  const router = useRouter();
   const pathname = usePathname();
   const [email, setEmail] = useState<string | null>(null);
 
@@ -44,12 +46,6 @@ export function AccountHeader() {
   // App surfaces only — the landing page, both dashboards, the auth pages and
   // the public share/invite pages keep their own chrome untouched.
   if (!isAppRoute) return null;
-
-  async function signOut() {
-    await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
-    router.refresh();
-  }
 
   const hideNewScrim = pathname === "/sessions/new";
 
@@ -157,26 +153,8 @@ export function AccountHeader() {
             </span>
           ) : null}
 
-          <button
-            type="button"
-            onClick={() => {
-              void signOut();
-            }}
-            className="hidden min-h-10 items-center gap-1.5 rounded-full border border-dash-line bg-dash-surface px-4 text-sm font-semibold text-dash-ink2 transition-colors hover:bg-dash-subtle hover:text-dash-ink sm:flex"
-          >
-            <LogOutIcon width="16" height="16" />
-            Sign out
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void signOut();
-            }}
-            aria-label="Sign out"
-            className="flex size-10 items-center justify-center rounded-full border border-dash-line bg-dash-surface text-dash-ink2 transition-colors hover:bg-dash-subtle hover:text-dash-ink sm:hidden"
-          >
-            <LogOutIcon width="18" height="18" />
-          </button>
+          <AccountMenu email={email} />
+
         </div>
       </div>
     </header>

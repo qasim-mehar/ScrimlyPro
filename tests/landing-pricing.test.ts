@@ -141,20 +141,19 @@ describe("LP-2 Pricing section (render)", () => {
     expect(html).toContain("Enter results by hand");
   });
 
-  it("shows the real free style counts and total from the graphics config", () => {
+  it("shows the real all-graphics counts on the FREE card only (graphics are free for everyone)", () => {
     const html = renderPricing();
-    const standings = selectableAestheticIds("standings", "free").length;
-    const mvp = selectableAestheticIds("mvp", "free").length;
-    const announcement = selectableAestheticIds("announcement", "free").length;
-    expect(html).toContain(
-      `${standings} Standings, ${mvp} MVP, ${announcement} Announcement styles`,
-    );
     const allS = selectableAestheticIds("standings").length;
     const allM = selectableAestheticIds("mvp").length;
     const allA = selectableAestheticIds("announcement").length;
     const allGraphics = `All ${allS + allM + allA} graphics: ${allS} Standings, ${allM} MVP, ${allA} Announcement`;
-    // Weekly and Monthly both show the derived all-graphics line.
-    expect(html.split(allGraphics).length - 1).toBe(2);
+    // Exactly one card carries the all-graphics line: the free one. Paid
+    // cards differentiate on AI scans, not graphics.
+    expect(html.split(allGraphics).length - 1).toBe(1);
+    expect(html).toContain("Premium ◆ designs included — free for everyone");
+    expect(html).not.toContain("Starter styles");
+    expect(html).toContain("150 AI OCR scans every week");
+    expect(html).toContain("600 AI OCR scans every month");
     // price is readable by screen readers as a full phrase
     expect(html).toContain("PKR 300 per week");
     expect(html).toContain("PKR 1,000 per month");

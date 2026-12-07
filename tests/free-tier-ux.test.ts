@@ -14,6 +14,7 @@ import {
 import { UploadPanel } from "@/components/matches/UploadPanel";
 import { ReviewForm } from "@/components/matches/ReviewForm";
 import { AccountHeader } from "@/components/auth/AccountHeader";
+import { Sidebar } from "@/components/dashboard/sidebar";
 import { WhatsAppCta } from "@/components/app/WhatsAppCta";
 import { PlanCard } from "@/components/dashboard/PlanCard";
 import { WHATSAPP_DISPLAY, WHATSAPP_URL } from "@/lib/contact";
@@ -313,6 +314,65 @@ describe("member header navigation", () => {
     expect(html).toContain("Dashboard");
     expect(html).not.toContain("Organizations");
     expect(html).not.toContain('href="/orgs"');
+    // Sign-out lives only in the profile menu (AccountMenu) — the app
+    // header mount it (avatar button) but renders no standalone sign-out.
+    expect(html).toContain("Open account menu");
+    expect(html).not.toContain("Sign out");
+    expect(html).not.toContain("signOut");
+  });
+});
+
+describe("dashboard sidebar nav (live items only)", () => {
+  it("renders Dashboard / Sessions / Attention and no dead Soon items", () => {
+    const html = renderToStaticMarkup(
+      h(Sidebar, { counts: { sessions: 3, attention: 2 } }),
+    );
+    expect(html).toContain("Dashboard");
+    expect(html).toContain('href="/sessions"');
+    expect(html).toContain("Sessions");
+    expect(html).toContain("/dashboard#attention");
+    expect(html).toContain("Attention");
+    for (const dead of [
+      "Matches",
+      "Screenshots",
+      "Share links",
+      "AI reader",
+      "Team",
+      "Reports",
+      "Settings",
+      "Soon",
+      "coming soon",
+      "Scrimly AI",
+    ]) {
+      expect(html, dead).not.toContain(dead);
+    }
+    // Standings must not appear as a nav item either (checked as a link:
+    // the sidebar contains no standings text at all).
+    expect(html).not.toContain("Standings");
+  });
+
+  it("keeps the ?org= context on Sessions/Attention links when present", () => {
+    const html = renderToStaticMarkup(
+      h(Sidebar, {
+        counts: { sessions: 5, attention: 1 },
+        orgParam: "org-b-uuid",
+      }),
+    );
+    expect(html).toContain('href="/sessions?org=org-b-uuid"');
+    expect(html).toContain('href="/dashboard?org=org-b-uuid#attention"');
+  });
+});
+
+describe("create-session wizard (no aesthetic picker)", () => {
+  it("has no Graphic aesthetic affordance and no tier narrowing", () => {
+    const src = readFileSync("components/forms/CreateSessionWizard.tsx", "utf8");
+    expect(src).not.toContain("Graphic aesthetic");
+    expect(src).not.toContain("allowedTemplates");
+    expect(src).not.toContain("PRO-badged");
+    expect(src).not.toContain("lockedTemplates");
+    // The internal default is stored silently so server validation is intact.
+    expect(src).toContain("defaultAestheticId()");
+    expect(src).toContain("templateId");
   });
 });
 
@@ -344,14 +404,16 @@ describe("WhatsApp upgrade CTA", () => {
     expect(html).toContain(WHATSAPP_DISPLAY);
   });
 
-  it("AestheticChips hint uses the shared URL and new copy", () => {
+  it("AestheticChips no longer gates any graphic behind Pro", () => {
     const src = readFileSync("components/graphics/AestheticChips.tsx", "utf8");
-    expect(src).toContain("WHATSAPP_URL");
-    expect(src).toContain("Upgrade on WhatsApp");
-    expect(src).toContain(
-      "That aesthetic is a Pro feature. Free plan graphics stay available.",
-    );
-    expect(src).not.toContain("scrimlypro.com to");
+    // All graphics are free: no WhatsApp upgrade hint, no Pro badge copy.
+    expect(src).not.toContain("WHATSAPP_URL");
+    expect(src).not.toContain("Upgrade on WhatsApp");
+    expect(src).not.toContain("That aesthetic is a Pro feature");
+    expect(src).not.toContain("Pro aesthetic");
+    // Premium designs are diamond-marked as free for everyone instead.
+    expect(src).toContain("premium design, free for everyone");
+    expect(src).toContain("DiamondIcon");
   });
 
   it("OCR quota copy carries the display number, not the old upgrade copy", () => {

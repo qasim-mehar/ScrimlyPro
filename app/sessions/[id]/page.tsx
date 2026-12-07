@@ -5,8 +5,6 @@ import SessionView from "@/components/session/SessionView";
 import { withUserDb } from "@/lib/db/user";
 import { listShareLinks } from "@/lib/share/links";
 import { standingsSubtitle, withRanks } from "@/lib/graphics/standings";
-import { lockedAestheticIds as lockedAestheticsFor } from "@/lib/graphics/availability";
-import { getViewerEntitlement } from "@/lib/subscriptions/queries";
 import { computeStandings } from "@/lib/scoring";
 import { getSessionPageData, nextMatchNumber, sessionNudge } from "@/lib/sessions/queries";
 
@@ -28,12 +26,9 @@ export default async function SessionPage({
   );
   if (!data) notFound();
 
-  // S1/D8: the Graphics picker locks non-free aesthetics for a free-tier
-  // viewer (server-computed; the client never fetches entitlement state).
-  // Existing sessions with paid skins keep rendering forever (legacy-row law).
-  const entitlement = await getViewerEntitlement(user);
-  const lockedAestheticIds =
-    entitlement && !entitlement.allGraphics ? lockedAestheticsFor(undefined, "free") : undefined;
+  // Every graphic is free for everyone (owner decision) — the Graphics
+  // picker needs no entitlement input. AI scanning stays Pro-gated on the
+  // match pages as before.
 
   // Share links for this session (member-visible; hashes never selected).
   // Kept while the panel is parked in SessionView (SHOW_SHARE_PANEL) so the
@@ -72,7 +67,6 @@ export default async function SessionPage({
       mvp={data.mvp}
       nudge={nudge}
       shareLinks={shareLinks}
-      lockedAestheticIds={lockedAestheticIds}
     />
   );
 }

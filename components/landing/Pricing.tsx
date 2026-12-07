@@ -15,9 +15,8 @@ import styles from "./pricing/Pricing.module.css";
  * client JS is PricingReveal's IntersectionObserver wrapper.
  */
 export default function Pricing() {
-  const freeStandings = selectableAestheticIds("standings", "free").length;
-  const freeMvp = selectableAestheticIds("mvp", "free").length;
-  const freeAnnouncement = selectableAestheticIds("announcement", "free").length;
+  // Every graphic is free for everyone — the free card carries the live
+  // all-graphics counts; paid cards differentiate on AI scans only.
   const allStandings = selectableAestheticIds("standings").length;
   const allMvp = selectableAestheticIds("mvp").length;
   const allAnnouncement = selectableAestheticIds("announcement").length;
@@ -37,7 +36,7 @@ export default function Pricing() {
                 plan={planById("free")}
                 tone="free"
                 subline={COPY.free.subline}
-                chip={COPY.free.chip(freeStandings, freeMvp, freeAnnouncement)}
+                chip={COPY.free.chip(allStandings, allMvp, allAnnouncement)}
                 bullets={COPY.free.bullets}
                 cta={{
                   label: COPY.free.ctaLabel,
@@ -55,7 +54,6 @@ export default function Pricing() {
                 chip={COPY.weekly.chip()}
                 bullets={[
                   COPY.weekly.bulletWithScans,
-                  COPY.weekly.bulletAllGraphics(allStandings, allMvp, allAnnouncement),
                   ...COPY.weekly.bulletsTail,
                 ]}
                 cta={{
@@ -74,7 +72,6 @@ export default function Pricing() {
                 chip={COPY.monthly.chip()}
                 bullets={[
                   COPY.monthly.bulletWithScans,
-                  COPY.monthly.bulletAllGraphics(allStandings, allMvp, allAnnouncement),
                   ...COPY.monthly.bulletsTail,
                 ]}
                 cta={{

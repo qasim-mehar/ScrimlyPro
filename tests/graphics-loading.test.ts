@@ -135,11 +135,12 @@ describe("graphic art loading guarantees (source)", () => {
   it("dwell-gates hover prefetch; focus stays immediate", () => {
     const src = read("components/graphics/AestheticChips.tsx");
     expect(src).toContain("const HOVER_PREFETCH_DWELL_MS = 200;");
-    // Hover schedules (both locked and unlocked chips); it never fires
-    // immediately, and leaving a chip cancels the pending dwell.
+    // Hover schedules the dwell; it never fires immediately, and leaving a
+    // chip cancels the pending dwell. (One chip branch now — the former
+    // locked-chip branch was retired when all graphics became free.)
     expect(src).not.toContain("onMouseEnter={() => prefetch(id)}");
-    expect((src.match(/onMouseEnter=\{\(\) => scheduleHoverPrefetch\(id\)\}/g) ?? []).length).toBe(2);
-    expect((src.match(/onMouseLeave=\{\(\) => cancelPendingPrefetch\(\)\}/g) ?? []).length).toBe(2);
+    expect((src.match(/onMouseEnter=\{\(\) => scheduleHoverPrefetch\(id\)\}/g) ?? []).length).toBe(1);
+    expect((src.match(/onMouseLeave=\{\(\) => cancelPendingPrefetch\(\)\}/g) ?? []).length).toBe(1);
     // Scheduling clears any prior pending timer, then fires after the
     // dwell — the once-per-src mark happens at fire time, not schedule time.
     const scheduleBody = src.match(
@@ -160,9 +161,10 @@ describe("graphic art loading guarantees (source)", () => {
     expect(focusBody).toContain("cancelPendingPrefetch()");
     expect(focusBody).toContain("prefetch(id)");
     expect(focusBody).not.toContain("setTimeout");
-    // Clicking (select or locked hint) clears any pending dwell.
-    expect((src.match(/cancelPendingPrefetch\(\);\n\s+setHintShown\(false\);/g) ?? []).length).toBe(1);
-    expect((src.match(/cancelPendingPrefetch\(\);\n\s+\/\/ Never selects/g) ?? []).length).toBe(1);
+    // Clicking a chip clears any pending dwell. (The former locked-chip
+    // hint click is gone — every chip selects now.)
+    expect((src.match(/cancelPendingPrefetch\(\);\n\s+onSelect\(id\);/g) ?? []).length).toBe(1);
+    expect(src).not.toContain("setHintShown");
     // Unmount cleanup clears the pending timer.
     const cleanupBody = src.match(/return \(\) => \{([\s\S]*?)\};\s*\}, \[\]\);/)?.[1];
     expect(cleanupBody).toBeDefined();

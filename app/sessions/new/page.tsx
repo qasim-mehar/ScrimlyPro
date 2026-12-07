@@ -3,8 +3,6 @@ import { PageHeader } from "@/components/app/ui";
 import { requireUser } from "@/lib/auth/action-guard";
 import { withUserDb } from "@/lib/db/user";
 import { ensurePersonalOrg, getActiveOrgs } from "@/lib/orgs/orgs";
-import { selectableAestheticIds } from "@/lib/graphics/availability";
-import { getViewerEntitlement } from "@/lib/subscriptions/queries";
 
 /**
  * WP6: authenticated users only (defense in depth — createSessionAction
@@ -15,24 +13,16 @@ import { getViewerEntitlement } from "@/lib/subscriptions/queries";
  * is re-verified server-side on submit — the client list is convenience,
  * never authorization.
  *
- * S1/D8: the wizard receives the caller's allowed aesthetics (server-computed
- * from the entitlement); non-free skins render dimmed with a PRO badge and
- * cannot be selected. The same derivation runs in the create action, so a
- * hand-crafted POST is rejected server-side.
+ * Owner decision: no aesthetic choice at creation — the wizard stores an
+ * internal default silently and users pick per graphic inside the session.
+ * Every graphic is free for everyone, so no entitlement input is needed here.
  */
 export default async function NewSessionPage() {
   const user = await requireUser();
-  const [orgs, entitlement] = await Promise.all([
-    withUserDb({ sub: user.id }, async (userDb) => {
-      await ensurePersonalOrg(userDb, user.id);
-      return getActiveOrgs(userDb, user.id);
-    }),
-    getViewerEntitlement(user),
-  ]);
-  const allowedTemplates =
-    entitlement && !entitlement.allGraphics
-      ? selectableAestheticIds(undefined, "free")
-      : undefined;
+  const orgs = await withUserDb({ sub: user.id }, async (userDb) => {
+    await ensurePersonalOrg(userDb, user.id);
+    return getActiveOrgs(userDb, user.id);
+  });
 
   return (
     <main className="mx-auto w-full max-w-[1120px] px-4 py-6 sm:px-6 lg:py-8">
@@ -42,7 +32,7 @@ export default async function NewSessionPage() {
         title="New scrim"
         description="Set the format, add the teams, and ScrimlyPro will turn each screenshot into confirmed standings."
       />
-      <CreateSessionWizard orgs={orgs} allowedTemplates={allowedTemplates} />
+      <CreateSessionWizard orgs={orgs} />
     </main>
   );
 }

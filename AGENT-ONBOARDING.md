@@ -276,7 +276,7 @@ build failure, not a style nit.
 - **AI entitlement law (S2, supersedes S1 trial):** `resolveEntitlement()`
   (`lib/subscriptions/entitlement.ts`) decides AI access — admin override
   (unlimited) → paid (active row on any plan: `monthly` / `weekly` /
-  `trial-weekly`, `expires_at > now`) → free (no AI, free aesthetics only).
+  `trial-weekly`, `expires_at > now`) → free (no AI; all graphics are free).
   There is NO global trial tier: a missing, expired, or revoked row has no AI
   access. `/api/ocr` returns **403 `SUBSCRIPTION_REQUIRED`** before any model
   call or usage row; the quota gate is `lib/subscriptions/quotas.ts`
@@ -612,9 +612,9 @@ lines above; only whitelisted fields survive (no names/images/prompt text).
 - Sessions are created inside an org context (the member dashboard's org
   switcher passes `?org=<id>`, membership-validated).
 - **S2 subscriptions sit above org quotas:** `lib/subscriptions/**` resolves a
-  per-user entitlement (§4.5) that decides AI access, the OCR allowance/window,
-  and graphic access. Free tier (no active row) has no AI and only
-  `FREE_AESTHETIC_IDS`; paid is an active `subscriptions` row (`monthly` /
+  per-user entitlement (§4.5) that decides AI access and the OCR allowance/window.
+  Free tier (no active row) has no AI; every graphic is free for everyone
+  (premium subset first, diamond-marked — §6.8). Paid is an active `subscriptions` row (`monthly` /
   `weekly` / `trial-weekly`) with `expires_at` in the future. There is no global
   trial tier. Dashboard chrome (`PlanCard`, `ExpiringSoonCard`) is driven by the
   same pure resolver — never re-derive plan state in a component.
@@ -690,13 +690,17 @@ lines above; only whitelisted fields survive (no names/images/prompt text).
   rows exist for legacy data and dev tools. `lib/sessions/input.ts` validates
   `VALID_TEMPLATE_IDS = selectableAestheticIds()`. `getTemplate()` falls back
   to dark-gold for unknown/legacy ids so historical rows never crash.
-- **Entitlement-gated skins (S1):** `lib/graphics/availability.ts` also exports
-  `FREE_AESTHETIC_IDS`, `lockedAestheticIds()` and
-  `selectableAestheticIds(variant?, tier)` (tier `"free"`). Non-free skins stay
-  VISIBLE but render dimmed with a PRO badge for free-tier users; they are
-  validated as blocked on `/sessions/new` and re-checked on `/sessions/[id]`
-  (never trusted from the client). Aesthetic count is unchanged — gating is a
-  plan layer, not a removal of art.
+- **All graphics free (owner decision, supersedes S1/D8):** there is no free
+  set and no locked set — `FREE_AESTHETIC_IDS`/`lockedAestheticIds()` are
+  retired. `PREMIUM_FREE_BY_VARIANT` in `lib/graphics/availability.ts` lists
+  the premium subset per variant (exact pinned order); those skins render
+  FIRST in every picker with a diamond meaning "premium design, still free"
+  (aria-label + title carry the words). `selectableAestheticIds(variant?, tier?)`
+  returns the full art-backed set on every tier (the `tier` param remains for
+  caller compatibility only). Aesthetics are picked per-graphic inside the
+  session — the create wizard stores an internal default silently. AI
+  scanning remains the paid differentiator. Legacy stored templateIds still
+  resolve via `getTemplate()`.
 - `TemplateConfig` (engine v3) key ideas: per-variant `backgrounds`;
   `statColumns`; per-variant `labelsBakedIn` / `subtitleBakedIn`;
   `variantHeaders` + `headerFor()`; `singleColumn` (neon's one full-width
@@ -1264,8 +1268,9 @@ Build history referenced in comments and reports:
     load `.claude/skills/impeccable/` guidance before shaping UI, and keep
     copy free of AI-slop patterns (`.claude/skills/no-ai-slop-text.md`).
 14. **Never bypass entitlement.** Use `resolveEntitlement()` and the pure
-    `lib/subscriptions/*` helpers; free tier gets no AI and only
-    `FREE_AESTHETIC_IDS`, with expired rows treated as cancel (no trial fallback).
+    `lib/subscriptions/*` helpers; free tier gets no AI (graphics are all
+    free — never gate a graphic on entitlement), with expired rows treated
+    as cancel (no trial fallback).
 15. **Keep the OCR queue single-process.** Never add a second `next start`
     replica or pm2 cluster mode without first replacing the in-memory registry
     with a DB-backed queue. Model-chain/queue changes need the eval harness and
