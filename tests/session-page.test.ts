@@ -310,6 +310,116 @@ describe("session page", () => {
     ).toHaveLength(0);
   });
 
+  it("unlock rebuild does not relearn a name acknowledged as duplicated across two teams in the remaining match", async () => {
+    await db.insert(sessions).values({
+      id: "samb",
+      userId: "99999999-9999-9999-9999-999999999994",
+      orgId: await ensureOrg(db, "99999999-9999-9999-9999-999999999994"),
+      name: "Ambiguous Duplicate Fixture",
+      plannedMatches: 6,
+      teamCount: 2,
+      templateId: "dark-gold",
+      scoringRules: RULES,
+      status: "active",
+      createdAt: "2025-01-01T00:00:00.000Z",
+    });
+    await db.insert(teams).values([
+      { id: "t1", sessionId: "samb", name: "Alpha" },
+      { id: "t2", sessionId: "samb", name: "Bravo" },
+    ]);
+    await db.insert(matches).values([
+      {
+        id: "amb-m1",
+        sessionId: "samb",
+        matchNo: 1,
+        status: "confirmed",
+        createdAt: "2025-01-01T00:00:00.000Z",
+        confirmedAt: "2025-01-01T00:05:00.000Z",
+      },
+      {
+        id: "amb-m2",
+        sessionId: "samb",
+        matchNo: 2,
+        status: "confirmed",
+        createdAt: "2025-01-01T00:00:00.000Z",
+        confirmedAt: "2025-01-01T00:10:00.000Z",
+      },
+    ]);
+    // m1 stores the acknowledged duplicate: "SharedAce" on BOTH teams
+    // (only possible via the confirm-time acknowledgement). m2 is the
+    // match that gets unlocked; rebuild then runs from m1 alone.
+    await db.insert(matchResults).values([
+      {
+        id: "amb-r1",
+        matchId: "amb-m1",
+        teamId: "t1",
+        placement: 1,
+        kills: 5,
+        placementPoints: 10,
+        players: [
+          { name: "SharedAce", kills: 3 },
+          { name: "A1", kills: 2 },
+        ],
+      },
+      {
+        id: "amb-r2",
+        matchId: "amb-m1",
+        teamId: "t2",
+        placement: 2,
+        kills: 4,
+        placementPoints: 6,
+        players: [
+          { name: "sharedace", kills: 2 },
+          { name: "B1", kills: 2 },
+        ],
+      },
+      {
+        id: "amb-r3",
+        matchId: "amb-m2",
+        teamId: "t1",
+        placement: 1,
+        kills: 3,
+        placementPoints: 10,
+        players: [
+          { name: "A1", kills: 2 },
+          { name: "A2", kills: 1 },
+        ],
+      },
+      {
+        id: "amb-r4",
+        matchId: "amb-m2",
+        teamId: "t2",
+        placement: 2,
+        kills: 1,
+        placementPoints: 6,
+        players: [{ name: "B1", kills: 1 }],
+      },
+    ]);
+    // Rosters as confirm-time learning left them: SharedAce on NEITHER
+    // team (skipped as ambiguous); A2 present only via m2.
+    await db.insert(rosters).values([
+      { teamId: "t1", playerNorm: "a1", displayName: "A1" },
+      { teamId: "t1", playerNorm: "a2", displayName: "A2" },
+      { teamId: "t2", playerNorm: "b1", displayName: "B1" },
+    ]);
+
+    expect(await unlockMatch(db, "samb", "amb-m2")).toEqual({ ok: true });
+
+    const rosterRows = await db
+      .select()
+      .from(rosters)
+      .orderBy(asc(rosters.teamId), asc(rosters.playerNorm));
+    // Rebuilt from m1 only: the ambiguous name stays absent from BOTH
+    // teams, m1's unique players remain, m2-only A2 is gone.
+    expect(rosterRows).toEqual([
+      { teamId: "t1", playerNorm: "a1", displayName: "A1" },
+      { teamId: "t2", playerNorm: "b1", displayName: "B1" },
+    ]);
+    expect(
+      rosterRows.some((r) => r.playerNorm === "sharedace"),
+    ).toBe(false);
+  });
+
   it("markComplete / reopen transitions, double-complete safe", async () => {
     await seedTwoConfirmed(db);
 

@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -141,20 +142,19 @@ describe("LP-2 Pricing section (render)", () => {
     expect(html).toContain("Enter results by hand");
   });
 
-  it("shows the real free style counts and total from the graphics config", () => {
+  it("shows the real all-graphics counts on the FREE card only (graphics are free for everyone)", () => {
     const html = renderPricing();
-    const standings = selectableAestheticIds("standings", "free").length;
-    const mvp = selectableAestheticIds("mvp", "free").length;
-    const announcement = selectableAestheticIds("announcement", "free").length;
-    expect(html).toContain(
-      `${standings} Standings, ${mvp} MVP, ${announcement} Announcement styles`,
-    );
     const allS = selectableAestheticIds("standings").length;
     const allM = selectableAestheticIds("mvp").length;
     const allA = selectableAestheticIds("announcement").length;
     const allGraphics = `All ${allS + allM + allA} graphics: ${allS} Standings, ${allM} MVP, ${allA} Announcement`;
-    // Weekly and Monthly both show the derived all-graphics line.
-    expect(html.split(allGraphics).length - 1).toBe(2);
+    // Exactly one card carries the all-graphics line: the free one. Paid
+    // cards differentiate on AI scans, not graphics.
+    expect(html.split(allGraphics).length - 1).toBe(1);
+    expect(html).toContain("Premium ◆ designs included — free for everyone");
+    expect(html).not.toContain("Starter styles");
+    expect(html).toContain("150 AI OCR scans every week");
+    expect(html).toContain("600 AI OCR scans every month");
     // price is readable by screen readers as a full phrase
     expect(html).toContain("PKR 300 per week");
     expect(html).toContain("PKR 1,000 per month");
@@ -177,5 +177,43 @@ describe("LP-2 Pricing section (render)", () => {
     expect(css).toContain("@media (prefers-reduced-motion: reduce)");
     expect(css).toContain(":focus-visible");
     expect(css).toContain("overflow-x: clip");
+  });
+});
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? sourceFiles(path) : [path];
+  });
+}
+
+describe("marketing copy sweep — graphics are free, AI scans are paid", () => {
+  it("no customer-facing surface claims graphics are paid or limited", () => {
+    const files = [
+      ...sourceFiles("components/landing"),
+      ...sourceFiles("lib/landing"),
+      "app/page.tsx",
+      "components/site-footer.tsx",
+    ];
+    const forbidden = [
+      /Starter styles/i,
+      /Pro aesthetic/i,
+      /PRO-badged/i,
+      /paid[^.]*graphic/i,
+      /graphics? (?:are|is) (?:a )?paid/i,
+      /unlock[^.]*graphic/i,
+    ];
+    for (const file of files) {
+      const text = readFileSync(file, "utf8");
+      for (const pattern of forbidden) {
+        expect(text, `${file} must not match ${pattern}`).not.toMatch(pattern);
+      }
+    }
+  });
+
+  it("the free plan advertises premium designs as included and free", () => {
+    const html = renderPricing();
+    expect(html).toContain("Premium ◆ designs included — free for everyone");
+    expect(html).toContain("AI scans are on paid plans");
   });
 });

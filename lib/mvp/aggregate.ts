@@ -23,6 +23,12 @@ export type MvpSourceRow = {
   teamId: string;
   matchNo: number;
   players: ReadonlyArray<{ name: string; kills: number }>;
+  /**
+   * Guest result (match_results.is_guest): guest kills never feed the MVP
+   * draft. Optional so pre-guest callers/fixtures keep aggregating; only
+   * the literal `true` excludes a row.
+   */
+  isGuest?: boolean;
 };
 
 export type PlayerAggregate = {
@@ -82,7 +88,10 @@ function compareAggregates(a: PlayerAggregate, b: PlayerAggregate): number {
 }
 
 export function aggregatePlayers(rows: MvpSourceRow[]): PlayerAggregate[] {
-  const ordered = rows.slice().sort((a, b) => a.matchNo - b.matchNo);
+  // Guest results are excluded up front — a guest player's kills belong to
+  // match history, never to the Top-5 draft (Phase 2 remainder).
+  const competitive = rows.filter((row) => row.isGuest !== true);
+  const ordered = competitive.slice().sort((a, b) => a.matchNo - b.matchNo);
   const teams = new Map<string, PlayerAggregate[]>();
   for (const row of ordered) {
     let team = teams.get(row.teamId);

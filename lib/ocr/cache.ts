@@ -9,6 +9,7 @@
 
 import { createHash } from "node:crypto";
 
+import { OCR_PROMPT_VERSION } from "@/lib/gemini/client";
 import { pacificDayKey } from "@/lib/gemini/queue";
 import type { RawSquad } from "@/lib/db/schema";
 import type { ValidationWarning } from "@/lib/gemini/validate";
@@ -44,25 +45,61 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+/**
+ * Re-derive the TEAM_COUNT_MISMATCH warning for the session actually being
+ * served. The cache key deliberately excludes team count (same screenshots
+ * read identically for a 16- and a 19-team setup), so a warning minted for
+ * one session's count must never be served verbatim to another: the
+ * mismatch is re-stated against `expected` here, while every other warning
+ * (LOBBY_KILLS_HIGH) is a property of the read itself and passes through.
+ */
+export function warningsForTeamCount(
+  warnings: readonly ValidationWarning[],
+  extracted: number,
+  expected: number,
+): ValidationWarning[] {
+  const kept = warnings.filter((warning) => warning.code !== "TEAM_COUNT_MISMATCH");
+  if (extracted === expected) return kept;
+  return [
+    { code: "TEAM_COUNT_MISMATCH" as const, extracted, expected },
+    ...kept,
+  ];
+}
+
 /** SHA-256 of the raw uploaded image bytes (hex). */
 export function imageContentHash(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
 /**
- * Order-insensitive key: SHA-256 of the SORTED per-image content hashes,
- * suffixed with the team count so different lobby sizes never collide.
+ * Order-SENSITIVE key: SHA-256 of the per-image content hashes in UPLOAD
+ * ORDER (never sorted), suffixed with the OCR prompt version.
+ *
+ * Trade-off (deliberate): `sourceScreenshots` indices are positions in one
+ * upload's order, so a cache hit may only carry the original attribution
+ * when the re-upload arrives in the SAME order. Making the key
+ * order-sensitive guarantees that — a hit's attribution is honest by
+ * construction — at the price that a reordered re-upload of the same
+ * screenshots misses the cache (and re-pays for a live read) instead of
+ * being served a read whose screenshot labels point at the wrong images.
+ * Honest miss beats wrong evidence.
+ *
+ * The session's team count is deliberately NOT part of the key: the prompt
+ * treats that count as a hint, so the same screenshots read identically
+ * for a 16-team setup and for the same session after an organizer fixes
+ * it to 19 — correcting the setup after a read must never re-pay for the
+ * same screenshots. The prompt version keeps stale reads from poisoning
+ * a future prompt wording.
  */
 export function ocrCacheKey(
   images: readonly { dataBase64: string }[],
-  teamCount: number,
+  promptVersion: number | string = OCR_PROMPT_VERSION,
 ): string {
   const hashes = images.map((image) =>
     imageContentHash(Buffer.from(image.dataBase64, "base64")),
   );
-  hashes.sort(); // lexical sort of hex digests — stable and locale-free
   return createHash("sha256")
-    .update(`${hashes.join(",")}:${teamCount}`)
+    .update(`${hashes.join(",")}:${promptVersion}`)
     .digest("hex");
 }
 

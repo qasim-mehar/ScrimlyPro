@@ -57,9 +57,12 @@ export type Entitlement = {
   ocrWindowStart: Date | null;
   /** Subscription expiry — null for free/admin. */
   expiringAt: Date | null;
-  /** false → FREE_AESTHETIC_IDS only (non-free skins stay visible, dimmed,
-   *  with a PRO badge). */
-  allGraphics: boolean;
+  /** LEGACY reporting field, renamed from `allGraphics` for clarity —
+   *  graphics are NO LONGER gated on entitlement (owner decision
+   *  superseding S1/D8: every graphic is free for everyone, premium designs
+   *  first). AI scans remain the paid difference. Nothing may consult this
+   *  field to decide what a user can generate. */
+  legacyAllGraphics: boolean;
 };
 
 /** Whole-UTC-day constant for the day math below. */
@@ -75,16 +78,17 @@ function isActiveAt(sub: SubscriptionRow, now: Date): boolean {
  * the server-verified platform-admin bit (isPlatformAdmin(userId),
  * lib/auth/platform-role.ts — never a cookie/header/client state).
  *
- * - admin override: unlimited AI, all graphics, no subscription needed (D12).
+ * - admin override: unlimited AI, no subscription needed (D12).
  *   The override keys on the EFFECTIVE identity: an impersonating admin sees
  *   the TARGET member's true plan because callers pass the effective user's
  *   own isPlatformAdmin result (identity law).
  * - paid: status 'active' AND expires_at > now, for ANY plan (monthly /
  *   weekly / trial-weekly). The allowance is the row's ocr_quota (TOTAL,
  *   carry-in included); usage counts from period_started_at.
- * - free: no row OR any non-active row (expired/revoked) — no AI, free
- *   graphics only. There is no global free-access fallback: a user without
- *   an active subscription simply has no access.
+ * - free: no row OR any non-active row (expired/revoked) — no AI (every
+ *   graphic is nonetheless free for everyone). There is no global
+ *   free-access fallback for AI: a user without an active subscription
+ *   simply has no AI access.
  */
 export function resolveEntitlement(input: {
   sub: SubscriptionRow | null;
@@ -100,7 +104,7 @@ export function resolveEntitlement(input: {
       ocrAllowance: null,
       ocrWindowStart: null,
       expiringAt: null,
-      allGraphics: true,
+      legacyAllGraphics: true,
     };
   }
 
@@ -111,7 +115,7 @@ export function resolveEntitlement(input: {
       ocrAllowance: sub.ocrQuota,
       ocrWindowStart: new Date(sub.periodStartedAt),
       expiringAt: new Date(sub.expiresAt),
-      allGraphics: true,
+      legacyAllGraphics: true,
     };
   }
 
@@ -121,7 +125,7 @@ export function resolveEntitlement(input: {
     ocrAllowance: null,
     ocrWindowStart: null,
     expiringAt: null,
-    allGraphics: false,
+    legacyAllGraphics: false,
   };
 }
 

@@ -119,6 +119,24 @@ describe("ingestMatchOcr", () => {
       expect(rows[0]?.rawSquadData).toEqual(SAMPLE_MATCHES[0]);
     });
 
+    it("sample mode + consensus → CONSENSUS_UNAVAILABLE recorded, never a silent empty outcome", async () => {
+      stubSampleMode();
+
+      const result = await ingestMatchOcr(db, {
+        sessionId: "s1",
+        matchNo: 1,
+        images: IMAGES,
+        consensus: true,
+      });
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.readWarnings).toEqual([{ code: "CONSENSUS_UNAVAILABLE" }]);
+
+      const rows = await db.select().from(matches);
+      expect(rows[0]?.readWarnings).toEqual([{ code: "CONSENSUS_UNAVAILABLE" }]);
+    });
+
     it("matchNo 4 → SAMPLE_UNAVAILABLE (fixtures cover 1–3)", async () => {
       stubSampleMode();
 
@@ -142,10 +160,14 @@ describe("ingestMatchOcr", () => {
       expect(first.ok).toBe(true);
       if (!first.ok) return;
 
-      // Corrupt the stored snapshot, then re-ingest: the draft is replaced.
+      // Corrupt the stored snapshot and leave a did-not-play mark, then
+      // re-ingest: the draft is replaced and the stale absent list cleared.
       await db
         .update(matches)
-        .set({ rawSquadData: [makeSquad(1, [0])] })
+        .set({
+          rawSquadData: [makeSquad(1, [0])],
+          absentTeamIds: ["stale-team-id"],
+        })
         .where(eq(matches.id, first.matchId));
 
       const second = await ingestMatchOcr(
@@ -161,6 +183,34 @@ describe("ingestMatchOcr", () => {
         await db.select().from(matches).where(eq(matches.id, first.matchId))
       )[0];
       expect(row?.rawSquadData).toEqual(SAMPLE_MATCHES[0]);
+      expect(row?.absentTeamIds).toEqual([]);
+    });
+
+    it("existing draft → stale guest placements cleared on re-read (like absent marks)", async () => {
+      stubSampleMode();
+      const first = await ingestMatchOcr(
+        db,
+        { sessionId: "s1", matchNo: 1, images: IMAGES },
+      );
+      expect(first.ok).toBe(true);
+      if (!first.ok) return;
+
+      await db
+        .update(matches)
+        .set({ guestPlacements: [2, 5], absentTeamIds: ["stale"] })
+        .where(eq(matches.id, first.matchId));
+
+      const second = await ingestMatchOcr(
+        db,
+        { sessionId: "s1", matchNo: 1, images: IMAGES },
+      );
+      expect(second.ok).toBe(true);
+      if (!second.ok) return;
+      const row = (
+        await db.select().from(matches).where(eq(matches.id, second.matchId))
+      )[0]!;
+      expect(row.guestPlacements).toEqual([]);
+      expect(row.absentTeamIds).toEqual([]);
     });
   });
 
@@ -269,9 +319,11 @@ describe("ingestMatchOcr", () => {
       expect(row?.rawSquadData).toEqual(squads);
     });
 
-    it("fake failing V1 twice → VALIDATION_FAILED with failure attached", async () => {
+    it("fake failing structurally twice → VALIDATION_FAILED with failure attached, no draft", async () => {
       stubRealMode();
-      const invalidText = JSON.stringify(makeValidSquads().slice(0, 15));
+      const invalid = makeValidSquads();
+      invalid[1]!.placement = 1; // duplicate placement — structural, not a count issue
+      const invalidText = JSON.stringify(invalid);
       const callModel = vi.fn(async () => invalidText);
 
       const result = await ingestMatchOcr(
@@ -284,12 +336,39 @@ describe("ingestMatchOcr", () => {
       if (result.ok) return;
       expect(result.error.code).toBe("VALIDATION_FAILED");
       expect(result.error.failure).toEqual({
-        code: "MISSING_SQUADS",
-        extracted: 15,
-        expected: 16,
+        code: "BAD_PLACEMENTS",
+        detail: "duplicate placement 1",
       });
       expect(callModel).toHaveBeenCalledTimes(2);
       expect(await db.select().from(matches)).toHaveLength(0);
+    });
+
+    it("19 clean squads vs a 16-team session → draft persisted with all 19 + TEAM_COUNT_MISMATCH warning, one call", async () => {
+      stubRealMode();
+      const squads: RawSquad[] = Array.from({ length: 19 }, (_, i) =>
+        makeSquad(i + 1, [0]),
+      );
+      const callModel = vi.fn(async () => JSON.stringify(squads));
+
+      const result = await ingestMatchOcr(
+        db,
+        { sessionId: "s1", matchNo: 1, images: IMAGES },
+        { callModel },
+      );
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.squads).toHaveLength(19);
+      expect(result.retried).toBe(false);
+      expect(callModel).toHaveBeenCalledTimes(1);
+      expect(result.warnings).toEqual([
+        { code: "TEAM_COUNT_MISMATCH", extracted: 19, expected: 16 },
+      ]);
+      const row = (
+        await db.select().from(matches).where(eq(matches.id, result.matchId))
+      )[0];
+      expect(row?.status).toBe("draft");
+      expect(row?.rawSquadData).toEqual(squads);
     });
 
     it(">99-kill payload → warnings passthrough, retried false, EXACTLY one call (C2.4b no-retry guard)", async () => {
@@ -317,6 +396,193 @@ describe("ingestMatchOcr", () => {
       expect(result.warnings).toEqual([
         { code: "LOBBY_KILLS_HIGH", total: 107 },
       ]);
+    });
+  });
+
+  describe("per-screenshot attribution persistence (WS2)", () => {
+    it("cleaned indices round-trip into rawSquadData; out-of-range dropped", async () => {
+      stubRealMode();
+      const squads = makeValidSquads();
+      squads[0]!.sourceScreenshots = [3, 1, 3, 99, 0];
+      squads[1]!.sourceScreenshots = [2];
+      const images = [
+        { mimeType: "image/jpeg" as const, dataBase64: "YQ==" },
+        { mimeType: "image/jpeg" as const, dataBase64: "Yg==" },
+        { mimeType: "image/jpeg" as const, dataBase64: "Yw==" },
+      ];
+      const callModel = vi.fn(async () => JSON.stringify(squads));
+
+      const result = await ingestMatchOcr(
+        db,
+        { sessionId: "s1", matchNo: 1, images },
+        { callModel },
+      );
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.squads[0]?.sourceScreenshots).toEqual([1, 3]);
+      expect(result.squads[1]?.sourceScreenshots).toEqual([2]);
+      const row = (
+        await db.select().from(matches).where(eq(matches.id, result.matchId))
+      )[0]!;
+      const stored = row.rawSquadData!;
+      expect(stored[0]?.sourceScreenshots).toEqual([1, 3]);
+      expect(stored[1]?.sourceScreenshots).toEqual([2]);
+      expect(stored[2]).not.toHaveProperty("sourceScreenshots");
+      // No image bytes anywhere in the draft — indices only.
+      expect(JSON.stringify(stored)).not.toContain("YQ==");
+    });
+  });
+
+  describe("consensus double-read (WS3, opt-in)", () => {
+    function stubChain() {
+      stubRealMode();
+      vi.stubEnv("GEMINI_MODEL", "model-a");
+      vi.stubEnv("GEMINI_MODEL_FALLBACKS", "model-b,model-c");
+    }
+
+    it("toggle off (default): exactly one read, one model call, readWarnings [] persisted", async () => {
+      stubChain();
+      const callModel = vi.fn(async () => JSON.stringify(makeValidSquads()));
+
+      const result = await ingestMatchOcr(
+        db,
+        { sessionId: "s1", matchNo: 1, images: IMAGES },
+        { callModel },
+      );
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(callModel).toHaveBeenCalledTimes(1);
+      expect(result.readWarnings).toEqual([]);
+      const row = (
+        await db.select().from(matches).where(eq(matches.id, result.matchId))
+      )[0]!;
+      expect(row.readWarnings).toEqual([]);
+    });
+
+    it("agreeing reads → first read persisted + CONSENSUS_AGREED, second read prefers a different model", async () => {
+      stubChain();
+      const seenModels: string[] = [];
+      const callModel = vi.fn(async (model: string) => {
+        seenModels.push(model);
+        return JSON.stringify(makeValidSquads());
+      });
+
+      const result = await ingestMatchOcr(
+        db,
+        { sessionId: "s1", matchNo: 1, images: IMAGES, consensus: true },
+        { callModel },
+      );
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(callModel).toHaveBeenCalledTimes(2);
+      expect(seenModels).toEqual(["model-a", "model-b"]);
+      expect(result.squads).toEqual(makeValidSquads());
+      expect(result.readWarnings).toEqual([{ code: "CONSENSUS_AGREED" }]);
+      const row = (
+        await db.select().from(matches).where(eq(matches.id, result.matchId))
+      )[0]!;
+      expect(row.readWarnings).toEqual([{ code: "CONSENSUS_AGREED" }]);
+      expect(row.rawSquadData).toEqual(makeValidSquads());
+    });
+
+    it("disagreeing reads → FIRST read persisted (never merged) + CONSENSUS_DISAGREEMENT with a diff summary", async () => {
+      stubChain();
+      const firstText = JSON.stringify(makeValidSquads());
+      const secondSquads = makeValidSquads();
+      // Placement 4 loses a player and squad 7's kills change in read 2.
+      secondSquads[3]!.players = secondSquads[3]!.players.slice(0, 1);
+      secondSquads[6]!.players[0] = {
+        name: secondSquads[6]!.players[0]!.name,
+        kills: 10,
+      };
+      const secondText = JSON.stringify(secondSquads);
+      const callModel = vi
+        .fn(async () => firstText)
+        .mockImplementationOnce(async () => firstText)
+        .mockImplementationOnce(async () => secondText);
+
+      const result = await ingestMatchOcr(
+        db,
+        { sessionId: "s1", matchNo: 1, images: IMAGES, consensus: true },
+        { callModel },
+      );
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.squads).toEqual(makeValidSquads());
+      expect(result.readWarnings).toHaveLength(1);
+      const warning = result.readWarnings[0]!;
+      expect(warning.code).toBe("CONSENSUS_DISAGREEMENT");
+      if (warning.code !== "CONSENSUS_DISAGREEMENT") return;
+      expect(warning.summary).toContain("placement 4: 2 vs 1 players");
+      expect(warning.summary).toContain("placement 7 kills");
+      const row = (
+        await db.select().from(matches).where(eq(matches.id, result.matchId))
+      )[0]!;
+      expect(row.rawSquadData).toEqual(makeValidSquads());
+      expect(row.readWarnings).toEqual(result.readWarnings);
+    });
+
+    it("second read fails (provider error on every model) → first read kept + CONSENSUS_UNAVAILABLE, scan does not fail", async () => {
+      stubChain();
+      let calls = 0;
+      const callModel = vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) return JSON.stringify(makeValidSquads());
+        throw new Error("429 RESOURCE_EXHAUSTED");
+      });
+
+      const result = await ingestMatchOcr(
+        db,
+        { sessionId: "s1", matchNo: 1, images: IMAGES, consensus: true },
+        { callModel },
+      );
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      // 1 (first read) + full rotated chain for the second read.
+      expect(calls).toBeGreaterThanOrEqual(3);
+      expect(result.squads).toEqual(makeValidSquads());
+      expect(result.readWarnings).toEqual([
+        { code: "CONSENSUS_UNAVAILABLE" },
+      ]);
+      const row = (
+        await db.select().from(matches).where(eq(matches.id, result.matchId))
+      )[0]!;
+      expect(row.readWarnings).toEqual([{ code: "CONSENSUS_UNAVAILABLE" }]);
+    });
+
+    it("a fresh single read REPLACES a stale consensus warning on the same draft", async () => {
+      stubChain();
+      const callModel = vi.fn(async () => JSON.stringify(makeValidSquads()));
+
+      const doubled = await ingestMatchOcr(
+        db,
+        { sessionId: "s1", matchNo: 1, images: IMAGES, consensus: true },
+        { callModel },
+      );
+      expect(doubled.ok).toBe(true);
+      if (!doubled.ok) return;
+      const before = (
+        await db.select().from(matches).where(eq(matches.id, doubled.matchId))
+      )[0]!;
+      expect(before.readWarnings).toEqual([{ code: "CONSENSUS_AGREED" }]);
+
+      const single = await ingestMatchOcr(
+        db,
+        { sessionId: "s1", matchNo: 1, images: IMAGES },
+        { callModel },
+      );
+      expect(single.ok).toBe(true);
+      if (!single.ok) return;
+      expect(single.matchId).toBe(doubled.matchId);
+      const after = (
+        await db.select().from(matches).where(eq(matches.id, doubled.matchId))
+      )[0]!;
+      expect(after.readWarnings).toEqual([]);
     });
   });
 });

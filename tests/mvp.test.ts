@@ -100,6 +100,19 @@ describe("aggregatePlayers", () => {
     for (const entry of entries) expect(entry.displayName).toBe("HANAN");
   });
 
+  it("guest rows never feed the aggregate (and a guest-only player is absent entirely)", () => {
+    const entries = aggregatePlayers([
+      { teamId: "T1", matchNo: 1, isGuest: true, players: [{ name: "GuestStar", kills: 20 }] },
+      row("T1", 2, [{ name: "Regular", kills: 3 }]),
+      { teamId: "T1", matchNo: 3, players: [{ name: "Regular", kills: 2 }] },
+      // Same player competitively + as guest elsewhere: only the competitive
+      // kills count.
+      { teamId: "T2", matchNo: 1, isGuest: true, players: [{ name: "Regular", kills: 99 }] },
+    ]);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ teamId: "T1", displayName: "Regular", kills: 5 });
+  });
+
   it("keeps non-Latin names intact and separate", () => {
     const entries = aggregatePlayers([
       row("X", 1, [{ name: "علی", kills: 2 }]),

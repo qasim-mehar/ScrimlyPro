@@ -42,6 +42,9 @@ erDiagram
         int match_no "UNIQUE(session_id, match_no)"
         text status "draft | confirmed"
         text raw_squad_data "JSON, nullable — OCR draft"
+        text absent_team_ids "JSON string[], default [] — teams marked did-not-play"
+        text read_warnings "JSON ReadWarning[], default [] — opt-in consensus double-read outcome"
+        text guest_placements "JSON number[], default [] — placements ticked guest at confirm (survives unlock)"
         text created_at
         text confirmed_at "nullable"
     }
@@ -52,6 +55,7 @@ erDiagram
         int placement "1..25"
         int kills "team total this match"
         int placement_points
+        boolean is_guest "default false — guest squad: kept in history, excluded from standings/MVP/rosters"
         text players "JSON [{name,kills}] raw OCR names"
     }
     mvp_lists {
@@ -72,7 +76,7 @@ Implemented via Drizzle + better-sqlite3 at `./data/scrimly.db` (gitignored; fol
 
 ## 3. Standings derivation (THE cumulative computation)
 
-Never stored. Single implementation in `lib/scoring` used by both the HTML standings table and the graphic (one source, two consumers).
+Never stored. Single implementation in `lib/scoring` used by both the HTML standings table and the graphic (one source, two consumers). Guest results (`match_results.is_guest = true`) are excluded entirely — no pp/kp/wwcd; the team still appears as a registered row (all-zero if it has only guest results).
 
 ```sql
 -- documentation sketch; the TS function is authoritative
@@ -90,12 +94,12 @@ ORDER BY total DESC, wwcd DESC, kp DESC, pp DESC, t.name ASC;
 
 ## 4. Roster learning (suggestion data — never rendered)
 
-On confirm of match N: upsert every mapped squad's player names (normalized per `lib/matching/normalize`) under the mapped team; `display_name` = first-seen raw spelling. On unlock of a match: rebuild rosters from remaining confirmed matches only.
+On confirm of match N: upsert every mapped squad's player names (normalized per `lib/matching/normalize`) under the mapped team; `display_name` = first-seen raw spelling. Guest squads are skipped (not roster evidence). On unlock of a match: rebuild rosters from remaining confirmed matches only (guest rows skipped there too).
 
 ## 5. Iron rules
 
 - No aggregate columns anywhere. Standings, MVP totals, WWCD counts are always derived. Fixing/deleting any match is therefore always safe.
-- `mvp_lists.entries` is written once on Lock and is the ONLY source for the MVP graphic afterward.
+- `mvp_lists.entries` is written once on Lock and is the ONLY source for the MVP graphic afterward. (Explicit, confirmed **Rebuild from current results** is the one exception path: it clears `entries` + unlocks in one transaction so the editor re-opens from the fresh aggregate draft; plain Unlock retains entries. A locked list is flagged stale — never auto-rebuilt — when a confirmed match's `confirmed_at` is after `locked_at`.)
 - Unlock = delete that match's `match_results` + `status→draft` + rosters rebuild (order matters; do it in one transaction).
 - Re-confirm of a draft replaces its results idempotently.
 - `rosters` is invisible plumbing — never shown in any UI.
@@ -222,7 +226,9 @@ CREATE INDEX subscriptions_active_expiry_idx
   override (D12 — unlimited AI, all graphics, no subscription row needed) →
   paid (row `active` AND `expires_at > now`, any plan: `monthly` / `weekly` /
   `trial-weekly`) → free (no AI at all — 403 `SUBSCRIPTION_REQUIRED` on
-  `/api/ocr`; graphics limited to `FREE_AESTHETIC_IDS`). There is NO global
+  `/api/ocr`; graphics limited to `FREE_AESTHETIC_IDS`). *(Superseded: all
+  graphics are now free for everyone; the paid difference is AI scanning.)*
+  There is NO global
   trial tier: a missing, expired, or revoked row lands in the free tier
   immediately (D4: "silence at expiry = cancel"; resume/renew restores
   access). Existing sessions with paid aesthetics keep rendering forever

@@ -320,10 +320,10 @@ describe("getDashboardData (7d range)", () => {
       consumedRatio: 5 / 300,
     });
 
-    // Nav badges.
+    // Nav badges. Sessions = org total (active + completed) so the sidebar
+    // badge matches the /sessions list total (S1 active + S2/S3 completed).
     expect(data.nav).toEqual({
-      sessions: 1,
-      matchesWeek: 5,
+      sessions: 3,
       drafts: 2,
       attention: 3,
     });

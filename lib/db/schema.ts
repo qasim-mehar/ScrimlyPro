@@ -37,7 +37,48 @@ export type RawSquad = {
   squadTag: string;
   confidence: "high" | "low";
   players: Array<PlayerKill & { confidence?: "high" | "low" }>;
+  /**
+   * Best-effort per-screenshot attribution: 1-based indices of the uploaded
+   * screenshots this squad was read from (sorted, unique). Display-only
+   * debugging evidence inside `raw_squad_data` — never an image, never a
+   * gate (lib/gemini/validate.ts cleans it against the image count).
+   */
+  sourceScreenshots?: number[];
 };
+
+/**
+ * One structured consensus difference: what differed at a placement, shown
+ * side-by-side as first read vs second read. Display-only strings (player
+ * names/tags/kill counts as read — never image data). Constructors and the
+ * comparator live in lib/gemini/consensus.ts.
+ */
+export type ConsensusDifference = {
+  placement: number;
+  what: string;
+  first: string;
+  second: string;
+};
+
+/**
+ * Persisted outcome of the opt-in consensus double-read (Phase 2 remainder).
+ * Stored on `matches.read_warnings` so the warning survives a refresh; the
+ * first read is always the one persisted as the draft — these only report
+ * what the second read found (or that it could not run). Constructors and
+ * the comparator live in lib/gemini/consensus.ts.
+ *
+ * `differences`/`omitted` are optional so rows persisted before the
+ * structured details existed still render (summary-only fallback);
+ * `omitted` counts differences beyond the persisted cap.
+ */
+export type ReadWarning =
+  | { code: "CONSENSUS_AGREED" }
+  | {
+      code: "CONSENSUS_DISAGREEMENT";
+      summary: string;
+      differences?: ConsensusDifference[];
+      omitted?: number;
+    }
+  | { code: "CONSENSUS_UNAVAILABLE" };
 
 export type MvpEntry = {
   rank: number;
@@ -124,6 +165,20 @@ export const matches = pgTable(
       .notNull()
       .default("draft"),
     rawSquadData: jsonb("raw_squad_data").$type<RawSquad[]>(),
+    // Teams the organizer marked "did not play" for this match (review
+    // escape hatch). Absent teams get NO match_results row; the list is
+    // written at confirm time (validated against the session roster) and
+    // survives unlock so a reopened draft does not need re-marking.
+    absentTeamIds: jsonb("absent_team_ids").$type<string[]>().notNull().default([]),
+    // Opt-in consensus double-read outcomes (Phase 2 remainder). Written by
+    // the OCR ingest alongside rawSquadData and replaced on a re-read; []
+    // for a plain single read. Display-only — never gates confirm.
+    readWarnings: jsonb("read_warnings").$type<ReadWarning[]>().notNull().default([]),
+    // Placements the organizer ticked as guest squads at confirm (Phase 2
+    // remainder, review fix). Like absentTeamIds this survives unlock so a
+    // reopened draft reloads its guest ticks instead of silently promoting
+    // the squad back to competitive on reconfirm; cleared on re-read.
+    guestPlacements: jsonb("guest_placements").$type<number[]>().notNull().default([]),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
       .notNull()
       .defaultNow(),
@@ -148,6 +203,10 @@ export const matchResults = pgTable(
     placement: integer("placement").notNull(),
     kills: integer("kills").notNull(),
     placementPoints: integer("placement_points").notNull(),
+    // Guest squads (Phase 2 remainder): the row is kept for match history
+    // and audit, but it contributes NOTHING competitively — standings,
+    // MVP aggregation and roster learning all skip `is_guest` rows.
+    isGuest: boolean("is_guest").notNull().default(false),
     players: jsonb("players").$type<PlayerKill[]>().notNull(),
   },
   (t) => [

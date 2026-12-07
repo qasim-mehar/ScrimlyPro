@@ -130,14 +130,14 @@ wins.**
   lint package, not the runtime version.
 - **Postgres** (Supabase-compatible; `postgres.js` driver) + **Drizzle ORM**
   (`drizzle-orm/pg-core`), migrations versioned in `db/migrations/`
-  (13 SQL migrations; see §5/§9).
+  (17 SQL migrations; see §5/§9).
 - **Supabase auth** (GoTrue) via `@supabase/ssr`; **FORCE RLS** on every table.
 - **`@google/genai` ^2.21.0** for OCR — the API key exists ONLY inside
   `app/api/ocr/route.ts` (server).
 - **`html-to-image`** for client-side PNG graphic export (1080×1620 exact).
-- **Vitest ^4.1.12** — currently **105 test files / ~1,748 `it()`/`test()`
-  declarations** (older revisions' "103 files / ~1,418", "82 files / ~1,050"
-  and "~600+" figures are stale): pure-logic tests +
+- **Vitest ^4.1.12** — currently **123 test files / ~1,880 `it()`/`test()`
+  declarations**:
+  pure-logic tests +
   DB/RLS/API integration tests on throwaway databases. `maxWorkers: 2`,
   `hookTimeout: 180s`, `testTimeout: 30_000` are deliberate reliability levers.
 - The OCR waiting room (`lib/gemini/queue.ts`) is hand-rolled with **zero new
@@ -276,7 +276,7 @@ build failure, not a style nit.
 - **AI entitlement law (S2, supersedes S1 trial):** `resolveEntitlement()`
   (`lib/subscriptions/entitlement.ts`) decides AI access — admin override
   (unlimited) → paid (active row on any plan: `monthly` / `weekly` /
-  `trial-weekly`, `expires_at > now`) → free (no AI, free aesthetics only).
+  `trial-weekly`, `expires_at > now`) → free (no AI; all graphics are free).
   There is NO global trial tier: a missing, expired, or revoked row has no AI
   access. `/api/ocr` returns **403 `SUBSCRIPTION_REQUIRED`** before any model
   call or usage row; the quota gate is `lib/subscriptions/quotas.ts`
@@ -292,7 +292,8 @@ idempotent · R5 unlock/edit always available · R6 drafts persist (no repeat
 OCR cost) · R7 deterministic tie-breakers · R8 every failure path has a manual
 fallback (never a dead-end) · R9 mobile-first (≥44px targets, zero horizontal
 overflow at 375px, loading/error UI for every async state) · R10 one Gemini
-call per match; client downscale before upload.
+call per match (plus at most one opt-in double-check read in the same
+metered scan); client downscale before upload.
 
 ---
 
@@ -306,26 +307,33 @@ per ERD §2 — deliberately not SQL CHECKs (the only SQL CHECKs are role-enum
 hardening on `org_members`/`org_invites` in `0014`). **Never change the schema
 without updating ERD.md first.**
 
-**Committed migrations (15 SQL files, journal idx 14, `version: 7`):**
+**Committed migrations (17 SQL files, journal idx 16, `version: 7`):**
 `0000_absurd_krista_starr`, `0001_sessions-user-id`, `0002_m1-rls-auth-shim`,
 `0003_sessions-user-id-not-null`, `0010_orgs-schema`, `0011_orgs-backfill`,
 `0012_sessions-org-id-not-null`, `0013_org-invite-preview`,
 `0014_quota-role-hardening`, `0020_m3_admin_tables`, `0021_teams-slot-number`,
 `0040_subscriptions`, `0041_session-quota-monthly`,
-`0042_org-quota-trigger-200` (idx 13), and `0043_subscriptions_s2` (idx 14).
+`0042_org-quota-trigger-200` (idx 13), `0043_subscriptions_s2` (idx 14), and
+`0044_matches-absent-team-ids` (idx 15).
 `0013` adds the `public.org_invite_preview(p_token_hash)`
 SECURITY DEFINER function; `0021` adds `teams.slot_number` plus the partial
 unique index `teams_session_slot_uq (session_id, slot_number) WHERE slot_number
 IS NOT NULL`. `0030–0039` remain RESERVED and UNUSED (§9). The drizzle `meta/`
 graph is forked (snapshots exist for `0004` but not `0003`/`0010`–`0014`), so
 follow the reconciliation procedure in LANES-README.md after generating.
-`0040_subscriptions` adds the S1 subscription table (below);
+`0045_phase2-guest-read-warnings` (idx 16) adds `match_results.is_guest`
+(default false), `matches.read_warnings` (default `[]`) and
+`matches.guest_placements` (default `[]`, guest ticks persisted across
+unlock like the absent marks) for the Phase 2 remainder (guest squads +
+opt-in consensus double-read); `0040_subscriptions` adds the S1 subscription table (below);
 `0041_session-quota-monthly` converts the session cap from a lifetime count to
 a calendar-month window and bumps the untouched default to 200;
 `0042_org-quota-trigger-200` mints `max_sessions=200` in the org bootstrap
 trigger; `0043_subscriptions_s2` pivots `plan` to
 `monthly | weekly | trial-weekly` and adds admin-only `contact_name` /
-`contact_phone`.
+`contact_phone`; `0044_matches-absent-team-ids` adds the single jsonb
+`matches.absent_team_ids` column (default `[]`) for "did not play" marks
+(its generated snapshot re-ties the forked meta graph at the 0040 snapshot).
 
 **Core v1 tables (migrations 0000–0003):**
 - `sessions` — one scrim. `user_id` (owner/audit trail), `org_id` (tenancy,
@@ -344,9 +352,18 @@ trigger; `0043_subscriptions_s2` pivots `plan` to
   (normalized form + first-seen display spelling). Suggestion fuel only.
 - `matches` — `UNIQUE(session_id, match_no)`; `status` (`draft|confirmed`);
   `raw_squad_data` jsonb = persisted OCR draft (reopening a draft loads it —
-  no second Gemini call); `confirmed_at`.
+  no second Gemini call); `absent_team_ids` jsonb (default `[]`) = teams
+  marked "did not play" at confirm (no `match_results` row for them;
+  survives unlock so a reopened draft reloads the marks); `read_warnings`
+  jsonb (default `[]`, migration 0045) = persisted opt-in consensus outcome
+  (agreed / disagreement+summary / unavailable), replaced on re-read;
+  `guest_placements` jsonb (default `[]`, 0045) = placements ticked guest at
+  confirm (survives unlock like the absent marks; cleared on re-read);
+  `confirmed_at`.
 - `match_results` — one row per team per confirmed match: `placement`,
-  `kills` (team total), `placement_points`, `players` jsonb
+  `kills` (team total), `placement_points`, `is_guest` boolean (default
+  false, 0045 — guest rows persist for history but are skipped by
+  standings/MVP/roster learning), `players` jsonb
   (`[{name,kills}]` raw OCR spellings). **The single source of all standings.**
 - `mvp_lists` — PK `session_id`; `entries` jsonb
   (`[{rank,name,teamId,kills}]`), `locked` boolean, `locked_at`.
@@ -364,7 +381,8 @@ trigger; `0043_subscriptions_s2` pivots `plan` to
   is a platform-side SQL operation.
 - `share_links` — per session, hashed token, creator, expiry/revocation.
 - `usage_events` — append-only OCR meter, **one row per successful ingest
-  only**; failed attempts never consume quota (the route uses a short RLS tx →
+  only** (a consensus double-read is still one accepted read — one row);
+  failed attempts never consume quota (the route uses a short RLS tx →
   Gemini call with no DB → short RLS tx split). The admin dashboard's "failed
   AI reads" widgets therefore use honest fallbacks, not invented numbers.
   Quota math: the LIMIT is the org's `monthly_ocr_calls`; the COUNT is the
@@ -453,9 +471,28 @@ browser
    (already-chosen teams filtered out); suggestion tiers: strong ≥0.6
    (preselected), weak 0.3–0.6 (preselected + yellow), none (empty + red,
    pinned top); "Accept all suggestions"; low-confidence cell highlights;
-   `MISSING_SQUADS` banner + manual add-row; `LOBBY_KILLS_HIGH` derived
-   warning banner (never blocks). Confirm disabled until every squad maps to
-   a distinct team.
+   TEAM_COUNT_MISMATCH decision card (pure model/reducer in
+   `lib/matches/review-card.ts`; duplicate-squad evidence flags possible
+   re-reads, drift-tolerant) + manual add-row; `LOBBY_KILLS_HIGH` derived
+   warning banner (never blocks). Rows can be repaired in place
+   (`lib/matches/row-edits.ts`): delete renumbers placements 1..N, and
+   merging two rows unions players by normalized name at the higher
+   kills (never summed) keeping a single mapped team or none. Teams that
+   did not play can be marked absent (Undo available): coverage is
+   rows + absent = team count, a team is never both mapped and absent,
+   and ≥1 row must remain — all enforced by the one gate
+   (`validateMapping`) in the form and again in `confirmMatch`, which
+   persists the list on the match and writes no result row for absent
+   teams. A per-row guest toggle ("Guest squad — doesn't count in
+   standings") persists `is_guest` rows that standings/MVP/roster learning
+   skip (guest rows are excluded from duplicate-player conflicts and cannot
+   also be absent); squads may show best-effort "From screenshot N"
+   attribution, and a persisted consensus outcome renders above the form.
+   Confirm disabled until every squad maps to a distinct team
+   (or its team is covered absent) and no normalized player sits on two
+   teams (or the organizer explicitly acknowledges that exact conflict
+   set — re-enforced server-side incl. key scope; acknowledged names are
+   skipped by roster learning at confirm).
 6. **Confirm** → `app/sessions/[id]/matches/[matchNo]/actions.ts` →
    `lib/matches/confirm.ts`: one transaction — replace `match_results`
    idempotently, upsert learned rosters (`learnRosterDelta`), flip to
@@ -470,7 +507,11 @@ browser
    (rename/adjust/add/remove/reorder/merge/variants expander) → **Lock**
    (`lib/mvp/lock.ts`, re-validates server-side; client gating is never
    trusted) writes `mvp_lists` → MVP graphic renders only from locked
-   entries. Unlock retains entries (organizer's manual work is preserved).
+   entries. Unlock retains entries (organizer's manual work is preserved);
+   a locked list whose results changed after the lock (latest
+   `confirmed_at > locked_at`) shows a stale warning, and the explicit
+   two-step **Rebuild from current results** is the only path that clears
+   entries (editor re-opens from the fresh aggregate draft).
 9. **Share** — `SharePanel` mints a `share_links` token (raw shown once);
    the public **`/share/[token]`** page renders only the public standings
    projection (`lib/share/public-reader.ts`), no auth, no tenant data,
@@ -521,22 +562,39 @@ contract (§10; Phase D tooling below).
 - Fixture mode: `SAMPLE_OCR=1` and no key → deterministic fixtures for matches
   1–3 (`lib/fixtures/sampleMatches.ts`); also gated per-request.
 - `generateSquads(images, teamCount)` (`lib/gemini/client.ts`): **ONE** call with
-  all images; chain from `GEMINI_MODEL` (default `gemini-3.1-flash-lite`) through
+  all images per read (the opt-in consensus toggle runs a second independent
+  read in the same job — see below); chain from `GEMINI_MODEL` (default `gemini-3.1-flash-lite`) through
   `GEMINI_MODEL_FALLBACKS` (default `gemini-3.5-flash-lite`). Provider errors now
   **fall through the chain**, not just 404s; an invalid-key/bad-credential phrase
   fails fast instead of retrying. 60s SDK `httpOptions` timeout per call;
   `responseMimeType: application/json` + strict responseSchema. The prompt orders
   character-for-character name copying and never inventing squads.
-- `validateSquads` (`lib/gemini/validate.ts`): V1 squad count == team_count
-  (`MISSING_SQUADS`); V2 placements exactly 1..N unique (`BAD_PLACEMENTS`); V3
+- `validateSquads` (`lib/gemini/validate.ts`): V1 squad count vs team_count is a
+  soft warning `TEAM_COUNT_MISMATCH` (never fails, never retries — the count is
+  a hint the prompt reports around, checked in review by the diagnosis card);
+  V2 placements exactly 1..N (extracted) unique (`BAD_PLACEMENTS`); V3
   squad size 1–4 / name 1–30 chars / kills 0–20 (`BAD_KILLS`); V4 lobby kills >
   99 → soft warning `LOBBY_KILLS_HIGH` (never fails, never retries). Failures
-  V1–V3 trigger exactly ONE corrective retry (appends the failure reason to the
+  V2–V3 trigger exactly ONE corrective retry (appends the failure reason to the
   prompt); PARSE_FAILED and other Gemini errors propagate without burning the
   chain. Every paced attempt (including the retry) gets RPM/odometer/deadline
   checks and an `ocr_call` log line.
 - Success → match row upserted as draft with `raw_squad_data` (R6: reopening a
-  draft never re-OCRs). Raw images are never persisted or logged.
+  draft never re-OCRs). Raw images are never persisted or logged. Squads may
+  carry `sourceScreenshots` (prompt v3; validated to `1..imageCount`,
+  deduped/sorted, best-effort display-only attribution in review).
+- **Consensus double-read (opt-in, Phase 2 remainder):** `UploadPanel`'s
+  "Double-check this read with AI" toggle (default OFF) threads
+  `consensus=1` through `/api/ocr` into the job; the worker runs a second
+  independent read (different model preferred, first model last resort),
+  compares normalized structure (`lib/gemini/consensus.ts` — placements,
+  normalized tags, player names, kills; never merged), persists the FIRST
+  read plus a `matches.read_warnings` outcome (AGREED / DISAGREEMENT+diff
+  summary + structured differences capped at 20 with an `omitted` count,
+  rendered as a first-vs-second table — legacy summary-only rows fall back
+  to the paragraph / UNAVAILABLE when the second read fails), and still meters
+  exactly ONE usage event. Consensus requests bypass the result cache in
+  both directions (never served from, never stored to, the single-read cache).
 - Every **successful** ingest appends a `usage_events` row (the meter); failures
   and over-cap discards are not metered (§5).
 
@@ -559,11 +617,13 @@ anchor. `lib/ocr/form.ts` sets `MAX_IMAGE_EDGE = 4000` and decodes only the
 PNG/JPEG byte header with zero dependencies: either edge over 4000px is
 rejected before any bytes enter the queue (no huge-image decompression in the
 worker). `lib/ocr/cache.ts` is a 200-entry (`DEFAULT_MAX_ENTRIES = 200`) LRU
-keyed by SHA-256 of the sorted per-image content hashes plus team count;
+keyed by SHA-256 of the per-image content hashes IN UPLOAD ORDER plus the OCR prompt version (never the team count — fixing a setup after a read still hits; a reordered re-upload misses instead of inheriting attribution for the wrong screenshots);
 entries expire at the next Pacific midnight via Phase B's `pacificDayKey`.
 A hit skips the queue and the model call entirely: `/api/ocr` returns **200**
 with `model: "cache"` and **no `usage_events` row** (zero metering). Raw image
-bytes are hashed then dropped — never retained.
+bytes are hashed then dropped — never retained. Consensus (opt-in double-read)
+requests bypass this cache in both directions — a single-read entry never
+satisfies a double-check, and a double-checked read is never stored here.
 
 **OCR telemetry (Phase D — merged and deployed):**
 `lib/ocr/telemetry.ts` is a frozen-v1 pure parser/aggregator for the two JSONL
@@ -610,9 +670,9 @@ lines above; only whitelisted fields survive (no names/images/prompt text).
 - Sessions are created inside an org context (the member dashboard's org
   switcher passes `?org=<id>`, membership-validated).
 - **S2 subscriptions sit above org quotas:** `lib/subscriptions/**` resolves a
-  per-user entitlement (§4.5) that decides AI access, the OCR allowance/window,
-  and graphic access. Free tier (no active row) has no AI and only
-  `FREE_AESTHETIC_IDS`; paid is an active `subscriptions` row (`monthly` /
+  per-user entitlement (§4.5) that decides AI access and the OCR allowance/window.
+  Free tier (no active row) has no AI; every graphic is free for everyone
+  (premium subset first, diamond-marked — §6.8). Paid is an active `subscriptions` row (`monthly` /
   `weekly` / `trial-weekly`) with `expires_at` in the future. There is no global
   trial tier. Dashboard chrome (`PlanCard`, `ExpiringSoonCard`) is driven by the
   same pure resolver — never re-derive plan state in a component.
@@ -688,13 +748,17 @@ lines above; only whitelisted fields survive (no names/images/prompt text).
   rows exist for legacy data and dev tools. `lib/sessions/input.ts` validates
   `VALID_TEMPLATE_IDS = selectableAestheticIds()`. `getTemplate()` falls back
   to dark-gold for unknown/legacy ids so historical rows never crash.
-- **Entitlement-gated skins (S1):** `lib/graphics/availability.ts` also exports
-  `FREE_AESTHETIC_IDS`, `lockedAestheticIds()` and
-  `selectableAestheticIds(variant?, tier)` (tier `"free"`). Non-free skins stay
-  VISIBLE but render dimmed with a PRO badge for free-tier users; they are
-  validated as blocked on `/sessions/new` and re-checked on `/sessions/[id]`
-  (never trusted from the client). Aesthetic count is unchanged — gating is a
-  plan layer, not a removal of art.
+- **All graphics free (owner decision, supersedes S1/D8):** there is no free
+  set and no locked set — `FREE_AESTHETIC_IDS`/`lockedAestheticIds()` are
+  retired. `PREMIUM_FREE_BY_VARIANT` in `lib/graphics/availability.ts` lists
+  the premium subset per variant (exact pinned order); those skins render
+  FIRST in every picker with a diamond meaning "premium design, still free"
+  (aria-label + title carry the words). `selectableAestheticIds(variant?, tier?)`
+  returns the full art-backed set on every tier (the `tier` param remains for
+  caller compatibility only). Aesthetics are picked per-graphic inside the
+  session — the create wizard stores an internal default silently. AI
+  scanning remains the paid differentiator. Legacy stored templateIds still
+  resolve via `getTemplate()`.
 - `TemplateConfig` (engine v3) key ideas: per-variant `backgrounds`;
   `statColumns`; per-variant `labelsBakedIn` / `subtitleBakedIn`;
   `variantHeaders` + `headerFor()`; `singleColumn` (neon's one full-width
@@ -913,7 +977,7 @@ ScrimlyPro/
 │                           #   dev-auth-server.mjs, verify-*.sh, acceptance/,
 │                           #   eval-*.mjs, subscription-expiry-audit.mjs,
 │                           #   ocr-report.mjs (Phase D)
-├── tests/                  # 105 Vitest files (§9), tests/auth/, tests/api/,
+├── tests/                  # 123 Vitest files (§9), tests/auth/, tests/api/,
 │                           #   tests/rls/, tests/helpers/, global-setup.ts
 ├── styles/admin-theme.css  # M6 admin light theme
 ├── public/                 # icons, hero art, machine.jpeg, templates/<id>/
@@ -974,9 +1038,8 @@ public, rate-limited). Keep additions in this ONE place — a temporary
 
 ## 9. Tests, scripts, and quality gates
 
-**Test suite** (`npm test` → Vitest, node env; **105 `*.test.ts` files,
-~1,748 `it()`/`test()` declarations** — the "103 / ~1,418", "82 / ~1,050" and
-"~600+" figures are stale).
+**Test suite** (`npm test` → Vitest, node env; **123 `*.test.ts` files,
+~1,880 `it()`/`test()` declarations**).
 Facts that matter:
 - DB-backed tests build throwaway `m*test_*` databases on the Postgres at
   `SUPABASE_DB_URL` (per-file creation + cleanup in `tests/helpers/pg.ts`);
@@ -1262,8 +1325,9 @@ Build history referenced in comments and reports:
     load `.claude/skills/impeccable/` guidance before shaping UI, and keep
     copy free of AI-slop patterns (`.claude/skills/no-ai-slop-text.md`).
 14. **Never bypass entitlement.** Use `resolveEntitlement()` and the pure
-    `lib/subscriptions/*` helpers; free tier gets no AI and only
-    `FREE_AESTHETIC_IDS`, with expired rows treated as cancel (no trial fallback).
+    `lib/subscriptions/*` helpers; free tier gets no AI (graphics are all
+    free — never gate a graphic on entitlement), with expired rows treated
+    as cancel (no trial fallback).
 15. **Keep the OCR queue single-process.** Never add a second `next start`
     replica or pm2 cluster mode without first replacing the in-memory registry
     with a DB-backed queue. Model-chain/queue changes need the eval harness and

@@ -1,10 +1,12 @@
 import type { RawSquad } from "@/lib/db/schema";
 import { SAMPLE_MATCHES, SAMPLE_TEAM_NAMES } from "@/lib/fixtures/sampleMatches";
 import {
+  cleanSourceScreenshots,
   GeminiError,
   generateSquads,
   OCR_PROMPT_TEMPLATE,
   parseMatchSquads,
+  RESPONSE_SCHEMA,
   validateSquads,
 } from "@/lib/gemini";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -67,6 +69,18 @@ function makeValidSquads(): RawSquad[] {
   ];
 }
 
+/** N clean squads: placements 1..N, one 0-kill player each. */
+function makeCleanSquads(count: number): RawSquad[] {
+  return Array.from({ length: count }, (_, i) => makeSquad(i + 1, [0]));
+}
+
+/** Structural failure fixture: duplicate placement 1 (no placement 2). */
+function makeDuplicatePlacementSquads(): RawSquad[] {
+  const squads = makeValidSquads();
+  squads[1]!.placement = 1;
+  return squads;
+}
+
 const VALID_TEXT = JSON.stringify(makeValidSquads());
 const IMAGES = [{ mimeType: "image/jpeg" as const, dataBase64: "ZmFrZQ==" }];
 
@@ -77,16 +91,45 @@ describe("validateSquads", () => {
     if (result.ok) expect(result.squads).toHaveLength(16);
   });
 
-  it("V1: 15 squads → MISSING_SQUADS {15, 16}", () => {
-    const result = validateSquads(makeValidSquads().slice(0, 15), 16);
+  it("V1-as-warning: 19 clean squads vs expected 16 → ok + TEAM_COUNT_MISMATCH {19, 16}", () => {
+    const result = validateSquads(makeCleanSquads(19), 16);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.squads).toHaveLength(19);
+      expect(result.warnings).toEqual([
+        { code: "TEAM_COUNT_MISMATCH", extracted: 19, expected: 16 },
+      ]);
+    }
+  });
+
+  it("V1-as-warning: 14 clean squads vs expected 16 → ok + TEAM_COUNT_MISMATCH {14, 16}", () => {
+    const result = validateSquads(makeCleanSquads(14), 16);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.squads).toHaveLength(14);
+      expect(result.warnings).toEqual([
+        { code: "TEAM_COUNT_MISMATCH", extracted: 14, expected: 16 },
+      ]);
+    }
+  });
+
+  it("V1-as-warning: placements are checked against the EXTRACTED count (gap at 19 still fails)", () => {
+    const squads = makeCleanSquads(19);
+    squads[18]!.placement = 20; // 1..18, 20 — missing 19
+    const result = validateSquads(squads, 16);
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.failure).toEqual({
-        code: "MISSING_SQUADS",
-        extracted: 15,
-        expected: 16,
-      });
+      expect(result.failure.code).toBe("BAD_PLACEMENTS");
+      if (result.failure.code === "BAD_PLACEMENTS") {
+        expect(result.failure.detail).toContain("missing placement 19");
+      }
     }
+  });
+
+  it("empty extraction → structural BAD_PLACEMENTS failure (never a count warning)", () => {
+    const result = validateSquads([], 16);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.failure.code).toBe("BAD_PLACEMENTS");
   });
 
   it("V2: duplicate placement → BAD_PLACEMENTS", () => {
@@ -139,6 +182,30 @@ describe("validateSquads", () => {
         expect(result.failure.detail).toContain("31 characters");
       }
     }
+  });
+
+  it("V3: squad omitting `players` → BAD_KILLS as a value, never a thrown TypeError", () => {
+    const squads = makeValidSquads();
+    delete (squads[0] as Partial<RawSquad>).players;
+    const result = validateSquads(squads, 16);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.failure.code).toBe("BAD_KILLS");
+  });
+
+  it("V3: null player entry → BAD_KILLS as a value, never a thrown TypeError", () => {
+    const squads = makeValidSquads();
+    (squads[0]!.players as unknown[])[0] = null;
+    const result = validateSquads(squads, 16);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.failure.code).toBe("BAD_KILLS");
+  });
+
+  it("V3: null squad entry → BAD_PLACEMENTS as a value, never a thrown TypeError", () => {
+    const squads = makeValidSquads() as unknown[];
+    squads[3] = null;
+    const result = validateSquads(squads as RawSquad[], 16);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.failure.code).toBe("BAD_PLACEMENTS");
   });
 
   it("V3: kills 16 → ok (Rondo-inflated 16–19 are legit, bound is 0–20)", () => {
@@ -502,12 +569,12 @@ describe("parseMatchSquads", () => {
     expect(result.squads).toEqual(makeValidSquads());
     expect(callModel).toHaveBeenCalledTimes(1);
     const [, parts] = mockCalls(callModel)[0];
-    expect(String(parts[parts.length - 1].text)).toContain("The lobby has 16 squads");
+    expect(String(parts[parts.length - 1].text)).toContain("expecting 16 squads");
   });
 
-  it("invalid (15 squads) then valid → retried true, corrective note on 2nd call", async () => {
+  it("invalid (duplicate placement) then valid → retried true, corrective note on 2nd call", async () => {
     stubModelEnv();
-    const invalidText = JSON.stringify(makeValidSquads().slice(0, 15));
+    const invalidText = JSON.stringify(makeDuplicatePlacementSquads());
     // sequence: 1st call → 15 squads, 2nd call → full valid set
     const callModel = vi.fn(async () => VALID_TEXT);
     callModel.mockImplementationOnce(async () => invalidText);
@@ -520,12 +587,32 @@ describe("parseMatchSquads", () => {
     expect(callModel).toHaveBeenCalledTimes(2);
     const [, parts] = mockCalls(callModel)[1];
     const prompt = String(parts[parts.length - 1].text);
-    expect(prompt).toContain("Previous extraction failed: MISSING_SQUADS: extracted 15, expected 16");
+    expect(prompt).toContain(
+      "Previous extraction failed: BAD_PLACEMENTS: duplicate placement 1",
+    );
+  });
+
+  it("malformed shape (squad without players) then valid → corrective retry, retried true", async () => {
+    stubModelEnv();
+    const malformed = makeValidSquads() as unknown as Array<Record<string, unknown>>;
+    delete malformed[0]!.players;
+    const callModel = vi.fn(async () => VALID_TEXT);
+    callModel.mockImplementationOnce(async () => JSON.stringify(malformed));
+
+    const result = await parseMatchSquads(IMAGES, 16, { callModel });
+
+    expect(result.retried).toBe(true);
+    expect(result.squads).toHaveLength(16);
+    expect(callModel).toHaveBeenCalledTimes(2);
+    const [, parts] = mockCalls(callModel)[1];
+    expect(String(parts[parts.length - 1].text)).toContain(
+      "Previous extraction failed: BAD_KILLS:",
+    );
   });
 
   it("validation failure → 2nd reading starts on a different model, note intact", async () => {
     stubModelEnv();
-    const invalidText = JSON.stringify(makeValidSquads().slice(0, 15));
+    const invalidText = JSON.stringify(makeDuplicatePlacementSquads());
     const callModel = vi.fn(async (model: string) =>
       model === "model-a" ? invalidText : VALID_TEXT,
     );
@@ -540,14 +627,14 @@ describe("parseMatchSquads", () => {
     expect(mockCalls(callModel)[1][0]).toBe("model-b");
     const [, parts] = mockCalls(callModel)[1];
     expect(String(parts[parts.length - 1].text)).toContain(
-      "Previous extraction failed: MISSING_SQUADS: extracted 15, expected 16",
+      "Previous extraction failed: BAD_PLACEMENTS: duplicate placement 1",
     );
   });
 
   it("single-model config → corrective retry uses model-a again, still succeeds", async () => {
     stubModelEnv();
     vi.stubEnv("GEMINI_MODEL_FALLBACKS", "");
-    const invalidText = JSON.stringify(makeValidSquads().slice(0, 15));
+    const invalidText = JSON.stringify(makeDuplicatePlacementSquads());
     const callModel = vi.fn(async () => VALID_TEXT);
     callModel.mockImplementationOnce(async () => invalidText);
 
@@ -563,9 +650,9 @@ describe("parseMatchSquads", () => {
     ]);
   });
 
-  it("invalid twice → VALIDATION_FAILED carrying the failure, called exactly 2×", async () => {
+  it("invalid twice → VALIDATION_FAILED carrying the structural failure, called exactly 2×", async () => {
     stubModelEnv();
-    const invalidText = JSON.stringify(makeValidSquads().slice(0, 15));
+    const invalidText = JSON.stringify(makeDuplicatePlacementSquads());
     const callModel = vi.fn(async () => invalidText);
 
     const error = await parseMatchSquads(IMAGES, 16, { callModel }).catch(
@@ -575,9 +662,8 @@ describe("parseMatchSquads", () => {
     const geminiError = error as GeminiError;
     expect(geminiError.code).toBe("VALIDATION_FAILED");
     expect(geminiError.failure).toEqual({
-      code: "MISSING_SQUADS",
-      extracted: 15,
-      expected: 16,
+      code: "BAD_PLACEMENTS",
+      detail: "duplicate placement 1",
     });
     expect(callModel).toHaveBeenCalledTimes(2);
   });
@@ -647,5 +733,82 @@ describe("sample fixtures", () => {
     expect(names(SAMPLE_MATCHES[1])).not.toContain("FAHEEM");
     expect(names(SAMPLE_MATCHES[2])).toContain("FAHEEM");
     expect(names(SAMPLE_MATCHES[2])).not.toContain("KALEEM");
+  });
+});
+
+describe("sourceScreenshots attribution (WS2)", () => {
+  it("cleanSourceScreenshots keeps 1..imageCount integers, deduped + sorted; drops floats/strings/out-of-range", () => {
+    expect(
+      cleanSourceScreenshots([3, 1, 3, 0, 4, 2.5, "2", -1, 99, null], 3),
+    ).toEqual([1, 3]);
+    expect(cleanSourceScreenshots([], 3)).toBeUndefined();
+    expect(cleanSourceScreenshots(undefined, 3)).toBeUndefined();
+    expect(cleanSourceScreenshots("2", 3)).toBeUndefined();
+    expect(cleanSourceScreenshots([0, -2, 1.5], 3)).toBeUndefined();
+    // No image count known: only the >=1 integer rule applies.
+    expect(cleanSourceScreenshots([5, 2, 2])).toEqual([2, 5]);
+  });
+
+  it("validateSquads cleans attribution against the image count and never fails the read over it", () => {
+    const squads = makeCleanSquads(4);
+    squads[0]!.sourceScreenshots = [2, 1, 2, 99, 0, 1.5] as unknown as number[];
+    squads[1]!.sourceScreenshots = [99] as unknown as number[];
+    squads[2]!.sourceScreenshots = [] as unknown as number[];
+
+    const result = validateSquads(squads, 4, 2);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.squads[0]?.sourceScreenshots).toEqual([1, 2]);
+    expect(result.squads[1]).not.toHaveProperty("sourceScreenshots");
+    expect(result.squads[2]).not.toHaveProperty("sourceScreenshots");
+    expect(result.squads[3]).not.toHaveProperty("sourceScreenshots");
+    // Raw caller output is never mutated by cleaning.
+    expect(squads[1]!.sourceScreenshots).toEqual([99]);
+  });
+
+  it("string indices from the wire are dropped, not coerced into attribution", () => {
+    const squads = makeCleanSquads(2);
+    squads[0]!.sourceScreenshots = ["1", "2"] as unknown as number[];
+    const result = validateSquads(squads, 2, 2);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.squads[0]).not.toHaveProperty("sourceScreenshots");
+  });
+
+  it("no indices at all (legacy read) → property absent, warnings unchanged", () => {
+    const result = validateSquads(makeCleanSquads(19), 16, 3);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.squads.every((s) => !("sourceScreenshots" in s))).toBe(true);
+    expect(result.warnings).toEqual([
+      { code: "TEAM_COUNT_MISMATCH", extracted: 19, expected: 16 },
+    ]);
+  });
+
+  it("prompt asks for attribution and forbids inventing numbers; schema offers it as OPTIONAL", () => {
+    expect(OCR_PROMPT_TEMPLATE).toContain("sourceScreenshots");
+    expect(OCR_PROMPT_TEMPLATE).toContain("Never invent a screenshot number");
+    expect(OCR_PROMPT_TEMPLATE).toContain(
+      "omit sourceScreenshots entirely when you are unsure",
+    );
+    const items = RESPONSE_SCHEMA.items.properties as Record<
+      string,
+      { type?: string }
+    >;
+    expect(items.sourceScreenshots?.type).toBe("ARRAY");
+    expect(RESPONSE_SCHEMA.items.required).not.toContain("sourceScreenshots");
+  });
+
+  it("parseMatchSquads bounds attribution by the ACTUAL upload (1 image → only [1] survives)", async () => {
+    stubModelEnv();
+    const squads = makeCleanSquads(4);
+    squads[1]!.sourceScreenshots = [1, 2, 3];
+    const callModel = vi.fn(async () => JSON.stringify(squads));
+
+    const result = await parseMatchSquads(IMAGES, 4, { callModel });
+
+    expect(result.squads[1]?.sourceScreenshots).toEqual([1]);
+    expect(result.squads[0]).not.toHaveProperty("sourceScreenshots");
   });
 });

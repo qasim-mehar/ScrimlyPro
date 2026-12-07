@@ -94,7 +94,8 @@ export function buildWhatsAppUrl(planId: WhatsAppPlanId): string {
   return `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(WHATSAPP_MESSAGES[planId])}`;
 }
 
-/** Paid-plan graphics line, derived from the per-variant selectable counts:
+/** All-graphics line (shown on the FREE card — every graphic is free for
+ *  everyone), derived from the per-variant selectable counts:
  *  "All 37 graphics: 21 Standings, 8 MVP, 8 Announcement" — the total is
  *  the sum of the three per-type counts (style×type offerings). */
 export function allGraphicsLabel(standings: number, mvp: number, announcement: number): string {
@@ -111,13 +112,13 @@ export const COPY = {
   free: {
     subline: "Generate as many graphics as you want",
     chip: (standings: number, mvp: number, announcement: number) =>
-      `${standings} Standings, ${mvp} MVP, ${announcement} Announcement styles`,
+      allGraphicsLabel(standings, mvp, announcement),
     bullets: [
       "Unlimited graphics",
+      "Premium ◆ designs included — free for everyone",
       "Enter results by hand",
       "AI scans are on paid plans",
       "Download as a 1080x1620 PNG",
-      "Starter styles for every graphic type",
       "Upgrade anytime on WhatsApp",
     ],
     ctaLabel: "Start free",
@@ -127,8 +128,6 @@ export const COPY = {
     subline: "150 AI scans per week",
     chip: () => `${formatPKR(costPerScan(planById("weekly"))!)} per scan`,
     bulletWithScans: "150 AI OCR scans every week",
-    bulletAllGraphics: (standings: number, mvp: number, announcement: number) =>
-      allGraphicsLabel(standings, mvp, announcement),
     bulletsTail: ["Download as a 1080x1620 PNG", "Activated on WhatsApp"],
     ctaLabel: "Activate on WhatsApp",
     ctaAriaLabel: "Activate Weekly plan on WhatsApp (opens in a new tab)",
@@ -138,8 +137,6 @@ export const COPY = {
     chip: () =>
       `${formatPKR(costPerScan(planById("monthly"))!)} per scan, save ${formatPKR(monthlySavingsVsWeekly())} vs 4 weekly plans`,
     bulletWithScans: "600 AI OCR scans every month",
-    bulletAllGraphics: (standings: number, mvp: number, announcement: number) =>
-      allGraphicsLabel(standings, mvp, announcement),
     bulletsTail: ["Download as a 1080x1620 PNG", "The lowest price per scan"],
     ctaLabel: "Activate on WhatsApp",
     ctaAriaLabel: "Activate Monthly plan on WhatsApp (opens in a new tab)",

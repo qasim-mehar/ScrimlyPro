@@ -510,7 +510,7 @@ export async function getAdminDashboardData(
         select id, name from teams where session_id = ${String(sessionRow.id)}
       `);
       const resultRows = await query(sql`
-        select r.team_id, r.placement, r.kills, r.placement_points
+        select r.team_id, r.placement, r.kills, r.placement_points, r.is_guest
         from match_results r
         join matches m on m.id = r.match_id
         where m.session_id = ${String(sessionRow.id)} and m.status = 'confirmed'
@@ -528,6 +528,7 @@ export async function getAdminDashboardData(
           placement: num(r.placement),
           kills: num(r.kills),
           placementPoints: num(r.placement_points),
+          isGuest: r.is_guest === true,
         }));
         top = computeStandings(
           results,

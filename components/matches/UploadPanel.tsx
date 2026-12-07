@@ -16,6 +16,17 @@ import { WhatsAppCta } from "@/components/app/WhatsAppCta";
 import { CameraIcon } from "@/components/dashboard/icons";
 import { startManualEntryAction } from "@/app/sessions/[id]/matches/[matchNo]/actions";
 import { MAX_IMAGES, MAX_IMAGE_BYTES, TOTAL_PAYLOAD_BYTES } from "@/lib/ocr/form";
+import {
+  describeOcrFailure,
+  ocrJobStorageKey,
+  panelActions,
+  panelQueueNote,
+  panelRetryMode,
+  parseOcrJob,
+  queueFileStatus,
+  serializeOcrJob,
+  type StoredOcrJob,
+} from "@/lib/ocr/upload-feedback";
 
 import { rawIndexAt, selectFrames, type FrameSelection } from "./dedup";
 import { prepareImageFile, type PreparedFrame } from "./resize-images";
@@ -59,6 +70,14 @@ const POLL_MS = 2000;
 
 const ACCEPT = "image/jpeg,image/png";
 
+function formatElapsed(totalSeconds: number): string {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return minutes > 0
+    ? `${minutes}:${String(seconds).padStart(2, "0")}`
+    : `${seconds}s`;
+}
+
 function formatMB(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
 }
@@ -81,6 +100,96 @@ function validateQueue(files: File[]): string | null {
     return `Total upload ${formatMB(total)} exceeds ${formatMB(TOTAL_PAYLOAD_BYTES)} — remove some screenshots.`;
   }
   return null;
+}
+
+/**
+ * Presentational failure panel (exported for SSR tests). All recovery
+ * decisions come from the pure helpers in lib/ocr/upload-feedback.ts.
+ */
+export function OcrFailurePanel({
+  error,
+  queueLength,
+  hasUnreadable,
+  busy,
+  busyLabel,
+  preparing,
+  headingRef,
+  onRetry,
+  onRemoveUnreadable,
+  onBack,
+}: {
+  error: OcrError;
+  queueLength: number;
+  hasUnreadable: boolean;
+  busy: boolean;
+  busyLabel: string;
+  preparing: boolean;
+  headingRef?: { current: HTMLHeadingElement | null };
+  onRetry: () => void;
+  onRemoveUnreadable: () => void;
+  onBack: () => void;
+}) {
+  const failureCopy = describeOcrFailure(error.code, error.message);
+  const actions = panelActions(queueLength, hasUnreadable);
+  return (
+    <div
+      role="alert"
+      className="rounded-dash border border-dash-danger-bg bg-dash-surface p-5"
+    >
+      <StatusChip tone="danger">Read failed</StatusChip>
+      <h2
+        ref={headingRef}
+        tabIndex={-1}
+        className="mt-3 text-lg font-bold text-dash-ink outline-none"
+      >
+        {failureCopy.title}
+      </h2>
+      <p className="mt-1 text-sm leading-6 text-dash-ink2">
+        {failureCopy.detail}
+      </p>
+      <p className="mt-2 text-[13px] leading-5 text-dash-ink3">
+        <span className="font-semibold text-dash-ink2">What to do next: </span>
+        {failureCopy.nextStep}
+      </p>
+      <p className="mt-2 text-[13px] leading-5 text-dash-ink3">
+        {panelQueueNote(queueLength)}
+      </p>
+      <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+        {actions.showRetry ? (
+          <button
+            type="button"
+            disabled={busy || preparing}
+            onClick={onRetry}
+            className={buttonStyles.primary}
+          >
+            {busy && busyLabel
+              ? busyLabel
+              : preparing
+                ? "Reading screenshots…"
+                : "Retry with the same files"}
+          </button>
+        ) : null}
+        {actions.showRemoveUnreadable ? (
+          <button
+            type="button"
+            disabled={busy || preparing}
+            onClick={onRemoveUnreadable}
+            className={buttonStyles.secondary}
+          >
+            Remove unreadable screenshots
+          </button>
+        ) : null}
+        <button
+          type="button"
+          disabled={busy || preparing}
+          onClick={onBack}
+          className={buttonStyles.secondary}
+        >
+          Back to the queue
+        </button>
+      </div>
+    </div>
+  );
 }
 
 export function UploadPanel({
@@ -108,6 +217,35 @@ export function UploadPanel({
   const [preparing, setPreparing] = useState(false);
   /** Explicit "Include anyway" frame indices (upload-order indices). */
   const [overridden, setOverridden] = useState<ReadonlySet<number>>(new Set());
+  const [queuePosition, setQueuePosition] = useState<number | null>(null);
+  /**
+   * Opt-in consensus double-read (default OFF): when on, the server reads
+   * the screenshots twice and records whether the reads agreed. The first
+   * read is still the draft either way — see lib/gemini/consensus.ts.
+   */
+  const [consensus, setConsensus] = useState(false);
+  // Resume handle read once at mount (state initializer, not an effect):
+  // a stored 202 ticket for this exact session+match means a scan may still
+  // be running server-side. Corrupt/foreign values parse to null.
+  const [resumedJob] = useState<StoredOcrJob | null>(() => {
+    if (aiLocked || typeof window === "undefined") return null;
+    try {
+      return parseOcrJob(
+        window.sessionStorage.getItem(ocrJobStorageKey(sessionId, matchNo)),
+        { sessionId, matchNo },
+      );
+    } catch {
+      return null;
+    }
+  });
+  const [scanStartedAt, setScanStartedAt] = useState<number | null>(
+    resumedJob?.savedAt ?? null,
+  );
+  const [nowMs, setNowMs] = useState(() =>
+    resumedJob ? Date.now() : 0,
+  );
+  const failureHeadingRef = useRef<HTMLHeadingElement>(null);
+  const resumedRef = useRef(false);
   const prepCount = useRef(0);
   const nextId = useRef(0); // monotonic: rapid drops can't collide on name+size
   const pollAbort = useRef<AbortController | null>(null);
@@ -149,6 +287,63 @@ export function UploadPanel({
     // (refs + stable setState/router); mounting it once is intentional.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const storageKey = ocrJobStorageKey(sessionId, matchNo);
+
+  function saveStoredJob(jobId: string): void {
+    try {
+      window.sessionStorage.setItem(
+        storageKey,
+        serializeOcrJob({
+          sessionId,
+          matchNo,
+          jobId,
+          savedAt: Date.now(),
+        }),
+      );
+    } catch {
+      // Storage unavailable (private mode/quota): polling still works in-tab.
+    }
+  }
+
+  function clearStoredJob(): void {
+    try {
+      window.sessionStorage.removeItem(storageKey);
+    } catch {
+      // See saveStoredJob — resume is best-effort, never a hard dependency.
+    }
+  }
+
+  // Resume an in-flight scan after navigation/refresh: the stored 202 ticket
+  // resumes polling (no second upload, no second charge). Polling itself
+  // sets busy state — this effect only kicks it off.
+  useEffect(() => {
+    if (!resumedJob || resumedRef.current) return;
+    resumedRef.current = true;
+    activeJobId.current = resumedJob.jobId;
+    startPolling(resumedJob.jobId);
+    // Mount-only by design (resumedRef guards StrictMode double-invoke).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Move focus to the failure heading when a failure appears (WCAG: the
+  // panel must not rely on the user noticing a silent swap above the queue).
+  useEffect(() => {
+    if (error) failureHeadingRef.current?.focus();
+  }, [error]);
+
+
+  // 1s ticker so the waiting state can show elapsed time.
+  useEffect(() => {
+    if (!busy || scanStartedAt === null) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [busy, scanStartedAt]);
+
+  const elapsedSeconds =
+    scanStartedAt !== null && nowMs >= scanStartedAt
+      ? Math.floor((nowMs - scanStartedAt) / 1000)
+      : 0;
 
   async function handleManualEntry(): Promise<void> {
     setManualBusy(true);
@@ -287,6 +482,49 @@ export function UploadPanel({
     setError(null);
   }
 
+  function readStoredJob(): StoredOcrJob | null {
+    try {
+      return parseOcrJob(window.sessionStorage.getItem(storageKey), {
+        sessionId,
+        matchNo,
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * True while a valid 202 ticket sits in storage for this scope. The gate
+   * keys on the TICKET, not on `error`: dismissing the failure panel
+   * ("Back to the queue") or adding files clears `error` but must not
+   * re-enable a fresh upload over a scan that may still be running — the
+   * ticket is only cleared when the poll settles (done/failed/lost), and
+   * panel Retry (or a reload, which auto-resumes) is the sanctioned path.
+   * Derived during render; storage is written before any error can arise.
+   */
+  const hasLiveTicket = readStoredJob() !== null;
+
+  /**
+   * Panel Retry. After STATUS_FAILED/NETWORK the stored 202 ticket was kept
+   * on purpose: resume polling THAT scan (no second upload, no second
+   * charge) instead of re-POSTing. Every other failure re-runs the normal
+   * retry-with-same-files path.
+   */
+  function handlePanelRetry(): void {
+    const stored =
+      error && panelRetryMode(error.code, true) === "resume"
+        ? readStoredJob()
+        : null;
+    if (stored) {
+      setError(null);
+      activeJobId.current = stored.jobId;
+      if (scanStartedAt === null) setScanStartedAt(stored.savedAt);
+      startPolling(stored.jobId);
+      return;
+    }
+    void retryWithSameFiles();
+  }
+
   /** `index` is an ACTIVE-list position, not a raw upload-order index. */
   function removeAt(index: number): void {
     const rawIndex = rawIndexAt(selection, index);
@@ -359,6 +597,7 @@ export function UploadPanel({
           { signal, cache: "no-store" },
         );
         if (res.status === 404) {
+          clearStoredJob();
           setError({
             code: "JOB_LOST",
             message:
@@ -367,9 +606,19 @@ export function UploadPanel({
           return;
         }
         if (!res.ok) {
-          // 429 (shared api limiter) or 5xx is transient: back off instead of
-          // silently spinning forever with a dead busy label (QA m4).
+          // 429 (shared api limiter) or 5xx is transient: back off (QA m4) —
+          // but BOUNDED: a persistent 5xx/429 must surface like every other
+          // failure, never spin silently forever with disabled buttons.
           if (res.status === 429 || res.status >= 500) {
+            if (++transient > 10) {
+              // Ticket kept: Retry resumes polling the same scan.
+              setError({
+                code: "STATUS_FAILED",
+                message: "Status checks keep failing. Please retry — we'll check the same scan again.",
+              });
+              return;
+            }
+            setBusyLabel("Still waiting… the reader is busy.");
             await pollGap(signal, POLL_MS * 2);
             continue;
           }
@@ -387,19 +636,24 @@ export function UploadPanel({
 
       if (body.state === "queued") {
         transient = 0;
+        setQueuePosition(body.position);
         setBusyLabel(`Scanning… position #${body.position} in queue`);
       } else if (body.state === "running") {
         transient = 0;
+        setQueuePosition(null);
         setBusyLabel("Reading screenshots…");
       } else if (body.state === "done") {
+        clearStoredJob();
         // The draft row now exists — refresh renders the review form.
         // LOBBY_KILLS_HIGH re-derives from the squads, so it survives refresh.
         router.refresh();
         return;
       } else if (body.state === "failed") {
+        clearStoredJob();
         setError(body.error ?? { code: "UNKNOWN", message: "Scan failed." });
         return;
       } else if (body.state === "lost") {
+        clearStoredJob();
         setError({
           code: "JOB_LOST",
           message:
@@ -436,6 +690,8 @@ export function UploadPanel({
         await pollJob(jobId, controller.signal);
       } catch (err) {
         if (!controller.signal.aborted) {
+          // Ticket kept (when one was stored): Retry resumes polling the
+          // same scan instead of paying for a second upload.
           setError({
             code: "NETWORK",
             message: err instanceof Error ? err.message : "Status check failed.",
@@ -443,7 +699,13 @@ export function UploadPanel({
         }
       } finally {
         if (pollAbort.current === controller) pollAbort.current = null;
-        if (activeJobId.current === jobId) activeJobId.current = null;
+        // Aborted (tab hidden/unmount): KEEP activeJobId so returning to the
+        // tab resumes this same scan instead of stranding the user into a
+        // duplicate upload. Only a settled poll (done/failed/lost/error,
+        // signal not aborted) clears it.
+        if (!controller.signal.aborted && activeJobId.current === jobId) {
+          activeJobId.current = null;
+        }
         setBusy(false);
         setBusyLabel("");
       }
@@ -454,6 +716,12 @@ export function UploadPanel({
     // The normal button relies on committed state; a PREP_FAILED retry passes
     // the freshly-prepared snapshot so it does not hit a stale `allPrepared`.
     if (frames === undefined && (preparing || !allPrepared)) return;
+    // A live 202 ticket owns this screenshot set: NEVER POST a second job
+    // over it — on ANY path, including retryWithSameFiles' snapshot call
+    // (a PREP_FAILED panel Retry over a live ticket must resume polling,
+    // not re-upload). Legit retry-files paths have no live ticket: it is
+    // cleared on settle and never existed before the first POST.
+    if (hasLiveTicket) return;
     const source = frames ?? queue;
     if (source.length === 0 || source.some((q) => q.prepared === null)) return;
     const plan = selectFrames(
@@ -470,11 +738,15 @@ export function UploadPanel({
     }
     setBusy(true);
     setError(null);
+    setQueuePosition(null);
+    setScanStartedAt(Date.now());
+    setNowMs(Date.now());
     let deferred = false; // 202 hands the busy state to startPolling()
     try {
       const form = new FormData();
       form.set("sessionId", sessionId);
       form.set("matchNo", String(matchNo));
+      if (consensus) form.set("consensus", "1");
       for (let j = 0; j < uploadFiles.length; j++) {
         const queued = uploadFiles[j]!;
         const prepared = queued.prepared;
@@ -505,6 +777,7 @@ export function UploadPanel({
         // 202: the ticket is in the waiting room. Watch its position tick down.
         deferred = true;
         activeJobId.current = json.jobId;
+        saveStoredJob(json.jobId);
         startPolling(json.jobId, json.position);
         return;
       }
@@ -529,65 +802,22 @@ export function UploadPanel({
     }
   }
 
-  if (error) {
-    return (
-      <div className="flex flex-col gap-3">
-        <div
-          role="alert"
-          className="rounded-dash border border-dash-danger-bg bg-dash-surface p-5"
-        >
-          <StatusChip tone="danger">Read failed · {error.code}</StatusChip>
-          <p className="mt-3 text-lg font-bold text-dash-ink">
-            Couldn&apos;t read these screenshots
-          </p>
-          <p className="mt-1 text-sm leading-6 text-dash-ink2">
-            {error.message}
-          </p>
-          <p className="mt-2 text-[13px] leading-5 text-dash-ink3">
-            Your files are still queued. Check the screenshots are the full
-            result screen, then retry.
-          </p>
-        </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <button
-            type="button"
-            disabled={busy || preparing}
-            onClick={() => {
-              void retryWithSameFiles();
-            }}
-            className={buttonStyles.primary}
-          >
-            {busy && busyLabel
-              ? busyLabel
-              : preparing
-                ? "Reading screenshots…"
-                : "Retry with the same files"}
-          </button>
-          {queue.some((q) => q.prepared === null) ? (
-            <button
-              type="button"
-              disabled={busy || preparing}
-              onClick={dropUnreadable}
-              className={buttonStyles.secondary}
-            >
-              Remove unreadable screenshots
-            </button>
-          ) : null}
-          <button
-            type="button"
-            disabled={busy || preparing}
-            onClick={() => setError(null)}
-            className={buttonStyles.secondary}
-          >
-            Back to the queue
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="flex flex-col gap-4">
+      {error ? (
+        <OcrFailurePanel
+          error={error}
+          queueLength={queue.length}
+          hasUnreadable={queue.some((q) => q.prepared === null)}
+          busy={busy}
+          busyLabel={busyLabel}
+          preparing={preparing}
+          headingRef={failureHeadingRef}
+          onRetry={handlePanelRetry}
+          onRemoveUnreadable={dropUnreadable}
+          onBack={() => setError(null)}
+        />
+      ) : null}
       <div
         onDragOver={(event) => {
           event.preventDefault();
@@ -685,6 +915,28 @@ export function UploadPanel({
                     <p className="mt-0.5 pl-7 text-[11px] text-dash-ink3">
                       {formatMB(queued.file.size)}
                     </p>
+                    {(() => {
+                      const status = queueFileStatus(
+                        queued.prepared !== null,
+                        error?.code,
+                      );
+                      return (
+                        <p
+                          className={clsx(
+                            "mt-0.5 pl-7 text-[11px] font-medium",
+                            status === "unreadable"
+                              ? "text-dash-amber-ink"
+                              : "text-dash-ink3",
+                          )}
+                        >
+                          {status === "ready"
+                            ? "Ready"
+                            : status === "unreadable"
+                              ? "Unreadable — couldn't be read"
+                              : "Preparing…"}
+                        </p>
+                      );
+                    })()}
                     <div className="mt-1.5 flex items-center justify-end gap-0.5">
                       <button
                         type="button"
@@ -786,9 +1038,30 @@ export function UploadPanel({
         </div>
       )}
 
+      <label className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-dash bg-dash-surface p-3.5 text-[13px] leading-5 text-dash-ink2">
+        <input
+          type="checkbox"
+          checked={consensus}
+          disabled={busy || preparing}
+          onChange={(e) => setConsensus(e.target.checked)}
+          className="mt-0.5 size-5 shrink-0 accent-dash-ink"
+        />
+        <span className="min-w-0">
+          <span className="block font-semibold text-dash-ink">
+            Double-check this read with AI
+          </span>
+          <span className="block text-dash-ink3">
+            Reads the screenshots twice and warns you if the two reads
+            disagree. Still one scan on your plan.
+          </span>
+        </span>
+      </label>
+
       <button
         type="button"
-        disabled={busy || preparing || !allPrepared || activeFiles.length === 0}
+        disabled={
+          busy || preparing || !allPrepared || activeFiles.length === 0 || hasLiveTicket
+        }
         onClick={() => {
           void handleParse();
         }}
@@ -800,6 +1073,12 @@ export function UploadPanel({
             ? "Reading screenshots…"
             : `Read ${activeFiles.length || ""} screenshot${activeFiles.length === 1 ? "" : "s"} with AI`}
       </button>
+      {hasLiveTicket && !error && !busy ? (
+        <p role="status" className="text-[13px] leading-5 text-dash-ink2">
+          A scan is still running for these screenshots. Reload the page to
+          resume checking it — uploading again would charge you twice.
+        </p>
+      ) : null}
       {busy ? (
         <div
           role="status"
@@ -809,6 +1088,14 @@ export function UploadPanel({
           <p className="text-[13px] font-semibold text-dash-lime-ink">
             {busyLabel || "Reading screenshots…"}
           </p>
+          {scanStartedAt !== null ? (
+            <p className="mt-0.5 text-[12px] font-medium text-dash-lime-ink/80">
+              Elapsed {formatElapsed(elapsedSeconds)}
+              {queuePosition !== null
+                ? ` · Position #${queuePosition} in queue`
+                : ""}
+            </p>
+          ) : null}
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/70">
             <div className="h-full w-1/3 animate-pulse rounded-full bg-dash-ink" />
           </div>

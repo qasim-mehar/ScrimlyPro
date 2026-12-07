@@ -58,6 +58,8 @@ vi.mock("@/lib/gemini/client", () => ({
         placement: i + 1,
         squadTag: "",
         confidence: "high" as const,
+        // 1-image uploads in this suite: screenshot 1 is the only valid index.
+        sourceScreenshots: [1],
         players: [{ name: `P${i + 1}`, kills: 2, confidence: "high" as const }],
       })),
       model: "fake-model",
@@ -65,6 +67,8 @@ vi.mock("@/lib/gemini/client", () => ({
   }),
   GeminiError: class GeminiError extends Error {},
   OCR_PROMPT_TEMPLATE: "",
+  // lib/ocr/cache mixes this into its key; the mock must carry the export.
+  OCR_PROMPT_VERSION: 2,
   RESPONSE_SCHEMA: {},
   // Phase B registers these at route-module load; the fake generateSquads
   // above never calls the transport, but the seams must exist.
@@ -132,10 +136,11 @@ afterAll(async () => {
   delete process.env.GEMINI_API_KEY;
 });
 
-function ocrRequest(sessionId = SESSION, matchNo = 1, variant = 0) {
+function ocrRequest(sessionId = SESSION, matchNo = 1, variant = 0, consensus = false) {
   const form = new FormData();
   form.set("sessionId", sessionId);
   form.set("matchNo", String(matchNo));
+  if (consensus) form.set("consensus", "1");
   const bytes = variant === 0 ? Buffer.from(PNG_B64, "base64") : PNG_ALT_BYTES;
   form.append("images", new File([bytes], "shot.png", { type: "image/png" }));
   return POST(
@@ -166,8 +171,8 @@ async function waitForJob(jobId: string): Promise<Record<string, unknown>> {
   throw new Error(`job ${jobId} never settled`);
 }
 
-async function completedOcrRequest(sessionId = SESSION, matchNo = 1, variant = 0) {
-  const res = await ocrRequest(sessionId, matchNo, variant);
+async function completedOcrRequest(sessionId = SESSION, matchNo = 1, variant = 0, consensus = false) {
+  const res = await ocrRequest(sessionId, matchNo, variant, consensus);
   expect(res.status).toBe(202);
   const body = (await res.json()) as {
     ok: boolean;
@@ -478,5 +483,145 @@ describe("POST /api/ocr — Phase C result cache", () => {
     expect(state.modelCalls).toBe(1);
     // The blocked cache attempt wrote no usage row of its own.
     expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(501);
+  });
+});
+
+describe("POST /api/ocr — result cache attribution", () => {
+  it("a cache hit for the same ordered upload KEEPS its screenshot attribution (the key is order-sensitive)", async () => {
+    await completedOcrRequest(SESSION, 1, 0); // live read: attribution [1] persisted
+    const live = (
+      await state.db!.select().from(schema.matches).where(sql`match_no = 1`)
+    )[0]!;
+    expect(live.rawSquadData![0]).toHaveProperty("sourceScreenshots", [1]);
+
+    const res = await ocrRequest(SESSION, 2, 0); // same images, same order → cache hit
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { model: string };
+    expect(body.model).toBe("cache");
+    const hit = (
+      await state.db!.select().from(schema.matches).where(sql`match_no = 2`)
+    )[0]!;
+    expect(hit.rawSquadData).toHaveLength(4);
+    for (const squad of hit.rawSquadData!) {
+      expect(squad).toHaveProperty("sourceScreenshots", [1]);
+    }
+    // Still a cache hit: no second model call, no new usage row.
+    expect(state.modelCalls).toBe(1);
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(1);
+  });
+
+  it("a REORDERED re-upload misses the cache (202 live job) instead of inheriting wrong attribution", async () => {
+    // Two distinct screenshots uploaded as [A, B]…
+    const ordered = new FormData();
+    ordered.set("sessionId", SESSION);
+    ordered.set("matchNo", "1");
+    ordered.append(
+      "images",
+      new File([Buffer.from(PNG_B64, "base64")], "a.png", { type: "image/png" }),
+    );
+    ordered.append(
+      "images",
+      new File([PNG_ALT_BYTES], "b.png", { type: "image/png" }),
+    );
+    const first = await POST(
+      new Request("http://localhost:3054/api/ocr", {
+        method: "POST",
+        headers: { "x-scrimly-no-origin-test": "1" },
+        body: ordered,
+      }),
+    );
+    expect(first.status).toBe(202);
+    const firstTicket = (await first.json()) as { jobId: string };
+    expect((await waitForJob(firstTicket.jobId)).state).toBe("done");
+    expect(state.modelCalls).toBe(1);
+
+    // …then the SAME two screenshots in REVERSED order must miss.
+    const reversed = new FormData();
+    reversed.set("sessionId", SESSION);
+    reversed.set("matchNo", "2");
+    reversed.append(
+      "images",
+      new File([PNG_ALT_BYTES], "b.png", { type: "image/png" }),
+    );
+    reversed.append(
+      "images",
+      new File([Buffer.from(PNG_B64, "base64")], "a.png", { type: "image/png" }),
+    );
+    const second = await POST(
+      new Request("http://localhost:3054/api/ocr", {
+        method: "POST",
+        headers: { "x-scrimly-no-origin-test": "1" },
+        body: reversed,
+      }),
+    );
+    expect(second.status).toBe(202); // live job — NOT a 200 cache hit
+    const secondTicket = (await second.json()) as { jobId: string };
+    expect((await waitForJob(secondTicket.jobId)).state).toBe("done");
+    expect(state.modelCalls).toBe(2);
+  });
+});
+
+describe("POST /api/ocr — consensus double-read (opt-in)", () => {
+  it("consensus BYPASSES a warm single-read cache: 202 (not a cache 200), two model reads, exactly ONE new usage row, AGREED persisted", async () => {
+    await completedOcrRequest(SESSION, 1, 0); // single read warms the cache
+    expect(state.modelCalls).toBe(1);
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(1);
+
+    // Same images, match 2, toggle ON: must NOT be served from the cache.
+    const res = await ocrRequest(SESSION, 2, 0, true);
+    expect(res.status).toBe(202);
+    const ticket = (await res.json()) as { ok: boolean; jobId: string };
+    expect(ticket.ok).toBe(true);
+    const settled = await waitForJob(ticket.jobId);
+    expect(settled.state).toBe("done");
+
+    // Two independent reads happened (the fake returns identical squads),
+    // but exactly one usage event was metered for match 2.
+    expect(state.modelCalls).toBe(3);
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(2);
+
+    const match2 = (
+      await state.db!
+        .select()
+        .from(schema.matches)
+        .where(sql`match_no = 2`)
+    )[0]!;
+    expect(match2.status).toBe("draft");
+    expect(match2.readWarnings).toEqual([{ code: "CONSENSUS_AGREED" }]);
+  });
+
+  it("a consensus read is never STORED for single-read reuse: a later single request for the same images on a fresh match still goes live or hits only the original single entry — never a consensus outcome", async () => {
+    // Variant-0 images have never been read in this test (fresh DB + cache
+    // reset per test): a consensus scan of match 1 first...
+    await completedOcrRequest(SESSION, 1, 0, true);
+    expect(state.modelCalls).toBe(2);
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(1);
+
+    // ...must leave the single-read cache cold: the same images as a plain
+    // single read on match 2 enqueue a REAL job (202), not a 200 cache hit.
+    const res = await ocrRequest(SESSION, 2, 0);
+    expect(res.status).toBe(202);
+    const ticket = (await res.json()) as { jobId: string };
+    const settled = await waitForJob(ticket.jobId);
+    expect(settled.state).toBe("done");
+    expect(state.modelCalls).toBe(3);
+
+    const match2 = (
+      await state.db!
+        .select()
+        .from(schema.matches)
+        .where(sql`match_no = 2`)
+    )[0]!;
+    // The single read carries no consensus outcome.
+    expect(match2.readWarnings).toEqual([]);
+  });
+
+  it("every consensus request goes live again (no consensus-to-consensus cache serving)", async () => {
+    await completedOcrRequest(SESSION, 1, 0, true);
+    expect(state.modelCalls).toBe(2);
+    await completedOcrRequest(SESSION, 2, 0, true);
+    expect(state.modelCalls).toBe(4);
+    // One usage event per accepted scan throughout.
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(2);
   });
 });

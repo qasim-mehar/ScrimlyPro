@@ -282,7 +282,7 @@ describe("orgs: quotas", () => {
       ocrAllowance: 2,
       ocrWindowStart: windowStart,
       expiringAt: null,
-      allGraphics: true,
+      legacyAllGraphics: true,
     } as const;
     await expect(
       assertEntitledOcrQuota(db, MEMBER, paidGate),

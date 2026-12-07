@@ -53,8 +53,8 @@ export function UnlockButton({ sessionId }: { sessionId: string }) {
   return (
     <div className="flex flex-col items-end gap-2 rounded-[12px] border border-dash-line bg-dash-surface p-3">
       <p className="text-right text-[13px] font-medium leading-5 text-dash-ink2">
-        Unlocking rebuilds the list from the confirmed matches — manual
-        edits are discarded. Continue?
+        Unlocking keeps the locked names and kills — your manual edits
+        are preserved. Continue?
       </p>
       <div className="flex gap-2">
         <button

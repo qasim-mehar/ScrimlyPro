@@ -56,6 +56,7 @@ export default async function DevStandingsPage() {
             placement: matchResults.placement,
             kills: matchResults.kills,
             placementPoints: matchResults.placementPoints,
+            isGuest: matchResults.isGuest,
           })
           .from(matchResults)
           .where(inArray(matchResults.matchId, confirmedIds))

@@ -50,6 +50,17 @@ export class GeminiError extends Error {
   }
 }
 
+/**
+ * OCR prompt version, mixed into the result-cache key (lib/ocr/cache.ts).
+ * Bump whenever OCR_PROMPT_TEMPLATE changes so a stale cached read can never
+ * be served under new wording. v2: the expected team count became a hint —
+ * the reader reports exactly what is printed instead of being pressured to
+ * hit the setup number (team-count mismatch campaign). v3: optional
+ * per-screenshot attribution (`sourceScreenshots`) — a stale read without
+ * attribution must never be served as a v3 read.
+ */
+export const OCR_PROMPT_VERSION = 3;
+
 export const OCR_PROMPT_TEMPLATE = `You are parsing PUBG Mobile custom-room match results.
 You will receive several sequential screenshots of ONE end-of-match results screen, captured by scrolling. Consecutive screenshots OVERLAP — the same squad may appear in multiple screenshots.
 
@@ -57,13 +68,15 @@ Extract every squad in the lobby:
 - placement: the rank number PRINTED ON SCREEN (1 = the winner / Winner Winner Chicken Dinner squad), never the order rows appear in.
 - players: every player in that squad with their exact in-game name and elimination count ("X eliminations").
 - squadTag: shared prefix/tag across the squad's names, else "".
+- sourceScreenshots: the 1-based numbers of the uploaded screenshots this squad appeared in (for example [2, 3] when it was visible in screenshots 2 and 3). The screenshots are numbered in the order they were sent, counting from 1.
 
 Rules:
 - Copy names CHARACTER-FOR-CHARACTER — symbols, ×, ·, |, _, emojis, stylized capitals. Never normalize, translate, or "fix" spelling.
 - Kills = the number beside each name. Unreadable → 0 and confidence "low".
 - Deduplicate squads/players appearing in multiple screenshots.
+- Never invent a screenshot number: omit sourceScreenshots entirely when you are unsure which screenshots a squad appeared in — a missing attribution is always better than a guessed one.
 - Order squads by placement ascending, 1..N, no gaps, no duplicates.
-- The lobby has {TEAM_COUNT} squads. If you extract fewer, re-scan every screenshot before answering. NEVER invent squads, players, or numbers to reach the expected count.
+- The session was set up expecting {TEAM_COUNT} squads, but that count is only a hint: report exactly what is printed on screen even if you see more or fewer squads than expected. Never drop, merge, or invent squads, players, or numbers to match the expected count.
 - Anything ambiguous → confidence "low".`;
 
 export const RESPONSE_SCHEMA = {
@@ -74,6 +87,7 @@ export const RESPONSE_SCHEMA = {
       placement: { type: "INTEGER" },
       squadTag: { type: "STRING" },
       confidence: { type: "STRING", enum: ["high", "low"] },
+      sourceScreenshots: { type: "ARRAY", items: { type: "INTEGER" } },
       players: {
         type: "ARRAY",
         items: {

@@ -121,6 +121,9 @@ export async function getSessionPageData(
             placement: matchResults.placement,
             kills: matchResults.kills,
             placementPoints: matchResults.placementPoints,
+            // computeStandings skips guest rows; the flag must ride along
+            // or a guest result would silently count again here.
+            isGuest: matchResults.isGuest,
           })
           .from(matchResults)
           .where(inArray(matchResults.matchId, confirmedIds))
@@ -135,6 +138,8 @@ export async function getSessionPageData(
         and(
           inArray(matchResults.matchId, confirmedIds),
           eq(matchResults.placement, 1),
+          // A guest "win" is not a competitive win — no winner name.
+          eq(matchResults.isGuest, false),
         ),
       );
     for (const w of winners) {
@@ -205,6 +210,78 @@ export function nextMatchNumber(
   planned: number,
 ): number | null {
   return matchCount < planned ? matchCount + 1 : null;
+}
+
+export type SessionListItem = {
+  id: string;
+  name: string;
+  status: "active" | "completed";
+  plannedMatches: number;
+  teamCount: number;
+  confirmedCount: number;
+  createdAt: string;
+};
+
+/** Generous cap for the /sessions list — newest first, so older sessions
+ *  beyond the cap are the only ones not shown (documented, deliberate). */
+export const SESSIONS_LIST_CAP = 200;
+
+/**
+ * Every session of one org, newest first — active AND completed — for the
+ * /sessions list page, so an older session is never "lost" behind the
+ * dashboard's newest-only featured card. Confirmed counts are derived from
+ * `matches` (never stored), reusing the listRecentSessions aggregation.
+ *
+ * Belt: the explicit `orgId` equality PLUS the same org-membership predicate
+ * listRecentSessions uses — a foreign org's sessions never appear (and no
+ * existence leak: they simply are not in the result). Run inside withUserDb
+ * (RLS backstop). `userId`/`orgId` are server-verified, never request input
+ * beyond the membership-validated active-org resolution.
+ */
+export async function listSessionsForOrg(
+  db: Db,
+  orgId: string,
+  userId: string,
+  limit = SESSIONS_LIST_CAP,
+): Promise<SessionListItem[]> {
+  const sessionRows = await db
+    .select({
+      id: sessions.id,
+      name: sessions.name,
+      status: sessions.status,
+      plannedMatches: sessions.plannedMatches,
+      teamCount: sessions.teamCount,
+      createdAt: sessions.createdAt,
+    })
+    .from(sessions)
+    .where(and(eq(sessions.orgId, orgId), orgMemberPredicate(userId)))
+    .orderBy(desc(sessions.createdAt))
+    .limit(limit);
+
+  if (sessionRows.length === 0) return [];
+  const ids = sessionRows.map((s) => s.id);
+
+  const confirmedRows = await db
+    .select({ sessionId: matches.sessionId })
+    .from(matches)
+    .where(and(eq(matches.status, "confirmed"), inArray(matches.sessionId, ids)));
+  const confirmedBySession = new Map<string, number>();
+  for (const row of confirmedRows) {
+    confirmedBySession.set(
+      row.sessionId,
+      (confirmedBySession.get(row.sessionId) ?? 0) + 1,
+    );
+  }
+
+  return sessionRows.map((s) => ({
+    id: s.id,
+    name: s.name,
+    status: s.status,
+    plannedMatches: s.plannedMatches,
+    teamCount: s.teamCount,
+    confirmedCount: confirmedBySession.get(s.id) ?? 0,
+    createdAt: s.createdAt,
+  }));
 }
 
 export type RecentSession = {
