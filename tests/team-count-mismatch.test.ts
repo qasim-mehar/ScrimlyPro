@@ -366,7 +366,15 @@ describe("diagnoseTeamCount", () => {
   });
 
   it("knownMatchCount counts DISTINCT registered teams, not squads", () => {
-    const squads = cleanSquads(19);
+    const words = [
+      "Viper", "Cobra", "Falcon", "Havoc", "Zephyr", "Quasar", "Onyx",
+      "Javelin", "Raptor", "Tempest", "Vortex", "Bandit", "Cyclone",
+      "Drifter", "Ember", "Frost", "Gale", "Horizon", "Inferno",
+    ];
+    const squads = cleanSquads(19).map((s, i) => ({
+      ...s,
+      players: [{ name: words[i]!, kills: 0 }],
+    }));
     const suggestions: Suggestion[] = squads.map((_, i) =>
       i < 8
         ? { teamId: "t1", score: 0.4, tier: "weak" as const }
@@ -452,6 +460,60 @@ describe("diagnoseTeamCount", () => {
 
     expect(diagnosis.duplicatePlayers).toEqual(["player1", "player3"]);
     expect(diagnosis.recommendation).toBe("fix-read");
+  });
+
+  it("all-players-drift duplicate squad → fix-read with the duplicate pair surfaced", () => {
+    const squads = cleanSquads(19, (s) => {
+      // Placement 19 is placement 2's squad re-read with every name
+      // drifted but tag/count/kills preserved — no shared normalized name.
+      s[1]!.players = [
+        { name: "OrigAlpha", kills: 5 },
+        { name: "OrigBravo", kills: 3 },
+        { name: "OrigCharlie", kills: 1 },
+      ];
+      s[18] = {
+        placement: 19,
+        squadTag: s[1]!.squadTag,
+        confidence: "high",
+        players: [
+          { name: "0rigAlpha", kills: 5 },
+          { name: "0rigBravo", kills: 3 },
+          { name: "0rigCharlie", kills: 1 },
+        ],
+      };
+    });
+    const diagnosis = diagnoseTeamCount({
+      squads,
+      teams: teams(16),
+      suggestions: suggestionsFor(squads, 16),
+    });
+
+    expect(diagnosis.duplicatePlayers).toEqual([]);
+    expect(diagnosis.duplicateSquads).toHaveLength(1);
+    expect(diagnosis.duplicateSquads[0]).toMatchObject({
+      a: 2,
+      b: 19,
+      confidence: "high",
+    });
+    expect(diagnosis.recommendation).toBe("fix-read");
+  });
+
+  it("two different teams sharing a tag are NOT a duplicate squad (diagnosis unaffected)", () => {
+    const squads = cleanSquads(16, (s) => {
+      s[1]!.squadTag = s[0]!.squadTag;
+      s[1]!.players = [
+        { name: "CompletelyDifferent1", kills: 4 },
+        { name: "CompletelyDifferent2", kills: 2 },
+      ];
+    });
+    const diagnosis = diagnoseTeamCount({
+      squads,
+      teams: teams(16),
+      suggestions: suggestionsFor(squads, 16),
+    });
+
+    expect(diagnosis.duplicateSquads).toEqual([]);
+    expect(diagnosis.recommendation).toBe("none");
   });
 
   it("an explicit expected count overrides the registered-team derivation", () => {

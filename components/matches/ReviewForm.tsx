@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
 
@@ -14,9 +14,10 @@ import {
   type SquadRowDraft,
 } from "@/lib/matches/mapping";
 import {
-  diagnoseTeamCount,
-  type TeamCountDiagnosis,
-} from "@/lib/matches/team-count-diagnosis";
+  buildReviewCard,
+  initialReviewCardState,
+  reviewCardReducer,
+} from "@/lib/matches/review-card";
 import type { SuggestionTier } from "@/lib/matching";
 import { AlertIcon, PlusIcon } from "@/components/dashboard/icons";
 import { CheckIcon, ChevronUpIcon, XIcon } from "@/components/app/icons";
@@ -101,33 +102,6 @@ function buildRows(
     });
 }
 
-/**
- * Prefill for the fix-session name fields: one per extra squad, taken from
- * the unknown squads in placement order (squadTag, else its first player),
- * all editable — the organizer's typed values are what the server stores.
- */
-function prefillNewTeamNames(
-  diagnosis: TeamCountDiagnosis,
-  squads: ReviewSquad[],
-): string[] {
-  const extras = diagnosis.extracted - diagnosis.expected;
-  if (extras <= 0) return [];
-  const byPlacement = new Map(squads.map((squad) => [squad.placement, squad]));
-  const sources =
-    diagnosis.unknownPlacements.length > 0
-      ? diagnosis.unknownPlacements
-      : squads.map((squad) => squad.placement).sort((a, b) => a - b);
-  const names = sources.slice(0, extras).map((placement) => {
-    const squad = byPlacement.get(placement);
-    if (!squad) return "";
-    const tag = squad.squadTag.trim();
-    if (tag) return tag;
-    return squad.players[0]?.name ?? "";
-  });
-  while (names.length < extras) names.push("");
-  return names;
-}
-
 /** Small inline alert used for row-level validation state. */
 function InlineAlert({
   children,
@@ -181,46 +155,36 @@ export function ReviewForm({
   const [error, setError] = useState<string | null>(null);
   const [confirmingReparse, setConfirmingReparse] = useState(false);
 
-  // Team-count decision card: diagnosed from the CURRENT rows (initial
-  // read evidence, live as the organizer edits placements/players or adds
-  // rows — repairing a duplicated player can unlock fix-session, and
-  // hand-adding the missing rows clears the fewer card). Suggestions stay
-  // aligned by row index, exactly as acceptAll assumes: rows keep creation
-  // order and are never reordered or deleted, so index i is still the
-  // i-th read squad; appended rows have no suggestion. Zero-row manual
-  // drafts (empty initial read) never show it.
-  const diagnosis = useMemo(
+  // Team-count decision card: model + reducer live in
+  // lib/matches/review-card.ts (pure, unit-tested). The model is built
+  // from the CURRENT rows — live as the organizer edits placements/
+  // players/teams or adds rows (repairing a duplicated player can unlock
+  // fix-session; hand-adding missing rows clears the fewer card).
+  // Suggestions stay aligned by row index, exactly as acceptAll assumes:
+  // rows keep creation order and are never reordered or deleted, so index
+  // i is still the i-th read squad; appended rows have no suggestion.
+  // Zero-row manual drafts (empty initial read) never show the card.
+  const [cardState, dispatchCard] = useReducer(
+    reviewCardReducer,
+    initialReviewCardState,
+  );
+  const cardModel = useMemo(
     () =>
-      diagnoseTeamCount({
+      buildReviewCard({
         squads: rows.map((row) => ({
           placement: row.placement,
           squadTag: row.squadTag,
           players: row.players,
+          teamId: row.teamId,
         })),
         teams,
         suggestions,
+        state: cardState,
       }),
-    [rows, teams, suggestions],
+    [rows, teams, suggestions, cardState],
   );
-  const [fixNames, setFixNames] = useState<string[]>(() =>
-    prefillNewTeamNames(diagnosis, initialSquads),
-  );
-  // Name fields are sized to the CURRENT extras count (rows can be added
-  // after first render) by derivation, not by syncing state in an effect:
-  // typed names win per index, prefill pads the rest.
-  const fixExtras = diagnosis.extracted - diagnosis.expected;
-  const prefilledFixNames = prefillNewTeamNames(diagnosis, initialSquads);
-  const displayFixNames =
-    fixExtras > 0
-      ? Array.from(
-          { length: fixExtras },
-          (_, i) => fixNames[i] ?? prefilledFixNames[i] ?? "",
-        )
-      : [];
-  const [fixBusy, setFixBusy] = useState(false);
-  const [fixError, setFixError] = useState<string | null>(null);
-  const showDiagnosisCard =
-    initialSquads.length > 0 && diagnosis.recommendation !== "none";
+  const diagnosis = cardModel.diagnosis;
+  const showDiagnosisCard = initialSquads.length > 0 && cardModel.visible;
 
   const teamNameById = useMemo(
     () => new Map(teams.map((team) => [team.id, team.name])),
@@ -229,9 +193,14 @@ export function ReviewForm({
 
   const drafts = useMemo(() => rows.map(toDraft), [rows]);
   const issues = useMemo(
-    () => validateMapping(drafts, teamCount, teamNameById),
-    [drafts, teamCount, teamNameById],
+    () =>
+      validateMapping(drafts, teamCount, teamNameById, {
+        acknowledgeDuplicatePlayers:
+          cardModel.effectiveAcknowledgeDuplicatePlayers,
+      }),
+    [drafts, teamCount, teamNameById, cardModel.effectiveAcknowledgeDuplicatePlayers],
   );
+  const blockingIssues = issues.filter((issue) => !issue.acknowledged);
   const hasBlankName = useMemo(
     () => rows.some((row) => row.players.some((p) => p.name.trim() === "")),
     [rows],
@@ -257,9 +226,9 @@ export function ReviewForm({
     [rows],
   );
 
-  const blockerCount = issues.length + (hasBlankName ? 1 : 0);
+  const blockerCount = blockingIssues.length + (hasBlankName ? 1 : 0);
   const canConfirm =
-    rows.length > 0 && issues.length === 0 && !hasBlankName && !busy;
+    rows.length > 0 && blockingIssues.length === 0 && !hasBlankName && !busy;
 
   function patchRow(key: string, patch: (row: RowState) => RowState): void {
     setRows((prev) => prev.map((row) => (row.key === key ? patch(row) : row)));
@@ -331,24 +300,40 @@ export function ReviewForm({
     if (!canConfirm) return;
     setBusy(true);
     setError(null);
-    const result = await confirmMatchAction(sessionId, matchNo, drafts);
-    if (result.ok) {
-      router.push(`/sessions/${sessionId}`);
-      return;
+    try {
+      const result = await confirmMatchAction(
+        sessionId,
+        matchNo,
+        drafts,
+        cardModel.effectiveAcknowledgeDuplicatePlayers,
+        cardModel.duplicatePlayerKey,
+      );
+      if (result.ok) {
+        router.push(`/sessions/${sessionId}`);
+        return;
+      }
+      setError(result.message);
+    } catch {
+      setError("Couldn't reach the server to confirm. Try again.");
+    } finally {
+      setBusy(false);
     }
-    setError(result.message);
-    setBusy(false);
   }
 
   async function handleReparse(): Promise<void> {
     setBusy(true);
-    const result = await reparseAction(sessionId, matchNo);
-    setBusy(false);
-    if (result.ok) {
-      setConfirmingReparse(false);
-      router.refresh();
-    } else {
-      setError(result.message);
+    try {
+      const result = await reparseAction(sessionId, matchNo);
+      if (result.ok) {
+        setConfirmingReparse(false);
+        router.refresh();
+      } else {
+        setError(result.message);
+      }
+    } catch {
+      setError("Couldn't reach the server to discard this read. Try again.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -358,28 +343,30 @@ export function ReviewForm({
    * the card — nothing is re-read and no quota is charged either way.
    */
   async function handleFixSession(): Promise<void> {
-    if (fixBusy) return;
-    setFixBusy(true);
-    setFixError(null);
+    if (cardState.fixBusy) return;
+    dispatchCard({ type: "fix-started" });
     try {
       const result = await fixSessionTeamCountAction(
         sessionId,
         matchNo,
-        displayFixNames,
+        cardModel.displayNames,
       );
       if (result.ok) {
+        dispatchCard({ type: "fix-succeeded" });
         router.refresh();
       } else {
-        setFixError(result.message);
+        dispatchCard({ type: "fix-failed", message: result.message });
       }
     } catch {
       // A thrown action (transport/server hiccup) must never latch the
       // card busy with typed names stranded — surface it and re-enable.
-      setFixError(
-        "Couldn't reach the server to add those teams. Your typed names are still here — try again.",
-      );
+      dispatchCard({
+        type: "fix-failed",
+        message:
+          "Couldn't reach the server to add those teams. Your typed names are still here — try again.",
+      });
     } finally {
-      setFixBusy(false);
+      dispatchCard({ type: "fix-busy-reset" });
     }
   }
 
@@ -389,36 +376,9 @@ export function ReviewForm({
       ?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  const diagnosisTitle =
-    diagnosis.recommendation === "fix-read"
-      ? "This read needs a check before confirming"
-      : diagnosis.direction === "more"
-        ? `This read found ${diagnosis.extracted} squads — the session has ${diagnosis.expected} teams`
-        : `Only ${diagnosis.extracted} of ${diagnosis.expected} squads were read`;
-  const diagnosisPlacementLine = diagnosis.placementsContinuous
-    ? `Placements run cleanly 1..${diagnosis.extracted}.`
-    : `Placements do not run cleanly 1..${diagnosis.extracted} — check for missing or duplicated placements in the rows below.`;
   const missingTeamNames = diagnosis.missingTeamIds.map(
     (id) => teamNameById.get(id) ?? id,
   );
-  const fixNamesIncomplete = displayFixNames.some(
-    (name) => name.trim() === "",
-  );
-  // The fix-session affordance stays available for EVERY structurally
-  // clean more-read — even when the diagnosis primary is replace-pictures
-  // (few suggestion matches can mean tag-less teams/substitutes on match
-  // 1, not wrong pictures). Replacing would otherwise loop forever on
-  // the same screenshots, and 19 rows can never confirm onto 16 teams.
-  const canFixSession =
-    diagnosis.direction === "more" &&
-    diagnosis.placementsContinuous &&
-    diagnosis.duplicatePlayers.length === 0 &&
-    diagnosis.extracted <= 25;
-  // Placement-specific labels are only honest when the unknown squads are
-  // exactly the extras (every registered team matched).
-  const fixLabelsConfident =
-    diagnosis.unknownPlacements.length ===
-    Math.max(0, diagnosis.extracted - diagnosis.expected);
 
   return (
     <div className="flex flex-col gap-4">
@@ -438,36 +398,28 @@ export function ReviewForm({
                 id="team-count-diagnosis-title"
                 className="text-sm font-semibold text-dash-amber-ink"
               >
-                {diagnosisTitle}
+                {cardModel.title}
               </h2>
               <p className="mt-1 text-[13px] leading-5 text-dash-amber-ink/90">
-                {diagnosisPlacementLine}{" "}
-                {diagnosis.knownMatchCount} of {diagnosis.expected}{" "}
-                registered teams were matched by suggestions.
-                {diagnosis.direction === "more"
-                  ? ` ${diagnosis.unknownPlacements.length} read squad${diagnosis.unknownPlacements.length === 1 ? "" : "s"} did not match a registered team.`
-                  : null}
-                {diagnosis.duplicatePlayers.length > 0
-                  ? ` The same player name appears in more than one squad (${diagnosis.duplicatePlayers.join(", ")}) — this read may have duplicated a squad.`
-                  : null}
+                {cardModel.evidenceLines.join(" ")}
               </p>
 
-              {canFixSession ? (
+              {cardModel.canFixSession ? (
                 <>
                   <p className="mt-2 text-[13px] leading-5 text-dash-amber-ink/90">
                     {diagnosis.recommendation === "fix-session"
                       ? "These pictures look like this lobby with extra teams."
                       : "If these pictures ARE this lobby — tag-less teams and substitutes often get no suggestion — name the extra teams instead."}{" "}
-                    Name the {displayFixNames.length} extra team
-                    {displayFixNames.length === 1 ? "" : "s"} and the session grows
+                    Name the {cardModel.displayNames.length} extra team
+                    {cardModel.displayNames.length === 1 ? "" : "s"} and the session grows
                     to {diagnosis.extracted} teams — this same read is kept,
                     nothing is re-read.
-                    {!fixLabelsConfident
+                    {!cardModel.fixLabelsConfident
                       ? " We couldn't tell exactly which read squads are the new teams, so check the prefilled names against the pictures."
                       : null}
                   </p>
                   <div className="mt-3 flex flex-col gap-2.5">
-                    {displayFixNames.map((name, i) => {
+                    {cardModel.displayNames.map((name, i) => {
                       const placement = diagnosis.unknownPlacements[i];
                       const inputId = `new-team-name-${i}`;
                       return (
@@ -476,7 +428,7 @@ export function ReviewForm({
                             htmlFor={inputId}
                             className="mb-1 block text-[11px] font-semibold tracking-wide text-dash-amber-ink uppercase"
                           >
-                            {placement !== undefined && fixLabelsConfident
+                            {placement !== undefined && cardModel.fixLabelsConfident
                               ? `New team name for placement ${placement} squad`
                               : `New team name ${i + 1}`}
                           </label>
@@ -484,14 +436,13 @@ export function ReviewForm({
                             id={inputId}
                             type="text"
                             value={name}
-                            disabled={fixBusy}
+                            disabled={cardState.fixBusy}
                             onChange={(e) => {
-                              const value = e.target.value;
-                              setFixNames(
-                                displayFixNames.map((shown, j) =>
-                                  j === i ? value : shown,
-                                ),
-                              );
+                              dispatchCard({
+                                type: "type-name",
+                                placement: placement ?? -(i + 1),
+                                value: e.target.value,
+                              });
                             }}
                             className="min-h-11 w-full rounded-[12px] border border-dash-line bg-dash-surface px-3.5 text-base font-semibold text-dash-ink outline-none focus:border-dash-ink focus:ring-2 focus:ring-dash-lime disabled:opacity-50"
                           />
@@ -529,36 +480,36 @@ export function ReviewForm({
                 </p>
               ) : null}
 
-              {fixError ? (
+              {cardState.fixError ? (
                 <div className="mt-3">
-                  <InlineAlert>{fixError}</InlineAlert>
+                  <InlineAlert>{cardState.fixError}</InlineAlert>
                 </div>
               ) : null}
 
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                {diagnosis.recommendation === "fix-session" ? (
+                {cardModel.primaryAction === "fix-session" ? (
                   <button
                     type="button"
-                    disabled={fixBusy || fixNamesIncomplete}
+                    disabled={cardState.fixBusy || cardModel.fixNamesIncomplete}
                     onClick={() => {
                       void handleFixSession();
                     }}
                     className={compactButtonStyles.primary}
                   >
-                    {fixBusy
+                    {cardState.fixBusy
                       ? "Adding teams…"
                       : `Fix this session to ${diagnosis.extracted} teams`}
                   </button>
-                ) : diagnosis.recommendation === "replace-pictures" ? (
+                ) : cardModel.primaryAction === "replace-pictures" ? (
                   <button
                     type="button"
-                    disabled={busy || fixBusy}
+                    disabled={busy || cardState.fixBusy}
                     onClick={() => setConfirmingReparse(true)}
                     className={compactButtonStyles.primary}
                   >
                     Replace pictures
                   </button>
-                ) : diagnosis.recommendation === "fix-read" ? (
+                ) : cardModel.primaryAction === "fix-rows" ? (
                   <button
                     type="button"
                     onClick={scrollToRows}
@@ -569,34 +520,34 @@ export function ReviewForm({
                 ) : (
                   <button
                     type="button"
-                    disabled={busy || fixBusy}
+                    disabled={busy || cardState.fixBusy}
                     onClick={addSquadRow}
                     className={compactButtonStyles.primary}
                   >
                     Add missing squad row
                   </button>
                 )}
-                {diagnosis.recommendation !== "replace-pictures" ? (
+                {cardModel.primaryAction !== "replace-pictures" ? (
                   <button
                     type="button"
-                    disabled={busy || fixBusy}
+                    disabled={busy || cardState.fixBusy}
                     onClick={() => setConfirmingReparse(true)}
                     className={compactButtonStyles.secondary}
                   >
                     Replace pictures
                   </button>
                 ) : null}
-                {diagnosis.recommendation === "replace-pictures" &&
-                canFixSession ? (
+                {cardModel.primaryAction === "replace-pictures" &&
+                cardModel.canFixSession ? (
                   <button
                     type="button"
-                    disabled={fixBusy || fixNamesIncomplete}
+                    disabled={cardState.fixBusy || cardModel.fixNamesIncomplete}
                     onClick={() => {
                       void handleFixSession();
                     }}
                     className={compactButtonStyles.secondary}
                   >
-                    {fixBusy
+                    {cardState.fixBusy
                       ? "Adding teams…"
                       : `Fix this session to ${diagnosis.extracted} teams`}
                   </button>
@@ -987,6 +938,46 @@ export function ReviewForm({
         })}
       </ul>
 
+      {cardModel.showDuplicatePlayerAcknowledge ? (
+        <section
+          aria-label="Duplicate player acknowledgement"
+          className="rounded-dash border border-dash-amber/40 bg-dash-amber-bg/60 p-4"
+        >
+          <label className="flex min-h-11 cursor-pointer items-start gap-3">
+            <input
+              type="checkbox"
+              checked={cardModel.effectiveAcknowledgeDuplicatePlayers}
+              onChange={(e) =>
+                dispatchCard({
+                  type: "set-acknowledge-duplicate-players",
+                  value: e.target.checked,
+                  conflictsKey: cardModel.duplicatePlayerKey,
+                })
+              }
+              className="mt-0.5 size-5 shrink-0 accent-dash-ink"
+            />
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-dash-amber-ink">
+                The same player appears on more than one team
+              </span>
+              <span className="mt-0.5 block text-[13px] leading-5 text-dash-amber-ink/90">
+                {cardModel.duplicatePlayerConflicts
+                  .map(
+                    (conflict) =>
+                      `${conflict.displayName} — ${conflict.teamIds
+                        .map((id) => teamNameById.get(id) ?? id)
+                        .join(", ")} (placements ${conflict.placements.join(", ")})`,
+                  )
+                  .join("; ")}
+                . Tick this only if you have checked it is correct (for
+                example a stand-in played for both teams) — confirming is
+                blocked until you do.
+              </span>
+            </span>
+          </label>
+        </section>
+      ) : null}
+
       {hasBlankName ? (
         <InlineAlert>Every player needs a name before confirming.</InlineAlert>
       ) : null}
@@ -996,14 +987,28 @@ export function ReviewForm({
           aria-label="Mapping issues"
           className="rounded-dash border border-dash-line bg-dash-surface p-4"
         >
-          <p className="flex items-center gap-2 text-sm font-semibold text-dash-danger-ink">
-            <AlertIcon width="18" height="18" />
-            {issues.length} thing{issues.length === 1 ? "" : "s"} to fix before
-            confirm
-          </p>
+          {blockingIssues.length > 0 ? (
+            <p className="flex items-center gap-2 text-sm font-semibold text-dash-danger-ink">
+              <AlertIcon width="18" height="18" />
+              {blockingIssues.length} thing
+              {blockingIssues.length === 1 ? "" : "s"} to fix before confirm
+            </p>
+          ) : (
+            <p className="flex items-center gap-2 text-sm font-semibold text-dash-amber-ink">
+              <AlertIcon width="18" height="18" />
+              Acknowledged — the duplicate below will be recorded as-is
+            </p>
+          )}
           <ul className="mt-2 flex flex-col gap-1.5">
             {issues.map((issue, i) => (
-              <li key={i} className="text-[13px] leading-5 text-dash-ink2">
+              <li
+                key={i}
+                className={
+                  issue.acknowledged
+                    ? "text-[13px] leading-5 text-dash-amber-ink"
+                    : "text-[13px] leading-5 text-dash-ink2"
+                }
+              >
                 {issue.message}
               </li>
             ))}
@@ -1025,7 +1030,10 @@ export function ReviewForm({
                     height="16"
                     className="text-dash-lime-ink"
                   />
-                  Ready to confirm match {matchNo}
+                  {cardModel.visible &&
+                  cardModel.recommendation === "fix-read"
+                    ? `Ready to confirm match ${matchNo} — but this read looks duplicated; please check the warning above`
+                    : `Ready to confirm match ${matchNo}`}
                 </>
               ) : (
                 <>

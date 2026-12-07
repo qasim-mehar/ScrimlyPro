@@ -11,13 +11,36 @@ import {
 import { learnRosterDelta } from "@/lib/matching";
 import { pointsForMatch } from "@/lib/scoring";
 
-import { validateMapping, type SquadRowDraft } from "./mapping";
+import { normalizeName } from "@/lib/matching/normalize";
+
+import {
+  duplicatePlayerConflictsKey,
+  duplicatePlayerNorms,
+  findDuplicatePlayerConflicts,
+  validateMapping,
+  type SquadRowDraft,
+} from "./mapping";
 
 export type ConfirmMatchInput = {
   sessionId: string;
   matchId: string;
   /** Already fully mapped + valid (re-validated here before any write). */
   rows: SquadRowDraft[];
+  /**
+   * Organizer explicitly acknowledged the same player appearing on more
+   * than one team. Re-derived server-side from the rows on every call —
+   * the flag alone never suffices; validateMapping re-checks the actual
+   * rows against it before anything is written.
+   */
+  acknowledgeDuplicatePlayers?: boolean;
+  /**
+   * The exact conflict-set key the organizer acknowledged (see
+   * duplicatePlayerConflictsKey). When duplicates exist in the submitted
+   * rows, acknowledgement is honoured ONLY if this key matches the key
+   * re-derived server-side from those rows — a blanket `true` cannot
+   * smuggle in new conflicts that were never shown.
+   */
+  duplicatePlayerKey?: string;
 };
 
 export type ConfirmMatchResult = { ok: true } | { ok: false; message: string };
@@ -34,6 +57,8 @@ export async function confirmMatch(
   input: ConfirmMatchInput,
 ): Promise<ConfirmMatchResult> {
   const { sessionId, matchId, rows } = input;
+  const acknowledgeDuplicatePlayers =
+    input.acknowledgeDuplicatePlayers === true;
 
   const matchRow =
     (
@@ -70,15 +95,42 @@ export async function confirmMatch(
     teamNames.set(team.id, team.name);
   }
 
-  // Validate-before-trust (PRD R1): re-run the form validation; issues → no write.
-  const issues = validateMapping(rows, teamNames.size, teamNames);
-  if (issues.length > 0) {
-    const first = issues[0];
+  // Ack scope (server-enforced): if the submitted rows contain duplicate
+  // players, the acknowledgement must name THIS conflict set. A blanket
+  // true — or a key minted for different rows — does not validate
+  // conflicts the organizer never saw.
+  const derivedKey = duplicatePlayerConflictsKey(rows);
+  const ackScopeValid =
+    !acknowledgeDuplicatePlayers ||
+    findDuplicatePlayerConflicts(rows).length === 0 ||
+    input.duplicatePlayerKey === derivedKey;
+  if (!ackScopeValid) {
+    return {
+      ok: false,
+      message:
+        "Cannot confirm: the duplicate-player acknowledgement does not match these rows. Review the duplicate players and acknowledge them again.",
+    };
+  }
+
+  // Validate-before-trust (PRD R1): re-run the form validation; blocking
+  // issues → no write. Acknowledged duplicate-player issues are reported
+  // by validateMapping but do not block — ack scope was re-derived from
+  // these exact rows just above, so a hand-crafted payload without a
+  // matching acknowledgement is refused here even if a client UI let it
+  // through.
+  const issues = validateMapping(rows, teamNames.size, teamNames, {
+    acknowledgeDuplicatePlayers,
+  });
+  const blockingIssues = issues.filter((issue) => !issue.acknowledged);
+  if (blockingIssues.length > 0) {
+    const first = blockingIssues[0];
     return {
       ok: false,
       message: `Cannot confirm: ${first ? first.message : "invalid mapping."}`,
     };
   }
+  // Roster-learning skip set: acknowledged duplicate names (below).
+  const duplicateNorms = duplicatePlayerNorms(rows);
 
   // Narrowed by the UNMAPPED check above — every row has a team now.
   const mapped: Array<Omit<SquadRowDraft, "teamId"> & { teamId: string }> = [];
@@ -116,8 +168,18 @@ export async function confirmMatch(
       });
 
       // Roster learning: first-seen display names win (insert ignores
-      // existing (teamId, playerNorm) pairs).
-      for (const entry of learnRosterDelta(row.teamId, row.players)) {
+      // existing (teamId, playerNorm) pairs). Acknowledged duplicate
+      // players are SKIPPED on every team: the name is ambiguous evidence
+      // (it may be a stand-in, a misread, or the wrong squad), and
+      // attaching it to both rosters would poison future suggestions —
+      // the human acknowledged the RESULT row, not roster truth. Pinned
+      // by tests/matches-confirm.test.ts. Known limitation (follow-up,
+      // outside this campaign's fence): unlockMatch→rebuildRosters relearns
+      // from stored match_results and does not yet apply this skip.
+      const learnablePlayers = row.players.filter(
+        (player) => !duplicateNorms.has(normalizeName(player.name)),
+      );
+      for (const entry of learnRosterDelta(row.teamId, learnablePlayers)) {
         await tx.insert(rosters).values(entry).onConflictDoNothing();
       }
     }

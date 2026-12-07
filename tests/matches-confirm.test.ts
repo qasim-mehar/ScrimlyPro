@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/lib/db/schema";
 import { SAMPLE_MATCHES } from "@/lib/fixtures/sampleMatches";
 import { confirmMatch } from "@/lib/matches/confirm";
+import { duplicatePlayerConflictsKey } from "@/lib/matches/mapping";
 import type { SquadRowDraft } from "@/lib/matches/mapping";
 import { normalizeName } from "@/lib/matching";
 import { pointsForMatch, SUPER_RULES } from "@/lib/scoring";
@@ -251,6 +252,144 @@ describe("confirmMatch", () => {
     expect(
       (await db.select().from(matches).where(eq(matches.id, "m1")))[0]?.status,
     ).toBe("draft");
+  });
+
+  it("same player on two teams without acknowledgement → refused server-side, no write (bypass attempt)", async () => {
+    const { teamIds } = await seedSixteen(db);
+    const rows = mappedRows(teamIds);
+    const dupName = rows[0]!.players[0]!.name;
+    rows[1]!.players[0]!.name = dupName;
+
+    const result = await confirmMatch(db, {
+      sessionId: "s1",
+      matchId: "m1",
+      rows,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toMatch(/more than one team|appears on/i);
+    expect(
+      await db
+        .select()
+        .from(matchResults)
+        .where(eq(matchResults.matchId, "m1")),
+    ).toHaveLength(0);
+    expect(await db.select().from(rosters)).toHaveLength(0);
+    expect(
+      (await db.select().from(matches).where(eq(matches.id, "m1")))[0]?.status,
+    ).toBe("draft");
+  });
+
+  it("acknowledged duplicate → confirms, and the ambiguous name is learned onto NEITHER roster", async () => {
+    const { teamIds } = await seedSixteen(db);
+    const rows = mappedRows(teamIds);
+    const dupName = rows[0]!.players[0]!.name;
+    rows[1]!.players[0]!.name = dupName;
+
+    const result = await confirmMatch(db, {
+      sessionId: "s1",
+      matchId: "m1",
+      rows,
+      acknowledgeDuplicatePlayers: true,
+      duplicatePlayerKey: duplicatePlayerConflictsKey(rows),
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(
+      await db
+        .select()
+        .from(matchResults)
+        .where(eq(matchResults.matchId, "m1")),
+    ).toHaveLength(16);
+
+    // Roster decision (pinned): an acknowledged duplicate name is ambiguous
+    // evidence — it must not poison either team's learned roster, because
+    // rosters drive future suggestions. Every OTHER player still learns.
+    const dupNorm = normalizeName(dupName);
+    const learned = await db.select().from(rosters);
+    expect(learned.some((r) => r.playerNorm === dupNorm)).toBe(false);
+    const t1Learned = learned.filter((r) => r.teamId === "t1");
+    const expectedT1 = rows[0]!.players
+      .map((p) => normalizeName(p.name))
+      .filter((n) => n !== dupNorm);
+    expect(t1Learned.map((r) => r.playerNorm).sort()).toEqual(
+      [...expectedT1].sort(),
+    );
+    expect(expectedT1.length).toBeGreaterThan(0);
+  });
+
+  it("ack scope: blanket true without the matching key — or with a stale key — is refused", async () => {
+    const { teamIds } = await seedSixteen(db);
+    const rows = mappedRows(teamIds);
+    rows[1]!.players[0]!.name = rows[0]!.players[0]!.name;
+
+    const noKey = await confirmMatch(db, {
+      sessionId: "s1",
+      matchId: "m1",
+      rows,
+      acknowledgeDuplicatePlayers: true,
+    });
+    expect(noKey.ok).toBe(false);
+
+    const staleKey = await confirmMatch(db, {
+      sessionId: "s1",
+      matchId: "m1",
+      rows,
+      acknowledgeDuplicatePlayers: true,
+      duplicatePlayerKey: "player1@1=t1",
+    });
+    expect(staleKey.ok).toBe(false);
+    if (staleKey.ok) return;
+    expect(staleKey.message).toMatch(/does not match/);
+    expect(
+      await db
+        .select()
+        .from(matchResults)
+        .where(eq(matchResults.matchId, "m1")),
+    ).toHaveLength(0);
+  });
+
+  it("acknowledged duplicate + another blocking gate (unmapped row) still refuses", async () => {
+    const { teamIds } = await seedSixteen(db);
+    const rows = mappedRows(teamIds);
+    rows[1]!.players[0]!.name = rows[0]!.players[0]!.name;
+    rows[2]!.teamId = null;
+
+    const result = await confirmMatch(db, {
+      sessionId: "s1",
+      matchId: "m1",
+      rows,
+      acknowledgeDuplicatePlayers: true,
+      duplicatePlayerKey: duplicatePlayerConflictsKey(rows),
+    });
+
+    expect(result.ok).toBe(false);
+    expect(
+      await db
+        .select()
+        .from(matchResults)
+        .where(eq(matchResults.matchId, "m1")),
+    ).toHaveLength(0);
+  });
+
+  it("acknowledgement with clean rows changes nothing (normal confirm)", async () => {
+    const { teamIds } = await seedSixteen(db);
+
+    const result = await confirmMatch(db, {
+      sessionId: "s1",
+      matchId: "m1",
+      rows: mappedRows(teamIds),
+      acknowledgeDuplicatePlayers: true,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(
+      await db
+        .select()
+        .from(matchResults)
+        .where(eq(matchResults.matchId, "m1")),
+    ).toHaveLength(16);
   });
 
   it("15-mapped confirm (one team has no row) → rejected, no write (C7.1)", async () => {
