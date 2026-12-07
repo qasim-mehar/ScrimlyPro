@@ -10,9 +10,17 @@ import {
   reparseAction,
 } from "@/app/sessions/[id]/matches/[matchNo]/actions";
 import {
+  markTeamAbsent,
+  unmarkTeamAbsent,
   validateMapping,
   type SquadRowDraft,
 } from "@/lib/matches/mapping";
+import {
+  canMerge,
+  deleteRow,
+  mergeRows,
+  toggleMergeSelection,
+} from "@/lib/matches/row-edits";
 import {
   buildReviewCard,
   initialReviewCardState,
@@ -48,6 +56,12 @@ type RowState = {
   teamId: string | null;
   players: PlayerDraft[];
   tier: SuggestionTier;
+  /**
+   * The server suggestion FOR THIS ROW, carried on the row itself (not
+   * re-derived by index) so deleting/merging rows can never misalign
+   * suggestions onto the wrong squads in the diagnosis or accept-all.
+   */
+  suggestedTeamId: string | null;
   low: boolean;
   open: boolean;
 };
@@ -73,14 +87,22 @@ function toDraft(row: RowState): SquadRowDraft {
 function buildRows(
   squads: ReviewSquad[],
   suggestions: ReviewSuggestion[],
+  absentTeamIds: ReadonlySet<string> = new Set(),
 ): RowState[] {
   return [...squads]
     .sort((a, b) => a.placement - b.placement)
     .map((squad, i) => {
       const suggestion = suggestions[i];
       const tier = suggestion ? suggestion.tier : "none";
+      // A team stored as absent from a previous confirm+unlock is never
+      // preselected — the organizer resolves it (map a squad, or undo
+      // the absent mark) instead of meeting a both-mapped-and-absent row.
       const preselected =
-        tier === "strong" || tier === "weak" ? (suggestion?.teamId ?? null) : null;
+        (tier === "strong" || tier === "weak") &&
+        suggestion?.teamId &&
+        !absentTeamIds.has(suggestion.teamId)
+          ? suggestion.teamId
+          : null;
       const low =
         squad.confidence === "low" ||
         squad.players.some((p) => p.confidence === "low");
@@ -96,6 +118,7 @@ function buildRows(
           low: player.confidence === "low",
         })),
         tier,
+        suggestedTeamId: suggestion?.teamId ?? null,
         low,
         open: preselected === null || low,
       };
@@ -133,6 +156,7 @@ export function ReviewForm({
   teams,
   initialSquads,
   suggestions,
+  initialAbsentTeamIds = [],
 }: {
   sessionId: string;
   matchNo: number;
@@ -140,6 +164,8 @@ export function ReviewForm({
   teams: ReviewTeam[];
   initialSquads: ReviewSquad[];
   suggestions: ReviewSuggestion[];
+  /** Stored "did not play" marks (previous confirm + unlock); optional. */
+  initialAbsentTeamIds?: string[];
 }) {
   const router = useRouter();
   // Runtime-added keys live far above the `sq-*` initial namespace.
@@ -148,9 +174,20 @@ export function ReviewForm({
     keySeq.current += 1;
     return `r${keySeq.current}`;
   };
+  // Absent marks are sanitized to this session's teams, de-duplicated —
+  // a stale stored id can never ride into a confirm payload.
+  const [absentTeamIds, setAbsentTeamIds] = useState<string[]>(() => {
+    const known = new Set(teams.map((team) => team.id));
+    return [...new Set(initialAbsentTeamIds)].filter((id) => known.has(id));
+  });
   const [rows, setRows] = useState<RowState[]>(() =>
-    buildRows(initialSquads, suggestions),
+    buildRows(initialSquads, suggestions, new Set(absentTeamIds)),
   );
+  const [mergeMode, setMergeMode] = useState(false);
+  const [mergeSelection, setMergeSelection] = useState<string[]>([]);
+  // Two-step delete (house destructive pattern, cf. re-parse): the first
+  // tap arms "Confirm delete?" on that row only; the second deletes.
+  const [pendingDeleteKey, setPendingDeleteKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmingReparse, setConfirmingReparse] = useState(false);
@@ -160,10 +197,9 @@ export function ReviewForm({
   // from the CURRENT rows — live as the organizer edits placements/
   // players/teams or adds rows (repairing a duplicated player can unlock
   // fix-session; hand-adding missing rows clears the fewer card).
-  // Suggestions stay aligned by row index, exactly as acceptAll assumes:
-  // rows keep creation order and are never reordered or deleted, so index
-  // i is still the i-th read squad; appended rows have no suggestion.
-  // Zero-row manual drafts (empty initial read) never show the card.
+  // Suggestions travel ON each row (suggestedTeamId/tier), so deleting or
+  // merging rows keeps every squad aligned with its own suggestion;
+  // appended rows carry none. Zero-row manual drafts never show the card.
   const [cardState, dispatchCard] = useReducer(
     reviewCardReducer,
     initialReviewCardState,
@@ -173,15 +209,20 @@ export function ReviewForm({
       buildReviewCard({
         squads: rows.map((row) => ({
           placement: row.placement,
+          rowKey: row.key,
           squadTag: row.squadTag,
           players: row.players,
           teamId: row.teamId,
         })),
         teams,
-        suggestions,
+        suggestions: rows.map((row) => ({
+          teamId: row.suggestedTeamId,
+          tier: row.tier,
+        })),
+        absentTeamIds,
         state: cardState,
       }),
-    [rows, teams, suggestions, cardState],
+    [rows, teams, cardState, absentTeamIds],
   );
   const diagnosis = cardModel.diagnosis;
   const showDiagnosisCard = initialSquads.length > 0 && cardModel.visible;
@@ -197,8 +238,15 @@ export function ReviewForm({
       validateMapping(drafts, teamCount, teamNameById, {
         acknowledgeDuplicatePlayers:
           cardModel.effectiveAcknowledgeDuplicatePlayers,
+        absentTeamIds,
       }),
-    [drafts, teamCount, teamNameById, cardModel.effectiveAcknowledgeDuplicatePlayers],
+    [
+      drafts,
+      teamCount,
+      teamNameById,
+      cardModel.effectiveAcknowledgeDuplicatePlayers,
+      absentTeamIds,
+    ],
   );
   const blockingIssues = issues.filter((issue) => !issue.acknowledged);
   const hasBlankName = useMemo(
@@ -214,6 +262,22 @@ export function ReviewForm({
     [rows],
   );
   const unmappedCount = rows.length - mappedCount;
+  const absentSet = useMemo(() => new Set(absentTeamIds), [absentTeamIds]);
+  const mappedTeamIdSet = useMemo(
+    () =>
+      new Set(
+        rows
+          .map((row) => row.teamId)
+          .filter((id): id is string => id !== null),
+      ),
+    [rows],
+  );
+  // Teams that can still be marked "did not play": neither mapped nor absent.
+  const markableAbsentTeams = teams.filter(
+    (team) => !mappedTeamIdSet.has(team.id) && !absentSet.has(team.id),
+  );
+  const absentTeams = teams.filter((team) => absentSet.has(team.id));
+  const coveredCount = rows.length + absentTeamIds.length;
   // Unmapped rows pin to the top; the rest stay in placement order.
   const ordered = useMemo(
     () =>
@@ -260,16 +324,18 @@ export function ReviewForm({
       const taken = new Set(
         prev.map((row) => row.teamId).filter((id) => id !== null),
       );
-      return prev.map((row, i) => {
+      return prev.map((row) => {
         if (row.teamId !== null) return row;
-        // Rows keep creation order (add-row only appends), so index i still
-        // aligns with the server's suggestion list; added rows have none.
-        const suggested = suggestions[i]?.teamId ?? null;
-        if (suggested && !taken.has(suggested)) {
+        // Each row carries its own suggestion, so this stays correct
+        // after deletes/merges; absent teams are never auto-assigned.
+        const suggested = row.suggestedTeamId;
+        if (suggested && !taken.has(suggested) && !absentSet.has(suggested)) {
           taken.add(suggested);
           return { ...row, teamId: suggested };
         }
-        const free = teams.find((team) => !taken.has(team.id));
+        const free = teams.find(
+          (team) => !taken.has(team.id) && !absentSet.has(team.id),
+        );
         if (free) {
           taken.add(free.id);
           return { ...row, teamId: free.id };
@@ -290,10 +356,46 @@ export function ReviewForm({
         teamId: null,
         players: [{ key: makeKey(), name: "", kills: 0, low: false }],
         tier: "none",
+        suggestedTeamId: null,
         low: false,
         open: true,
       },
     ]);
+  }
+
+  /** Placement order (stable for ties) — the order delete/merge renumber along. */
+  function placementOrdered(prev: RowState[]): RowState[] {
+    return [...prev].sort((a, b) => a.placement - b.placement);
+  }
+
+  function handleDeleteRow(key: string): void {
+    if (pendingDeleteKey !== key) {
+      setPendingDeleteKey(key);
+      return;
+    }
+    setPendingDeleteKey(null);
+    setRows((prev) => deleteRow(placementOrdered(prev), key));
+    setMergeSelection((prev) => prev.filter((k) => k !== key));
+    // The clicked button unmounts with its row — move focus to the squad
+    // list itself so keyboard/screen-reader users keep their place
+    // instead of being dropped at the top of the page.
+    requestAnimationFrame(() => {
+      document.getElementById("review-squads")?.focus();
+    });
+  }
+
+  function handleMergeSelected(): void {
+    if (!canMerge(mergeSelection)) return;
+    const [aKey, bKey] = mergeSelection;
+    if (!aKey || !bKey) return;
+    setRows((prev) => mergeRows(placementOrdered(prev), aKey, bKey));
+    setMergeSelection([]);
+    setMergeMode(false);
+  }
+
+  function toggleMergeMode(): void {
+    setMergeMode((prev) => !prev);
+    setMergeSelection([]);
   }
 
   async function handleConfirm(): Promise<void> {
@@ -307,6 +409,7 @@ export function ReviewForm({
         drafts,
         cardModel.effectiveAcknowledgeDuplicatePlayers,
         cardModel.duplicatePlayerKey,
+        absentTeamIds,
       );
       if (result.ok) {
         router.push(`/sessions/${sessionId}`);
@@ -421,6 +524,19 @@ export function ReviewForm({
                   <div className="mt-3 flex flex-col gap-2.5">
                     {cardModel.displayNames.map((name, i) => {
                       const placement = diagnosis.unknownPlacements[i];
+                      // Typed names key on the stable ROW key, never the
+                      // placement number — delete/merge renumber
+                      // placements, and a placement-keyed name would
+                      // silently move to a different squad.
+                      const targetRow =
+                        placement !== undefined
+                          ? rows.find((r) => r.placement === placement)
+                          : undefined;
+                      const typedRowKey =
+                        targetRow?.key ??
+                        (placement !== undefined
+                          ? String(placement)
+                          : `unknown-${i}`);
                       const inputId = `new-team-name-${i}`;
                       return (
                         <div key={i} className="min-w-0">
@@ -440,7 +556,7 @@ export function ReviewForm({
                             onChange={(e) => {
                               dispatchCard({
                                 type: "type-name",
-                                placement: placement ?? -(i + 1),
+                                rowKey: typedRowKey,
                                 value: e.target.value,
                               });
                             }}
@@ -591,6 +707,9 @@ export function ReviewForm({
               {unmappedCount > 0
                 ? `${unmappedCount} read squad${unmappedCount === 1 ? "" : "s"} still need a team.`
                 : "Every squad has a team. Confirm when the numbers look right."}
+              {absentTeamIds.length > 0
+                ? ` ${absentTeamIds.length} team${absentTeamIds.length === 1 ? "" : "s"} marked absent (did not play).`
+                : null}
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap gap-2">
@@ -600,6 +719,17 @@ export function ReviewForm({
               className={compactButtonStyles.secondary}
             >
               Accept all suggestions
+            </button>
+            <button
+              type="button"
+              aria-pressed={mergeMode}
+              onClick={toggleMergeMode}
+              disabled={rows.length < 2}
+              className={
+                mergeMode ? buttonStyles.primary : buttonStyles.secondary
+              }
+            >
+              {mergeMode ? "Cancel merge" : "Merge two rows"}
             </button>
             {confirmingReparse ? (
               <button
@@ -643,6 +773,39 @@ export function ReviewForm({
         ) : null}
       </section>
 
+      {mergeMode ? (
+        <section
+          aria-label="Merge two rows"
+          className="rounded-dash border border-dash-line bg-dash-surface p-4"
+        >
+          <p className="text-sm font-semibold text-dash-ink">
+            Merge two rows that are one squad
+          </p>
+          <p className="mt-0.5 text-[13px] leading-5 text-dash-ink3">
+            Tick exactly two squads below, then merge. Players are unioned
+            by name keeping the higher kills — a duplicated read is never
+            double-counted. {mergeSelection.length} of 2 selected.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={!canMerge(mergeSelection)}
+              onClick={handleMergeSelected}
+              className={buttonStyles.primary}
+            >
+              Merge selected rows
+            </button>
+            <button
+              type="button"
+              onClick={toggleMergeMode}
+              className={buttonStyles.quiet}
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
+      ) : null}
+
       {lobbyKills > LOBBY_KILLS_WARN_AT ? (
         <InlineAlert tone="warning">
           Lobby kills total {lobbyKills} — check for double-counted squads
@@ -651,7 +814,7 @@ export function ReviewForm({
         </InlineAlert>
       ) : null}
 
-      {rows.length < teamCount ? (
+      {coveredCount < teamCount ? (
         <section className="rounded-dash border border-dash-amber/40 bg-dash-amber-bg/60 p-4">
           <div className="flex items-start gap-2.5">
             <AlertIcon
@@ -664,7 +827,8 @@ export function ReviewForm({
                 Only {rows.length} of {teamCount} squads were read
               </p>
               <p className="mt-0.5 text-[13px] leading-5 text-dash-amber-ink/85">
-                Add the missing rows by hand so every team gets a result.
+                Add the missing rows by hand so every team gets a result —
+                or mark the teams that did not play below.
               </p>
             </div>
             <button
@@ -678,7 +842,12 @@ export function ReviewForm({
         </section>
       ) : null}
 
-      <ul id="review-squads" className="flex flex-col gap-3">
+      <ul
+        id="review-squads"
+        tabIndex={-1}
+        aria-label="Squads"
+        className="flex flex-col gap-3 outline-none"
+      >
         {ordered.map((row) => {
           const takenElsewhere = new Set(
             rows
@@ -687,7 +856,9 @@ export function ReviewForm({
               .filter((id) => id !== null),
           );
           const options = teams.filter(
-            (team) => team.id === row.teamId || !takenElsewhere.has(team.id),
+            (team) =>
+              team.id === row.teamId ||
+              (!takenElsewhere.has(team.id) && !absentSet.has(team.id)),
           );
           const isUnmapped = row.teamId === null;
           const isWeak = !isUnmapped && row.tier === "weak";
@@ -744,6 +915,40 @@ export function ReviewForm({
                 {row.low ? (
                   <StatusChip tone="draft">Low-confidence read</StatusChip>
                 ) : null}
+
+                {mergeMode ? (
+                  <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs font-semibold text-dash-ink2">
+                    <input
+                      type="checkbox"
+                      checked={mergeSelection.includes(row.key)}
+                      disabled={
+                        !mergeSelection.includes(row.key) &&
+                        mergeSelection.length >= 2
+                      }
+                      onChange={() =>
+                        setMergeSelection((prev) =>
+                          toggleMergeSelection(prev, row.key),
+                        )
+                      }
+                      aria-label={`Select placement ${row.placement} squad for merging`}
+                      className="size-5 shrink-0 accent-dash-ink"
+                    />
+                    Merge
+                  </label>
+                ) : null}
+
+                <button
+                  type="button"
+                  aria-label={
+                    pendingDeleteKey === row.key
+                      ? `Confirm delete placement ${row.placement} squad`
+                      : `Delete placement ${row.placement} squad`
+                  }
+                  onClick={() => handleDeleteRow(row.key)}
+                  className="inline-flex min-h-11 items-center justify-center rounded-full bg-dash-danger-bg px-3.5 text-xs font-semibold text-dash-danger-ink transition-colors hover:bg-red-200"
+                >
+                  {pendingDeleteKey === row.key ? "Confirm delete?" : "Delete"}
+                </button>
 
                 <button
                   type="button"
@@ -938,6 +1143,84 @@ export function ReviewForm({
         })}
       </ul>
 
+      <section
+        aria-label="Teams that did not play"
+        className="rounded-dash border border-dash-line bg-dash-surface p-4 sm:p-5"
+      >
+        <p className="text-[11px] font-semibold tracking-wide text-dash-ink3 uppercase">
+          Teams that did not play
+        </p>
+        <p className="mt-1 text-[13px] leading-5 text-dash-ink3">
+          A team that genuinely did not play needs no squad row — mark it
+          absent and it gets no result for this match. Every other team
+          still needs a squad.
+        </p>
+        {rows.length === 0 ? (
+          <div className="mt-2">
+            <p className="text-[13px] leading-5 text-dash-amber-ink">
+              No squad rows left — at least one squad must remain to
+              confirm. Undo an absent mark below and map a squad to it,
+              or add a squad row back:
+            </p>
+            <button
+              type="button"
+              onClick={addSquadRow}
+              className={`${buttonStyles.secondary} mt-2`}
+            >
+              Add squad row
+            </button>
+          </div>
+        ) : null}
+
+        {absentTeams.length > 0 ? (
+          <ul className="mt-3 flex flex-col gap-2">
+            {absentTeams.map((team) => (
+              <li
+                key={team.id}
+                className="flex min-h-11 flex-wrap items-center gap-2 rounded-dash-sm bg-dash-bg px-3 py-1.5"
+              >
+                <span className="min-w-0 flex-1 text-sm font-semibold text-dash-ink">
+                  {team.name}
+                </span>
+                <StatusChip>Did not play</StatusChip>
+                <button
+                  type="button"
+                  aria-label={`Undo absent mark for ${team.name}`}
+                  onClick={() =>
+                    setAbsentTeamIds((prev) => unmarkTeamAbsent(prev, team.id))
+                  }
+                  className="inline-flex min-h-11 items-center justify-center rounded-full px-3.5 text-xs font-semibold text-dash-ink2 transition-colors hover:bg-dash-surface hover:text-dash-ink"
+                >
+                  Undo
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+
+        {markableAbsentTeams.length > 0 ? (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {markableAbsentTeams.map((team) => (
+              <button
+                key={team.id}
+                type="button"
+                aria-label={`Mark ${team.name} as did not play`}
+                onClick={() =>
+                  setAbsentTeamIds((prev) => markTeamAbsent(prev, team.id))
+                }
+                className={buttonStyles.secondary}
+              >
+                Mark {team.name} absent
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-2 text-[13px] leading-5 text-dash-ink3">
+            No unmapped teams left to mark absent.
+          </p>
+        )}
+      </section>
+
       {cardModel.showDuplicatePlayerAcknowledge ? (
         <section
           aria-label="Duplicate player acknowledgement"
@@ -1047,7 +1330,11 @@ export function ReviewForm({
               )}
             </p>
             <p className="mt-0.5 text-[12px] leading-5 text-dash-ink3">
-              {lobbyKills} lobby kills · {mappedCount}/{teamCount} teams mapped
+              {lobbyKills} lobby kills · {mappedCount} teams mapped
+              {absentTeamIds.length > 0
+                ? ` · ${absentTeamIds.length} absent`
+                : null}{" "}
+              · {teamCount} teams
             </p>
           </div>
           <button

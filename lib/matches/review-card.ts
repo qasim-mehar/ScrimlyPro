@@ -34,12 +34,13 @@ import type { SuggestionTier } from "@/lib/matching/suggest";
 
 export type ReviewCardState = {
   /**
-   * Organizer-typed new-team names keyed by the PLACEMENT they were typed
-   * for (not by field index), so prefill is never baked in as "typed" and
-   * names stay attached to their squad if placement edits reorder the
-   * unknown list.
+   * Organizer-typed new-team names keyed by the stable ROW KEY of the
+   * squad they were typed for — deliberately NOT by placement, because
+   * delete/merge renumber placements 1..N and a placement-keyed name
+   * would silently reattach to a different squad (or vanish).
+   * Prefill is never baked in as "typed".
    */
-  typedNamesByPlacement: Record<string, string>;
+  typedNamesByRowKey: Record<string, string>;
   fixBusy: boolean;
   fixError: string | null;
   acknowledgeDuplicatePlayers: boolean;
@@ -48,7 +49,7 @@ export type ReviewCardState = {
 };
 
 export const initialReviewCardState: ReviewCardState = {
-  typedNamesByPlacement: {},
+  typedNamesByRowKey: {},
   fixBusy: false,
   fixError: null,
   acknowledgeDuplicatePlayers: false,
@@ -56,7 +57,7 @@ export const initialReviewCardState: ReviewCardState = {
 };
 
 export type ReviewCardAction =
-  | { type: "type-name"; placement: number; value: string }
+  | { type: "type-name"; rowKey: string; value: string }
   | { type: "fix-started" }
   | { type: "fix-succeeded" }
   | { type: "fix-failed"; message: string }
@@ -75,9 +76,9 @@ export function reviewCardReducer(
     case "type-name":
       return {
         ...state,
-        typedNamesByPlacement: {
-          ...state.typedNamesByPlacement,
-          [action.placement]: action.value,
+        typedNamesByRowKey: {
+          ...state.typedNamesByRowKey,
+          [action.rowKey]: action.value,
         },
       };
     case "fix-started":
@@ -101,6 +102,12 @@ export function reviewCardReducer(
 
 export type ReviewCardSquad = {
   placement: number;
+  /**
+   * The form's stable row key, when the caller has one. Typed fix-session
+   * names key on it so they follow their squad across renumbering.
+   * Squads without a rowKey fall back to placement-keyed typed names.
+   */
+  rowKey?: string;
   squadTag?: string;
   /** Kills are part of the duplicate-squad evidence contract — declare them. */
   players: ReadonlyArray<{ name: string; kills?: number }>;
@@ -113,6 +120,12 @@ export type ReviewCardInput = {
   teams: ReadonlyArray<{ id: string; name: string }>;
   suggestions: ReadonlyArray<{ teamId: string | null; tier: SuggestionTier }>;
   state: ReviewCardState;
+  /**
+   * Teams marked "did not play". Only de-duplicated ids of REGISTERED
+   * teams count toward coverage; the confirm gate (validateMapping in
+   * ./mapping) remains the authority for every other absent rule.
+   */
+  absentTeamIds?: ReadonlyArray<string>;
 };
 
 export type ReviewCardPrimaryAction =
@@ -124,6 +137,10 @@ export type ReviewCardPrimaryAction =
 
 export type ReviewCardModel = {
   visible: boolean;
+  /** Distinct registered teams marked absent ("did not play"). */
+  absentCount: number;
+  /** Squads + absent teams — coverage against `diagnosis.expected`. */
+  coveredCount: number;
   diagnosis: TeamCountDiagnosis;
   recommendation: TeamCountRecommendation;
   title: string;
@@ -179,6 +196,12 @@ export function prefillNewTeamNames(
 export function buildReviewCard(input: ReviewCardInput): ReviewCardModel {
   const { squads, teams, suggestions, state } = input;
   const diagnosis = diagnoseTeamCount({ squads, teams, suggestions });
+
+  const registeredTeamIds = new Set(teams.map((team) => team.id));
+  const absentCount = new Set(
+    (input.absentTeamIds ?? []).filter((id) => registeredTeamIds.has(id)),
+  ).size;
+  const coveredCount = squads.length + absentCount;
 
   const rowsForConflicts: SquadRowDraft[] = squads.map((squad) => ({
     placement: squad.placement,
@@ -240,10 +263,20 @@ export function buildReviewCard(input: ReviewCardInput): ReviewCardModel {
     extras > 0
       ? Array.from({ length: extras }, (_, i) => {
           const placement = diagnosis.unknownPlacements[i];
-          const typed =
+          // Typed names follow the SQUAD (stable row key), so a later
+          // delete/merge renumbering can never reattach a typed name to
+          // a different squad. Squads carrying no rowKey fall back to
+          // the placement key (pure callers without form rows).
+          const squad =
             placement !== undefined
-              ? state.typedNamesByPlacement[String(placement)]
+              ? squads.find((s) => s.placement === placement)
               : undefined;
+          const typed =
+            squad?.rowKey !== undefined
+              ? state.typedNamesByRowKey[squad.rowKey]
+              : placement !== undefined
+                ? state.typedNamesByRowKey[String(placement)]
+                : undefined;
           return typed ?? prefilled[i] ?? "";
         })
       : [];
@@ -259,9 +292,22 @@ export function buildReviewCard(input: ReviewCardInput): ReviewCardModel {
             ? "add-row"
             : "none";
 
+  // Once absent marks complete the coverage of a fewer-read, the
+  // "add the missing rows" card has nothing left to ask — the confirm
+  // gate (validateMapping) is what now judges the shape. A
+  // replace-pictures verdict is deliberately NOT suppressed: marking
+  // teams absent must never hide evidence these are the wrong pictures.
+  const coveredByAbsentMarks =
+    diagnosis.recommendation === "add-rows-or-screenshots" &&
+    coveredCount === diagnosis.expected;
+
   return {
     visible:
-      squads.length > 0 && diagnosis.recommendation !== "none",
+      squads.length > 0 &&
+      diagnosis.recommendation !== "none" &&
+      !coveredByAbsentMarks,
+    absentCount,
+    coveredCount,
     diagnosis,
     recommendation: diagnosis.recommendation,
     title,

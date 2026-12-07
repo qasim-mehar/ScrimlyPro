@@ -1,0 +1,16 @@
+-- 0044: review escape hatches — teams marked "did not play" per match.
+--
+-- One minimal column: matches.absent_team_ids (jsonb, default '[]').
+-- Absent teams get NO match_results row at confirm time, so standings,
+-- MVP and graphics ignore them; the list is written by confirmMatch
+-- (validated against the session roster) and survives unlock/reopen.
+-- Existing rows backfill from the DEFAULT; no other schema change.
+--
+-- Provenance: generated with `npm run db:generate` against lib/db/schema.ts.
+-- The generator also emitted three phantom statements from the forked
+-- snapshot graph (org_quotas/subscriptions defaults and the subscriptions
+-- contact columns, already applied by 0041/0043 — re-adding those columns
+-- would fail a full-chain migrate). They are omitted here; the generated
+-- 0044 snapshot (meta/0044_snapshot.json, prevId = the 0040 snapshot)
+-- describes the full current schema, so the next generate diffs clean.
+ALTER TABLE "matches" ADD COLUMN "absent_team_ids" jsonb DEFAULT '[]'::jsonb NOT NULL;

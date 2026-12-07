@@ -306,13 +306,14 @@ per ERD §2 — deliberately not SQL CHECKs (the only SQL CHECKs are role-enum
 hardening on `org_members`/`org_invites` in `0014`). **Never change the schema
 without updating ERD.md first.**
 
-**Committed migrations (15 SQL files, journal idx 14, `version: 7`):**
+**Committed migrations (16 SQL files, journal idx 15, `version: 7`):**
 `0000_absurd_krista_starr`, `0001_sessions-user-id`, `0002_m1-rls-auth-shim`,
 `0003_sessions-user-id-not-null`, `0010_orgs-schema`, `0011_orgs-backfill`,
 `0012_sessions-org-id-not-null`, `0013_org-invite-preview`,
 `0014_quota-role-hardening`, `0020_m3_admin_tables`, `0021_teams-slot-number`,
 `0040_subscriptions`, `0041_session-quota-monthly`,
-`0042_org-quota-trigger-200` (idx 13), and `0043_subscriptions_s2` (idx 14).
+`0042_org-quota-trigger-200` (idx 13), `0043_subscriptions_s2` (idx 14), and
+`0044_matches-absent-team-ids` (idx 15).
 `0013` adds the `public.org_invite_preview(p_token_hash)`
 SECURITY DEFINER function; `0021` adds `teams.slot_number` plus the partial
 unique index `teams_session_slot_uq (session_id, slot_number) WHERE slot_number
@@ -325,7 +326,9 @@ a calendar-month window and bumps the untouched default to 200;
 `0042_org-quota-trigger-200` mints `max_sessions=200` in the org bootstrap
 trigger; `0043_subscriptions_s2` pivots `plan` to
 `monthly | weekly | trial-weekly` and adds admin-only `contact_name` /
-`contact_phone`.
+`contact_phone`; `0044_matches-absent-team-ids` adds the single jsonb
+`matches.absent_team_ids` column (default `[]`) for "did not play" marks
+(its generated snapshot re-ties the forked meta graph at the 0040 snapshot).
 
 **Core v1 tables (migrations 0000–0003):**
 - `sessions` — one scrim. `user_id` (owner/audit trail), `org_id` (tenancy,
@@ -344,7 +347,9 @@ trigger; `0043_subscriptions_s2` pivots `plan` to
   (normalized form + first-seen display spelling). Suggestion fuel only.
 - `matches` — `UNIQUE(session_id, match_no)`; `status` (`draft|confirmed`);
   `raw_squad_data` jsonb = persisted OCR draft (reopening a draft loads it —
-  no second Gemini call); `confirmed_at`.
+  no second Gemini call); `absent_team_ids` jsonb (default `[]`) = teams
+  marked "did not play" at confirm (no `match_results` row for them;
+  survives unlock so a reopened draft reloads the marks); `confirmed_at`.
 - `match_results` — one row per team per confirmed match: `placement`,
   `kills` (team total), `placement_points`, `players` jsonb
   (`[{name,kills}]` raw OCR spellings). **The single source of all standings.**
@@ -456,11 +461,20 @@ browser
    TEAM_COUNT_MISMATCH decision card (pure model/reducer in
    `lib/matches/review-card.ts`; duplicate-squad evidence flags possible
    re-reads, drift-tolerant) + manual add-row; `LOBBY_KILLS_HIGH` derived
-   warning banner (never blocks). Confirm disabled until every squad maps to
-   a distinct team and no normalized player sits on two teams (or the
-   organizer explicitly acknowledges that exact conflict set — re-enforced
-   server-side incl. key scope; acknowledged names are skipped by roster
-   learning at confirm).
+   warning banner (never blocks). Rows can be repaired in place
+   (`lib/matches/row-edits.ts`): delete renumbers placements 1..N, and
+   merging two rows unions players by normalized name at the higher
+   kills (never summed) keeping a single mapped team or none. Teams that
+   did not play can be marked absent (Undo available): coverage is
+   rows + absent = team count, a team is never both mapped and absent,
+   and ≥1 row must remain — all enforced by the one gate
+   (`validateMapping`) in the form and again in `confirmMatch`, which
+   persists the list on the match and writes no result row for absent
+   teams. Confirm disabled until every squad maps to a distinct team
+   (or its team is covered absent) and no normalized player sits on two
+   teams (or the organizer explicitly acknowledges that exact conflict
+   set — re-enforced server-side incl. key scope; acknowledged names are
+   skipped by roster learning at confirm).
 6. **Confirm** → `app/sessions/[id]/matches/[matchNo]/actions.ts` →
    `lib/matches/confirm.ts`: one transaction — replace `match_results`
    idempotently, upsert learned rosters (`learnRosterDelta`), flip to

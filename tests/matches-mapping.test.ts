@@ -5,7 +5,9 @@ import type { RawSquad } from "@/lib/db/schema";
 import { suggestMappings } from "@/lib/matching/suggest";
 import { parseOcrFormData } from "@/lib/ocr/form";
 import {
+  markTeamAbsent,
   sanitizeSquads,
+  unmarkTeamAbsent,
   validateMapping,
   type SquadRowDraft,
 } from "@/lib/matches/mapping";
@@ -208,6 +210,119 @@ describe("validateMapping", () => {
 
     expect(issues).toHaveLength(1);
     expect(issues[0]?.code).toBe("BAD_SQUAD_SIZE");
+  });
+});
+
+describe("validateMapping — absent teams (\"did not play\")", () => {
+  const NAMES = new Map([
+    ["t1", "Alpha"],
+    ["t2", "Beta"],
+    ["t3", "Gamma"],
+    ["t4", "Delta"],
+  ]);
+
+  it("complete coverage: 2 rows + 2 absent on a 4-team session passes", () => {
+    const rows = validRows().slice(0, 2); // t1, t2 at placements 1..2
+    expect(
+      validateMapping(rows, 4, NAMES, { absentTeamIds: ["t3", "t4"] }),
+    ).toEqual([]);
+  });
+
+  it("empty absent list behaves exactly as before (backward compatible)", () => {
+    expect(validateMapping(validRows(), 4, NAMES, { absentTeamIds: [] })).toEqual([]);
+    expect(validateMapping(validRows(), 4)).toEqual([]);
+  });
+
+  it("one short of coverage blocks and names both remedies", () => {
+    const rows = validRows().slice(0, 2);
+    const issues = validateMapping(rows, 4, NAMES, { absentTeamIds: ["t3"] });
+    expect(issues.some((i) => i.code === "MISSING_ROWS")).toBe(true);
+    const message = issues.map((i) => i.message).join("\n");
+    expect(message).toContain("3 of 4");
+    expect(message).toContain("absent");
+  });
+
+  it("a team both mapped and absent blocks (ABSENT_CONFLICT, names the team)", () => {
+    const rows = validRows().slice(0, 2); // t1, t2 mapped
+    const issues = validateMapping(rows, 4, NAMES, {
+      absentTeamIds: ["t2", "t4"],
+    });
+    const conflict = issues.filter((i) => i.code === "ABSENT_CONFLICT");
+    expect(conflict).toHaveLength(1);
+    expect(conflict[0]?.message).toContain("Beta");
+    expect(conflict[0]?.message).toContain("both mapped");
+  });
+
+  it("an absent id that is not a session team blocks (UNKNOWN_TEAM)", () => {
+    const rows = validRows().slice(0, 2);
+    const issues = validateMapping(rows, 4, NAMES, {
+      absentTeamIds: ["t3", "foreign-team"],
+    });
+    expect(issues.some((i) => i.code === "UNKNOWN_TEAM")).toBe(true);
+    expect(issues.map((i) => i.message).join("\n")).toContain("foreign-team");
+  });
+
+  it("a mapped id that is not a session team blocks when the roster is supplied", () => {
+    const rows = validRows();
+    rows[1]!.teamId = "foreign-team";
+    const issues = validateMapping(rows, 4, NAMES);
+    expect(issues.some((i) => i.code === "UNKNOWN_TEAM")).toBe(true);
+  });
+
+  it("duplicate absent marks block", () => {
+    const rows = validRows().slice(0, 2);
+    const issues = validateMapping(rows, 4, NAMES, {
+      absentTeamIds: ["t3", "t3"],
+    });
+    expect(issues.some((i) => i.code === "ABSENT_CONFLICT")).toBe(true);
+  });
+
+  it("every team absent (zero rows) blocks — at least one row must remain", () => {
+    const issues = validateMapping([], 4, NAMES, {
+      absentTeamIds: ["t1", "t2", "t3", "t4"],
+    });
+    expect(issues.some((i) => i.code === "NO_ROWS")).toBe(true);
+    // Coverage itself is complete, so no MISSING_ROWS noise on top.
+    expect(issues.some((i) => i.code === "MISSING_ROWS")).toBe(false);
+  });
+
+  it("placements still run 1..rows.length — absent teams are not squads", () => {
+    const rows = validRows().slice(0, 2);
+    rows[1]!.placement = 3; // gap at 2, even though coverage is complete
+    const issues = validateMapping(rows, 4, NAMES, {
+      absentTeamIds: ["t3", "t4"],
+    });
+    expect(issues.some((i) => i.code === "BAD_PLACEMENTS")).toBe(true);
+  });
+
+  it("duplicate-player acknowledgement still works alongside absent coverage", () => {
+    const rows = validRows().slice(0, 2);
+    rows[1]!.players[0] = { name: rows[0]!.players[0]!.name, kills: 1 };
+    const issues = validateMapping(rows, 4, NAMES, {
+      absentTeamIds: ["t3", "t4"],
+      acknowledgeDuplicatePlayers: true,
+    });
+    expect(issues.filter((i) => !i.acknowledged)).toEqual([]);
+    expect(issues.some((i) => i.code === "DUPLICATE_PLAYER")).toBe(true);
+  });
+
+  it("over-coverage (rows + absent > teams) blocks", () => {
+    const issues = validateMapping(validRows(), 4, NAMES, {
+      absentTeamIds: ["t3"],
+    });
+    expect(issues.some((i) => i.code === "MISSING_ROWS")).toBe(true);
+    expect(issues.some((i) => i.code === "ABSENT_CONFLICT")).toBe(true);
+  });
+
+  it("mark/unmark helpers de-duplicate and never mutate", () => {
+    const start: string[] = [];
+    const marked = markTeamAbsent(start, "t3");
+    expect(marked).toEqual(["t3"]);
+    expect(markTeamAbsent(marked, "t3")).toEqual(["t3"]);
+    expect(unmarkTeamAbsent(marked, "t3")).toEqual([]);
+    expect(unmarkTeamAbsent(marked, "nope")).toEqual(["t3"]);
+    expect(start).toEqual([]);
+    expect(marked).toEqual(["t3"]);
   });
 });
 

@@ -7,7 +7,8 @@ import { confirmMatch } from "@/lib/matches/confirm";
 import { duplicatePlayerConflictsKey } from "@/lib/matches/mapping";
 import type { SquadRowDraft } from "@/lib/matches/mapping";
 import { normalizeName } from "@/lib/matching";
-import { pointsForMatch, SUPER_RULES } from "@/lib/scoring";
+import { computeStandings, pointsForMatch, SUPER_RULES } from "@/lib/scoring";
+import { unlockMatch } from "@/lib/sessions/lifecycle";
 
 import { testDb } from "./helpers/pg";
 import { ensureOrg } from "./helpers/orgs";
@@ -416,5 +417,225 @@ describe("confirmMatch", () => {
     expect(
       (await db.select().from(matches).where(eq(matches.id, "m1")))[0]?.status,
     ).toBe("draft");
+  });
+
+  it("absent teams: 13 mapped rows + 3 absent confirms; absent teams get no result row and zero standings", async () => {
+    const { teamIds } = await seedSixteen(db);
+    const rows = mappedRows(teamIds).slice(0, 13);
+    const absent = ["t14", "t15", "t16"];
+
+    const result = await confirmMatch(db, {
+      sessionId: "s1",
+      matchId: "m1",
+      rows,
+      absentTeamIds: absent,
+    });
+    expect(result).toEqual({ ok: true });
+
+    const results = await db
+      .select()
+      .from(matchResults)
+      .where(eq(matchResults.matchId, "m1"));
+    expect(results).toHaveLength(13);
+    expect(results.some((r) => absent.includes(r.teamId))).toBe(false);
+
+    // The absent list is persisted on the match (jsonb round-trip).
+    const match = (await db.select().from(matches).where(eq(matches.id, "m1")))[0]!;
+    expect(match.status).toBe("confirmed");
+    expect(match.absentTeamIds).toEqual(absent);
+
+    // Standings derive only from result rows: absent teams contribute
+    // exactly nothing (a zero row, like a team yet to play a match).
+    const teamRows = await db.select().from(teams);
+    const standings = computeStandings(
+      results.map((r) => ({
+        teamId: r.teamId,
+        placement: r.placement,
+        kills: r.kills,
+        placementPoints: r.placementPoints,
+      })),
+      teamRows.map((t) => ({ id: t.id, name: t.name, logoUrl: t.logoUrl })),
+      SUPER_RULES,
+    );
+    for (const absentId of absent) {
+      const row = standings.find((s) => s.teamId === absentId)!;
+      expect(row.total).toBe(0);
+      expect(row.kp).toBe(0);
+      expect(row.pp).toBe(0);
+      expect(row.wwcd).toBe(0);
+    }
+    const played = standings.filter((s) => !absent.includes(s.teamId));
+    expect(played.every((s) => s.total > 0)).toBe(true);
+  });
+
+  it("absent list survives unlock/reopen and a changed list replaces it on reconfirm", async () => {
+    const { teamIds } = await seedSixteen(db);
+    const absent = ["t14", "t15", "t16"];
+    expect(
+      await confirmMatch(db, {
+        sessionId: "s1",
+        matchId: "m1",
+        rows: mappedRows(teamIds).slice(0, 13),
+        absentTeamIds: absent,
+      }),
+    ).toEqual({ ok: true });
+
+    // Real unlock path (lifecycle) — must not clear the stored marks.
+    expect(await unlockMatch(db, "s1", "m1")).toEqual({ ok: true });
+    const unlocked = (
+      await db.select().from(matches).where(eq(matches.id, "m1"))
+    )[0]!;
+    expect(unlocked.status).toBe("draft");
+    expect(unlocked.absentTeamIds).toEqual(absent);
+    expect(
+      await db.select().from(matchResults).where(eq(matchResults.matchId, "m1")),
+    ).toHaveLength(0);
+
+    // Reconfirm with a changed absent list (14 played, 2 absent).
+    expect(
+      await confirmMatch(db, {
+        sessionId: "s1",
+        matchId: "m1",
+        rows: mappedRows(teamIds).slice(0, 14),
+        absentTeamIds: ["t15", "t16"],
+      }),
+    ).toEqual({ ok: true });
+    const reconfirmed = (
+      await db.select().from(matches).where(eq(matches.id, "m1"))
+    )[0]!;
+    expect(reconfirmed.absentTeamIds).toEqual(["t15", "t16"]);
+    expect(
+      await db.select().from(matchResults).where(eq(matchResults.matchId, "m1")),
+    ).toHaveLength(14);
+  });
+
+  it("hand-crafted foreign absent id (another session's team) is refused server-side, no write", async () => {
+    const { teamIds } = await seedSixteen(db);
+    // A real team — but of a DIFFERENT session.
+    await db.insert(sessions).values({
+      id: "s2",
+      userId: "99999999-9999-9999-9999-999999999991",
+      orgId: await ensureOrg(db, "99999999-9999-9999-9999-999999999991"),
+      name: "Other Session",
+      plannedMatches: 6,
+      teamCount: 1,
+      scoringRules: SUPER_RULES,
+      createdAt: "2025-01-01T00:00:00.000Z",
+    });
+    await db.insert(teams).values({ id: "foreign1", sessionId: "s2", name: "Foreign" });
+
+    const result = await confirmMatch(db, {
+      sessionId: "s1",
+      matchId: "m1",
+      rows: mappedRows(teamIds).slice(0, 15),
+      absentTeamIds: ["foreign1"],
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain("foreign1");
+    expect(
+      await db.select().from(matchResults).where(eq(matchResults.matchId, "m1")),
+    ).toHaveLength(0);
+    const match = (await db.select().from(matches).where(eq(matches.id, "m1")))[0]!;
+    expect(match.status).toBe("draft");
+    expect(match.absentTeamIds).toEqual([]);
+  });
+
+  it("a team both mapped and absent is refused server-side, no write", async () => {
+    const { teamIds } = await seedSixteen(db);
+    const result = await confirmMatch(db, {
+      sessionId: "s1",
+      matchId: "m1",
+      rows: mappedRows(teamIds).slice(0, 15), // t1..t15 mapped
+      absentTeamIds: ["t1"],
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toMatch(/both mapped/);
+    expect(
+      await db.select().from(matchResults).where(eq(matchResults.matchId, "m1")),
+    ).toHaveLength(0);
+  });
+
+  it("rows + absent one short of the lobby is refused, no write", async () => {
+    const { teamIds } = await seedSixteen(db);
+    const result = await confirmMatch(db, {
+      sessionId: "s1",
+      matchId: "m1",
+      rows: mappedRows(teamIds).slice(0, 13),
+      absentTeamIds: ["t14", "t15"],
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toMatch(/15 of 16/);
+    expect(
+      await db.select().from(matchResults).where(eq(matchResults.matchId, "m1")),
+    ).toHaveLength(0);
+    expect(
+      (await db.select().from(matches).where(eq(matches.id, "m1")))[0]?.status,
+    ).toBe("draft");
+  });
+
+  it("reconfirm with the absent list omitted clears the stored marks", async () => {
+    const { teamIds } = await seedSixteen(db);
+    expect(
+      await confirmMatch(db, {
+        sessionId: "s1",
+        matchId: "m1",
+        rows: mappedRows(teamIds).slice(0, 13),
+        absentTeamIds: ["t14", "t15", "t16"],
+      }),
+    ).toEqual({ ok: true });
+    expect(await unlockMatch(db, "s1", "m1")).toEqual({ ok: true });
+
+    // Full 16-row reconfirm, absent list omitted entirely.
+    expect(
+      await confirmMatch(db, {
+        sessionId: "s1",
+        matchId: "m1",
+        rows: mappedRows(teamIds),
+      }),
+    ).toEqual({ ok: true });
+    const match = (await db.select().from(matches).where(eq(matches.id, "m1")))[0]!;
+    expect(match.absentTeamIds).toEqual([]);
+    expect(
+      await db.select().from(matchResults).where(eq(matchResults.matchId, "m1")),
+    ).toHaveLength(16);
+  });
+
+  it("every team absent (zero rows) is refused server-side, no write", async () => {
+    const { teamIds } = await seedSixteen(db);
+    const result = await confirmMatch(db, {
+      sessionId: "s1",
+      matchId: "m1",
+      rows: [],
+      absentTeamIds: teamIds,
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toMatch(/at least one squad|must remain/i);
+    expect(
+      await db.select().from(matchResults).where(eq(matchResults.matchId, "m1")),
+    ).toHaveLength(0);
+    const match = (await db.select().from(matches).where(eq(matches.id, "m1")))[0]!;
+    expect(match.status).toBe("draft");
+    expect(match.absentTeamIds).toEqual([]);
+  });
+
+  it("empty absent list behaves exactly as before and persists [] (migration default round-trip)", async () => {
+    const { teamIds } = await seedSixteen(db);
+    // The seeded draft (inserted without the column) reads back the
+    // migration default.
+    const seeded = (await db.select().from(matches).where(eq(matches.id, "m1")))[0]!;
+    expect(seeded.absentTeamIds).toEqual([]);
+
+    expect(
+      await confirmMatch(db, { sessionId: "s1", matchId: "m1", rows: mappedRows(teamIds) }),
+    ).toEqual({ ok: true });
+    const match = (await db.select().from(matches).where(eq(matches.id, "m1")))[0]!;
+    expect(match.absentTeamIds).toEqual([]);
+    expect(
+      await db.select().from(matchResults).where(eq(matchResults.matchId, "m1")),
+    ).toHaveLength(16);
   });
 });
