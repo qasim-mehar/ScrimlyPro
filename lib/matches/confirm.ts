@@ -173,9 +173,9 @@ export async function confirmMatch(
       // (it may be a stand-in, a misread, or the wrong squad), and
       // attaching it to both rosters would poison future suggestions —
       // the human acknowledged the RESULT row, not roster truth. Pinned
-      // by tests/matches-confirm.test.ts. Known limitation (follow-up,
-      // outside this campaign's fence): unlockMatch→rebuildRosters relearns
-      // from stored match_results and does not yet apply this skip.
+      // by tests/matches-confirm.test.ts. rebuildRosters applies the same
+      // skip (a name under >1 team in one match is ambiguous there too),
+      // so an unlock-triggered rebuild cannot relearn it either.
       const learnablePlayers = row.players.filter(
         (player) => !duplicateNorms.has(normalizeName(player.name)),
       );

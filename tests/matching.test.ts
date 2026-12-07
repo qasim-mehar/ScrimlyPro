@@ -216,4 +216,76 @@ describe("rebuildRosters", () => {
       { teamId: "t2", playerNorm: "zed", displayName: "ZED" },
     ]);
   });
+
+  it("same normalized name on two teams in ONE match is ambiguous: learned for neither team, unique names still learned", () => {
+    const confirmed = [
+      {
+        teamId: "t1",
+        matchNo: 1,
+        players: [{ name: "Shared Player" }, { name: "UniqueA" }],
+      },
+      {
+        teamId: "t2",
+        matchNo: 1,
+        players: [{ name: "shared  player" }, { name: "UniqueB" }],
+      },
+    ];
+
+    expect(rebuildRosters(confirmed)).toEqual([
+      { teamId: "t1", playerNorm: "uniquea", displayName: "UniqueA" },
+      { teamId: "t2", playerNorm: "uniqueb", displayName: "UniqueB" },
+    ]);
+  });
+
+  it("name ambiguous in match 1 but unique in match 2 is learned from match 2 only (no cross-match suppression)", () => {
+    const confirmed = [
+      {
+        teamId: "t1",
+        matchNo: 1,
+        players: [{ name: "Shared Player" }, { name: "A1" }],
+      },
+      {
+        teamId: "t2",
+        matchNo: 1,
+        players: [{ name: "SHARED PLAYER" }, { name: "B1" }],
+      },
+      {
+        teamId: "t1",
+        matchNo: 2,
+        // Distinct spelling from match 1 proves the displayName comes
+        // from this unique match-2 occurrence, not the ambiguous m1 row.
+        players: [{ name: "shared player" }, { name: "A2" }],
+      },
+      { teamId: "t2", matchNo: 2, players: [{ name: "B2" }] },
+    ];
+
+    const expected = [
+      { teamId: "t1", playerNorm: "a1", displayName: "A1" },
+      { teamId: "t1", playerNorm: "a2", displayName: "A2" },
+      { teamId: "t1", playerNorm: "shared player", displayName: "shared player" },
+      { teamId: "t2", playerNorm: "b1", displayName: "B1" },
+      { teamId: "t2", playerNorm: "b2", displayName: "B2" },
+    ];
+    expect(rebuildRosters(confirmed)).toEqual(expected);
+    // Deterministic under input permutation (matchNo ASC still governs
+    // first-seen order; output order is (teamId, playerNorm)).
+    expect(rebuildRosters([...confirmed].reverse())).toEqual(expected);
+  });
+
+  it("same name twice on the SAME team in one match is ordinary dedupe, not ambiguity", () => {
+    const confirmed = [
+      {
+        teamId: "t1",
+        matchNo: 1,
+        players: [{ name: "Bawa·Qadra" }, { name: "Bawa Qadra" }, { name: "Other" }],
+      },
+      { teamId: "t2", matchNo: 1, players: [{ name: "Rival" }] },
+    ];
+
+    expect(rebuildRosters(confirmed)).toEqual([
+      { teamId: "t1", playerNorm: "bawa qadra", displayName: "Bawa·Qadra" },
+      { teamId: "t1", playerNorm: "other", displayName: "Other" },
+      { teamId: "t2", playerNorm: "rival", displayName: "Rival" },
+    ]);
+  });
 });
