@@ -32,10 +32,13 @@ export function AnnouncementPreview({
   initialAestheticId,
 }: AnnouncementPreviewProps) {
   const variant = "announcement" as const;
-  const [aestheticId, setAestheticId] = useState<AestheticId>(() =>
-    initialAestheticId ?? defaultAestheticId(variant),
-  );
   const available = selectableAestheticIds(variant);
+  const [aestheticId, setAestheticId] = useState<AestheticId>(() => {
+    if (initialAestheticId && available.includes(initialAestheticId)) {
+      return initialAestheticId;
+    }
+    return defaultAestheticId(variant);
+  });
   const effectiveId = available.includes(aestheticId)
     ? aestheticId
     : available[0]!;

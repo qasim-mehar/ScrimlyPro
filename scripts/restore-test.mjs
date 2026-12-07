@@ -211,12 +211,14 @@ try {
           ).map((t) => ({ id: t.id, name: t.name, logoUrl: t.logo_url }));
           const results = (
             await target`
-              select r.team_id, r.placement, r.kills, r.placement_points
+              select r.team_id, r.placement, r.kills, r.placement_points, r.is_guest
               from match_results r join matches m on m.id = r.match_id
               where m.session_id = ${sessionId}`
           ).map((r) => ({
             teamId: r.team_id, placement: r.placement,
             kills: r.kills, placementPoints: r.placement_points,
+            // Guest rows score zero in the app (migration 0045) — digest must agree.
+            isGuest: r.is_guest === true,
           }));
           const got = digest(computeStandings(results, teams, s[0]?.scoring_rules ?? {}));
           if (got !== expected) {

@@ -91,6 +91,7 @@ dev-auth.log
 
 # local tooling artifacts / sibling-lane scratch
 .tmp/
+/tmp/
 dev-server.log
 /shots/
 /sweep-out.txt
@@ -98,3 +99,9 @@ dev-server.log
 
 # lane E: database backups (never commit dumps/manifests)
 /backups/
+
+# Phase E OCR eval harness: captures + labels stay LOCAL (in-game player
+# names are personal data; a public repo is not our call). Only the README
+# is tracked — it is the workflow doc, not data.
+/shots-eval/**
+!/shots-eval/README.md

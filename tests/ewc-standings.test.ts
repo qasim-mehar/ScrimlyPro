@@ -47,13 +47,13 @@ describe("ewc-yellow standings config (measured 24-slot art)", () => {
   it("points standings at the real art file, which exists on disk", () => {
     expect(CONFIG.backgrounds.standings).toEqual({
       type: "image",
-      src: "/templates/ewc-yellow/overall.png",
+      src: "/templates/ewc-yellow/overall.webp",
     });
-    expect(() => readFileSync("public/templates/ewc-yellow/overall.png")).not.toThrow();
+    expect(() => readFileSync("design-sources/templates/ewc-yellow/overall.png")).not.toThrow();
   });
 
   it("ships the 4096×6144 JPEG payload the measurements were taken from", () => {
-    const bytes = readFileSync("public/templates/ewc-yellow/overall.png");
+    const bytes = readFileSync("design-sources/templates/ewc-yellow/overall.png");
     expect(bytes[0]).toBe(0xff);
     expect(bytes[1]).toBe(0xd8);
     let pos = 2;
@@ -167,7 +167,7 @@ describe("ewc-yellow standings config (measured 24-slot art)", () => {
     const header = CONFIG.variantHeaders?.standings;
     expect(header?.subtitle).toEqual({ x: 1028, y: 228, w: 50, align: "left" });
     near(header!.subtitle!.x!, 3898);
-    expect(header?.subtitleColor).toBe("#2B0F00");
+    expect(header?.subtitleColor).toBe("#FFFFFF");
   });
 
   it("uses the Spanish Orange primary ink with the measured palette and bold broadcast type", () => {
@@ -258,7 +258,7 @@ describe("ewc-yellow standings render (SSR)", () => {
     expect(html).toContain("left:140px");
     expect(html).toContain("top:130px");
     expect(html).toContain("left:1028px");
-    expect(html).toContain("color:#2B0F00");
+    expect(html).toContain("color:#FFFFFF");
     expect(html).toContain(">6<");
     expect(html).not.toContain("FINAL RESULTS");
   });

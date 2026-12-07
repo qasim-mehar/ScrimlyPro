@@ -294,39 +294,42 @@ describe("validateSessionDraft", () => {
 });
 
 describe("sync guards", () => {
-  it("VALID_TEMPLATE_IDS is exactly the art-backed aesthetics", () => {
+  it("VALID_TEMPLATE_IDS is exactly the art-backed aesthetics, premium-first", () => {
+    // Premium-but-free union first (standings, announcement, mvp — §2.1
+    // pinned order), then the remaining art-backed skins in registry order.
+    // The SET is unchanged; only positions moved.
     expect([...VALID_TEMPLATE_IDS]).toEqual([
+      "pmgc-crimson",
+      "pmsl-cobalt",
+      "ewc-teal",
+      "pmgo-brazil-green",
+      "pmhi-crimson",
+      "pmsl-csa-amber",
+      "rundown-orange",
+      "varsity-yellow",
+      "esports-clash",
+      "urban-slate",
       "pmpl-light",
       "neon-green",
       "challengers-red",
       "ewc-yellow",
       "onyx-green",
-      "pmgc-crimson",
       "pmgc-aqua",
       "pmgc-sapphire",
       "pmwi-violet",
       "grunge-red",
-      "esports-clash",
-      "rundown-orange",
       "royal-blue",
-      "varsity-yellow",
       "court-orange",
       "dusk-amber",
       "cardinal-gold",
       "apex-blaze",
-      "urban-slate",
       "varsity-purple",
       "varsity-orange",
-      "pmsl-cobalt",
-      "ewc-teal",
       "pmgc-league-blue",
-      "pmgo-brazil-green",
       "pmgo-teal",
-      "pmhi-crimson",
       "pmnc-pakistan-lime",
       "pmpl-sea-purple",
       "pmrc-lime",
-      "pmsl-csa-amber",
       "pmwc-blue",
       "pmwc-orange",
     ]);

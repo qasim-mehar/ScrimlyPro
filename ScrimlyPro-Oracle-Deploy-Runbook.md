@@ -210,7 +210,7 @@ SUPABASE_DB_URL=postgresql://postgres.<project-ref>:<DB-PASSWORD>@aws-0-<region>
 # --- Gemini OCR (server only) ---
 GEMINI_API_KEY=<key from aistudio.google.com>
 GEMINI_MODEL=gemini-3.1-flash-lite
-GEMINI_MODEL_FALLBACKS=gemini-2.5-flash-lite,gemini-2.0-flash-lite
+GEMINI_MODEL_FALLBACKS=gemini-3.5-flash-lite
 SAMPLE_OCR=0
 
 # --- Production identity ---
@@ -240,6 +240,7 @@ Var-by-var reasoning (matches your fail-closed design):
 
 ```bash
 npm ci
+node scripts/check-ocr-models.mjs   # exits 1 only if a configured Gemini model is retired (404); capacity errors warn
 npm run build
 npm run verify:secrets   # your own guard: confirms no secrets leaked into the client bundle
 ```
@@ -286,6 +287,15 @@ systemctl status scrimlypro --no-pager
 ```
 
 `enable --now` = start now **and** auto-start on reboot.
+
+> **Phase B — keep this ONE process.** The OCR waiting room (RPM windows, daily
+> odometer, job registry, position polling) is intentionally in-process. Do **not**
+> switch `ExecStart` to `pm2 cluster` or run multiple replicas: each process would
+> get its own unpaced pool and its own job registry, so a status poll could land
+> on a replica that never saw the job and the per-model limits would multiply by
+> the replica count. The systemd unit above is the supported deployment. A
+> Postgres jobs table + polling is the documented future option if replicas ever
+> become necessary.
 
 ✅ Checkpoint: `curl -s http://127.0.0.1:3000/api/health` returns `{"status":"ok",...}` even after `sudo reboot` (`/` returns 200 — the public landing page — for anonymous visitors).
 
@@ -345,6 +355,12 @@ Add:
 10 3 * * * mkdir -p /home/ubuntu/backups && BACKUP_DIR=/home/ubuntu/backups /usr/bin/node --env-file=/home/ubuntu/scrimlypro/.env.local /home/ubuntu/scrimlypro/scripts/backup-db.mjs >> /home/ubuntu/backups/backup.log 2>&1
 # 03:20 UTC daily: prune backup FOLDERS older than 14 days (keep the log)
 20 3 * * * find /home/ubuntu/backups -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +
+# 03:30 UTC daily (S1/D4): write subscription.expired audit events for
+# subscriptions whose expires_at passed. Observability only — it NEVER mutates
+# subscription rows; idempotent (dedup on action + user + metadata expiresAt);
+# exits 0 unless the DB is unreachable. Manual check:
+#   node --env-file=/home/ubuntu/scrimlypro/.env.local /home/ubuntu/scrimlypro/scripts/subscription-expiry-audit.mjs --dry-run
+30 3 * * * /usr/bin/node --env-file=/home/ubuntu/scrimlypro/.env.local /home/ubuntu/scrimlypro/scripts/subscription-expiry-audit.mjs >> /home/ubuntu/backups/subscription-expiry-audit.log 2>&1
 ```
 
 `BACKUP_DIR` tells the now cross-platform backup script where to write (it used
@@ -354,6 +370,37 @@ PATH — Ubuntu's `postgresql-client` (Phase 3) puts them on PATH. The prune job
 deletes whole timestamped backup folders, not the log file.
 
 ✅ Checkpoint after the first night: `find ~/backups -name db.dump` shows a dump and `~/backups/<stamp>/manifest.json` exists; Supabase dashboard shows the project **Active**. Note the dump covers the `public` schema only — `auth.users` and Storage are **not** included (see the backup-boundary note in `docs/deploy/cut-over.md`), so a restore requires users to re-sign-up/reset.
+
+### 8.1 OCR daily report (Phase D)
+
+Every provider call and OCR job writes one anonymous JSON line to stdout → journald (unit `scrimlypro`). `scripts/ocr-report.mjs` reads those lines and prints one screen: model calls / outcomes / retry rate / tokens / latency p95, per-org scans and failures, plus global validation and queue stats. The parser whitelists the frozen v1 fields — ids, counts, tokens, latencies only; **never** names, image data, or prompt text.
+
+```bash
+cd /home/ubuntu/scrimlypro
+node scripts/ocr-report.mjs                                   # last 24h (default)
+node scripts/ocr-report.mjs --since 7d                        # last week
+node scripts/ocr-report.mjs --since 2026-11-29T00:00:00.000Z --json > /tmp/ocr.json
+node scripts/ocr-report.mjs --unit scrimlypro-staging         # other systemd unit
+node scripts/ocr-report.mjs --file /tmp/ocr-lines.txt         # ad-hoc plain text lines
+```
+
+Sample output:
+
+```text
+OCR telemetry — window 24h (2026-11-29T09:58:10.000Z → 2026-11-29T10:00:05.000Z)
+parsed 5 line(s), skipped 0  |  calls 3  jobs 2
+
+MODEL                                CALLS    OK   ERR   PARSE    RETRY     TOK_IN    TOK_OUT    AVG_IN   AVG_OUT    LAT_AVG    LAT_P95
+gemini-3.1-flash-lite                    3     2     1       0    33.3%      17223       3100      5741    1033.3    31110ms    55890ms
+
+ORG                                       SCANS   FAILED
+a1b2c3d4                                      1        0
+e5f6a7b8                                      0        1
+
+GLOBAL  validation_failed 50% (1/2)  |  quota_discarded 0  |  queue_wait 65ms avg / 112.5ms p95
+```
+
+`--json` prints the same aggregates for dashboards. Non-JSON / non-contract lines are skipped silently and counted in the header. Node ≥ 22.18 loads the TypeScript core directly; 22.6–22.17 are re-executed with `--experimental-strip-types` automatically (harmless stderr warnings). No extra packages are installed.
 
 ---
 

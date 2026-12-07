@@ -206,8 +206,8 @@ describe("pmsl-csa-amber registration + assets", () => {
     const bg = CONFIG.backgrounds.standings;
     expect(bg.type).toBe("image");
     if (bg.type !== "image") throw new Error("standings background must be art");
-    expect(bg.src).toBe("/templates/pmsl-csa-amber/standings.png");
-    const bytes = readFileSync("public/templates/pmsl-csa-amber/standings.png");
+    expect(bg.src).toBe("/templates/pmsl-csa-amber/standings.webp");
+    const bytes = readFileSync("design-sources/templates/pmsl-csa-amber/standings.png");
     expect(bytes.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
     expect({ w: bytes.readUInt32BE(16), h: bytes.readUInt32BE(20) }).toEqual(ART);
     expect(bg.fit).toBeDefined();
@@ -448,7 +448,7 @@ describe("pmsl-csa-amber SSR at 4 / 16 / 24 teams + glyph torture", () => {
 });
 
 describe("pmsl-csa-amber measured contrast from the live art", () => {
-  const { px } = decodePngToRgb("public/templates/pmsl-csa-amber/standings.png");
+  const { px } = decodePngToRgb("design-sources/templates/pmsl-csa-amber/standings.png");
   const ratioOver = (bgLum: number, fgHex: string) =>
     (Math.max(bgLum, relativeLuminance(parseHexColor(fgHex))) + 0.05) /
     (Math.min(bgLum, relativeLuminance(parseHexColor(fgHex))) + 0.05);

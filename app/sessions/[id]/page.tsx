@@ -26,6 +26,10 @@ export default async function SessionPage({
   );
   if (!data) notFound();
 
+  // Every graphic is free for everyone (owner decision) — the Graphics
+  // picker needs no entitlement input. AI scanning stays Pro-gated on the
+  // match pages as before.
+
   // Share links for this session (member-visible; hashes never selected).
   // Kept while the panel is parked in SessionView (SHOW_SHARE_PANEL) so the
   // workflow can be restored without another data-layer change.

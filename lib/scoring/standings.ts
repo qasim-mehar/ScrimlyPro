@@ -8,6 +8,12 @@ export type ResultRow = {
   placement: number;
   kills: number;
   placementPoints: number;
+  /**
+   * Guest result (match_results.is_guest): kept in match history but
+   * ignored ENTIRELY here — no pp/kp/wwcd. Optional for pre-guest callers
+   * and fixtures; only the literal `true` excludes a result.
+   */
+  isGuest?: boolean;
 };
 
 export type TeamRow = {
@@ -54,9 +60,14 @@ export function computeStandings(
   for (const result of results) {
     const row = byTeamId.get(result.teamId);
     if (!row) {
-      // DB FK invariants make this a bug detector — fail loud.
+      // DB FK invariants make this a bug detector — fail loud. Checked
+      // BEFORE the guest skip so an orphaned guest row can never hide a
+      // broken upstream query.
       throw new Error(`computeStandings: result references unknown teamId "${result.teamId}"`);
     }
+    // Guest squads never count competitively (Phase 2 remainder): no pp,
+    // no kp, no wwcd — the registered team keeps its all-zero row.
+    if (result.isGuest === true) continue;
     if (result.placement === 1) row.wwcd += 1;
     // pp uses the stored per-result placementPoints — standings never re-derives them.
     row.pp += result.placementPoints;

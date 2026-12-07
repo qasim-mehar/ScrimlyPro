@@ -16,12 +16,21 @@ PORT="${PORT:-3000}"
 echo "==> deploy: ${APP_DIR} (service ${SERVICE})"
 cd "$APP_DIR"
 
-# Stop first: `npm ci` replaces node_modules while the running process still
-# has lazy-loaded route modules, which can fail mid-request. This trades a
-# short, honest downtime for a predictable deploy.
+# Pull + model check BEFORE stopping anything: a retired Gemini model
+# (404) must abort the deploy with the current service still serving —
+# never after the stop, which would trade a config error for downtime.
+# The running process is unaffected by the pull (it serves from the
+# previous .next build + node_modules, neither of which git touches).
+# The check exits 1 only on a retired model; transient 429/5xx/network
+# trouble warns and exits 0, so capacity spikes never block a deploy.
+git pull --ff-only
+node scripts/check-ocr-models.mjs
+
+# Stop before `npm ci`: it replaces node_modules while the running process
+# still has lazy-loaded route modules, which can fail mid-request. This
+# trades a short, honest downtime for a predictable deploy.
 sudo systemctl stop "$SERVICE"
 
-git pull --ff-only
 npm ci
 npm run db:migrate          # idempotent: applies committed migrations only
 npm run build

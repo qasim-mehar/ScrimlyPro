@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { PUBLIC_PAGES, isPublicPath } from "@/lib/auth/public-paths";
@@ -107,14 +108,18 @@ describe("architecture: every request path is auth-guarded (A2)", () => {
       readFileSync(f, "utf8").includes('"use server"'),
     );
     expect(serverFiles.length).toBeGreaterThan(0);
-    const unguarded = serverFiles
-      .map(rel)
-      .filter((r) => {
-        const src = readFileSync(join(ROOT, r), "utf8");
-        // requireOrgRole/requireSessionAccess added for M2 (Lane B) —
-        // verified user + org-membership guards on server actions.
-        return !["assertSessionOwner", "requireUser", "requireOrgRole", "requireSessionAccess"].some((m) => src.includes(m));
-      });
+      const unguarded = serverFiles
+        .map(rel)
+        .filter((r) => {
+          const src = readFileSync(join(ROOT, r), "utf8");
+          // requireOrgRole/requireSessionAccess added for M2 (Lane B) —
+          // verified user + org-membership guards on server actions.
+          // S1: requireAdmin joins the list — admin server actions
+          // (app/admin/subscriptions/actions.ts) run on REAL identity, the
+          // same 404 gate the admin pages use (an additive, legitimate edit;
+          // the guard is equal-or-stronger to requireUser for these files).
+          return !["assertSessionOwner", "requireUser", "requireOrgRole", "requireSessionAccess", "requireAdmin"].some((m) => src.includes(m));
+        });
     expect(unguarded).toEqual([]);
   });
 
@@ -266,12 +271,20 @@ describe("M2 guard coverage (B stand-in, folded at WP6)", () => {
     expect(links).toMatch(/tokenHash: hashToken\(token\)/);
   });
 
-  it("OCR route: quota gate runs inside the request tx with the membership predicate", () => {
+  it("OCR route: entitlement gate runs inside the request tx with the membership predicate", () => {
     const ocr = read("app/api/ocr/route.ts");
-    expect(ocr).toContain("assertOcrQuota");
+    // S1: the OCR quota gate moved to the entitlement-driven
+    // assertEntitledOcrQuota (per-subscription allowance); the pin moved
+    // with it in the SAME commit (legitimate meta-test edit — the gate
+    // moved, the guarantee did not weaken: the probe still runs inside the
+    // request tx, after the membership predicate, before the model call).
+    expect(ocr).toContain("assertEntitledOcrQuota");
+    expect(ocr).toContain("resolveEntitlement");
     expect(ocr).toContain("recordUsage");
     expect(ocr).toContain("orgMemberPredicate");
     expect(ocr).toContain("withUserDb");
+    // The old org-quota gate must not linger anywhere on the route.
+    expect(ocr).not.toContain("assertOcrQuota(");
   });
 });
 
@@ -296,5 +309,112 @@ describe("impersonation banner mounts on every tenant surface (C-3)", () => {
       const src = read(file);
       expect(src, `${file}: banner mount`).toContain("<ImpersonationBanner />");
     }
+  });
+});
+
+/**
+ * Next.js `"use server"` runtime contract: every runtime export from a module
+ * carrying `"use server"` MUST be an `async` function (type-only exports are
+ * erased at compile time). Exporting an object or constant like `initialState`
+ * passes `next build` and unit tests, then throws at runtime when any action
+ * in the module is invoked in production (digest 1775821790).
+ */
+describe('"use server" modules export only async functions', () => {
+  const SCAN_ROOTS = ["app", "components", "lib"];
+
+  function collectCodeFiles(): string[] {
+    const files: string[] = [];
+    for (const rootName of SCAN_ROOTS) {
+      const dir = join(process.cwd(), rootName);
+      for (const file of walk(dir)) {
+        if (file.endsWith(".ts") || file.endsWith(".tsx")) {
+          files.push(file);
+        }
+      }
+    }
+    return files;
+  }
+
+  function hasDirective(sf: ts.SourceFile, directive: string): boolean {
+    for (const stmt of sf.statements) {
+      if (!ts.isExpressionStatement(stmt) || !ts.isStringLiteral(stmt.expression)) {
+        break;
+      }
+      if (stmt.expression.text === directive) return true;
+    }
+    return false;
+  }
+
+  function hasModifier(
+    node: ts.HasModifiers,
+    kind: ts.SyntaxKind,
+  ): boolean {
+    return (
+      ts.getModifiers(node)?.some((m) => m.kind === kind) ?? false
+    );
+  }
+
+  it("no 'use server' module has non-async-function runtime exports", () => {
+    const serverFiles = collectCodeFiles().filter((file) => {
+      const src = readFileSync(file, "utf8");
+      if (!src.includes("use server")) return false;
+      const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true);
+      return hasDirective(sf, "use server");
+    });
+
+    expect(serverFiles.length).toBeGreaterThan(0);
+
+    const violations: string[] = [];
+    for (const file of serverFiles) {
+      const src = readFileSync(file, "utf8");
+      const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true);
+      const shortPath = file.slice(process.cwd().length + 1).split(sep).join("/");
+
+      for (const stmt of sf.statements) {
+        if (
+          ts.isTypeAliasDeclaration(stmt) ||
+          ts.isInterfaceDeclaration(stmt)
+        ) {
+          continue;
+        }
+        if (ts.isExportDeclaration(stmt)) {
+          if (stmt.isTypeOnly) continue;
+          if (
+            stmt.exportClause &&
+            ts.isNamedExports(stmt.exportClause) &&
+            stmt.exportClause.elements.every((el) => el.isTypeOnly)
+          ) {
+            continue;
+          }
+          violations.push(`${shortPath}: non-type re-export`);
+          continue;
+        }
+        if (ts.isExportAssignment(stmt)) {
+          violations.push(`${shortPath}: export default assignment`);
+          continue;
+        }
+        if (!ts.canHaveModifiers(stmt) || !hasModifier(stmt, ts.SyntaxKind.ExportKeyword)) {
+          continue;
+        }
+        if (ts.isFunctionDeclaration(stmt)) {
+          if (!hasModifier(stmt, ts.SyntaxKind.AsyncKeyword)) {
+            violations.push(
+              `${shortPath}: non-async function ${stmt.name?.text ?? "<default>"}`,
+            );
+          }
+          continue;
+        }
+        if (ts.isVariableStatement(stmt)) {
+          for (const decl of stmt.declarationList.declarations) {
+            const name = ts.isIdentifier(decl.name) ? decl.name.text : "<destructured>";
+            violations.push(`${shortPath}: exported variable ${name}`);
+          }
+          continue;
+        }
+        violations.push(`${shortPath}: unsupported export kind ${ts.SyntaxKind[stmt.kind]}`);
+      }
+    }
+
+    expect(violations).toEqual([]);
   });
 });

@@ -1,14 +1,20 @@
+import { redirect } from "next/navigation";
+
 import { CreateOrgForm } from "@/components/orgs/CreateOrgForm";
 import { requireUser } from "@/lib/auth/action-guard";
+import { isPlatformAdmin } from "@/lib/auth/platform-role";
 import { PageHeader } from "@/components/app/ui";
 import { CheckIcon } from "@/components/app/icons";
 
 /**
  * /orgs/new — authenticated only (createOrgAction re-verifies and scopes
  * everything server-side under withUserDb).
+ * S1/D10 one-user-one-org: members are redirected to /dashboard — org
+ * creation is platform-admin-only server-side (D10).
  */
 export default async function NewOrgPage() {
-  await requireUser();
+  const user = await requireUser();
+  if (!(await isPlatformAdmin(user.id))) redirect("/dashboard");
 
   return (
     <main className="mx-auto w-full max-w-[920px] px-4 py-6 sm:px-6 lg:py-8">

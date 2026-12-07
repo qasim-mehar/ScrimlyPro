@@ -62,7 +62,7 @@ Covered: member/owner visibility vs foreign-org attacker (org-scoped counts acro
 
 ## 6. Quotas (enforcement points, chosen OCR meter, limits)
 
-- Defaults: `max_sessions = 100`, `monthly_ocr_calls = 300` (org_quotas row; missing row → same defaults). Advisory-HARD: enforced on **write paths only**; no read path ever consults quotas. Both gates are cheap COUNTs **inside the caller's request transaction** — nothing slow goes near them.
+- Defaults: `max_sessions = 200` per calendar month, `monthly_ocr_calls = 300` (org_quotas row; missing row → app defaults). Advisory-HARD: enforced on **write paths only**; no read path ever consults quotas. Both gates are cheap COUNTs **inside the caller's request transaction** — nothing slow goes near them.
 - **Session create:** `assertSessionQuota(orgId)` in the same tx as membership verification + insert; over limit → `QUOTA_UPGRADE_COPY` ("Contact support to raise limits"), nothing written (proved: limit+1 test). Wizard renders it as the error banner; the org page shows a plan-limits banner.
 - **OCR meter — chose `usage_events` (route invocations), NOT match count.** Reason: a match's draft can be re-OCR'd (each re-upload re-invokes the paid Gemini API) while Rondo lobby exports inflate match counts without OCR calls; the API invocation is the thing being limited and metered. One row inserted per **successful** ingest (failed attempts never consume quota — proven by test). Monthly window: `created_at >= date_trunc('month', now())`.
 - **OCR route gate:** membership predicate → `assertOcrQuota` → ingest → `recordUsage`, all inside the withUserDb tx; over limit → **409 with the OCR envelope intact**: `{ok:false, error:{code:"QUOTA_EXCEEDED", message, quota:"monthly_ocr_calls"}}`.

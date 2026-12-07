@@ -29,10 +29,10 @@ export function MvpPreview({
   entries,
 }: MvpPreviewProps) {
   const variant = "mvp" as const;
+  const available = selectableAestheticIds(variant);
   const [aestheticId, setAestheticId] = useState<AestheticId>(() =>
     defaultAestheticId(variant),
   );
-  const available = selectableAestheticIds(variant);
   const effectiveId = available.includes(aestheticId)
     ? aestheticId
     : available[0]!;

@@ -1,10 +1,37 @@
 import Link from "next/link";
 
-import { getTenantList } from "@/lib/admin/queries";
+import { getTenantList, type TenantRow } from "@/lib/admin/queries";
 import { requireAdmin } from "@/lib/admin/require-admin";
+import { formatUtcDate } from "@/components/admin/utc-date";
 import { TenantActions } from "./tenant-actions";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * S2 read-only plan chip: derived from the stored subscription row —
+ * 'expired' is never stored, so "Expired" is computed from expires_at vs
+ * now here (the D4 single-source-of-truth law). No row means Free (no
+ * global free-access window). Never an action surface: all subscription
+ * mutations live on /admin/subscriptions.
+ */
+function planChip(sub: TenantRow["subscription"]): { label: string; className: string } {
+  if (!sub) {
+    return { label: "Free", className: "bg-[var(--hq-bg)] text-[var(--hq-ink-3)]" };
+  }
+  if (sub.storedStatus === "revoked") {
+    return {
+      label: "Revoked",
+      className: "bg-[var(--hq-danger-bg)] text-[var(--hq-danger-ink)]",
+    };
+  }
+  if (new Date(sub.expiresAt).getTime() <= Date.now()) {
+    return { label: "Expired", className: "bg-[var(--hq-amber-bg)] text-[var(--hq-amber-ink)]" };
+  }
+  return {
+    label: `Pro · ${formatUtcDate(sub.expiresAt)}`,
+    className: "bg-[var(--hq-lime)] text-[var(--hq-ink)]",
+  };
+}
 
 /**
  * Tenant console: searchable user list with usage counts and the disable /
@@ -75,6 +102,9 @@ export default async function AdminTenants({
                   Matches
                 </th>
                 <th scope="col" className="py-2.5 font-medium">
+                  Plan
+                </th>
+                <th scope="col" className="py-2.5 font-medium">
                   Status
                 </th>
                 <th scope="col" className="px-6 py-2.5 text-right font-medium">
@@ -83,7 +113,9 @@ export default async function AdminTenants({
               </tr>
             </thead>
             <tbody>
-              {tenants.map((t) => (
+              {tenants.map((t) => {
+                const chip = planChip(t.subscription);
+                return (
                 <tr key={t.id} className="hq-table-row">
                   <td className="max-w-[240px] px-6 py-4">
                     <span className="block truncate text-[14px] font-semibold text-[var(--hq-ink)]">
@@ -103,6 +135,9 @@ export default async function AdminTenants({
                     {t.matchCount}
                   </td>
                   <td className="py-4 pr-4">
+                    <span className={`hq-chip ${chip.className}`}>{chip.label}</span>
+                  </td>
+                  <td className="py-4 pr-4">
                     {t.disabled ? (
                       <span className="hq-chip bg-[var(--hq-danger-bg)] text-[var(--hq-danger-ink)]">
                         Disabled
@@ -117,7 +152,8 @@ export default async function AdminTenants({
                     <TenantActions userId={t.id} email={t.email} disabled={t.disabled} />
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
           </div>

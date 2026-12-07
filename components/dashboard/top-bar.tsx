@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 
-import { AccountMenu } from "@/components/app/AccountMenu";
+import { AccountMenu, type AccountPlan } from "@/components/app/AccountMenu";
 import { CommandPalette } from "@/components/dashboard/command-palette";
 import { Notifications } from "@/components/dashboard/notifications";
 import { PlusIcon } from "@/components/dashboard/icons";
@@ -18,12 +18,15 @@ export function TopBar({
   orgParam,
   notifications,
   email,
+  plan,
   drawer,
 }: {
   orgParam?: string;
   notifications: DashboardNotification[];
   /** Display-only account email; drives the avatar + sign-out menu. */
   email?: string | null;
+  /** S1/D11 server-computed viewer plan (neon ring + dropdown chip). */
+  plan?: AccountPlan | null;
   /** Mobile navigation (the drawer-wrapped sidebar); rendered <lg only. */
   drawer?: React.ReactNode;
 }) {
@@ -52,7 +55,7 @@ export function TopBar({
         >
           <PlusIcon width="18" height="18" />
         </Link>
-        <AccountMenu email={email ?? null} />
+        <AccountMenu email={email ?? null} plan={plan ?? null} />
       </div>
     </div>
   );

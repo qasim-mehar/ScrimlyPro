@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as schema from "@/lib/db/schema";
 import { POST } from "@/app/api/ocr/route";
+import { GET as STATUS } from "@/app/api/ocr/status/route";
+import { resetOcrQueueForTests } from "@/lib/gemini/queue";
+import { resetOcrCacheForTests } from "@/lib/ocr/cache";
 
 import { testDb } from "../helpers/pg";
 import { ensureOrg } from "../helpers/orgs";
@@ -72,12 +75,42 @@ async function seedSessions() {
       createdAt: new Date().toISOString(),
     },
   ]);
+
+  // S2: OCR requires an active subscription (the trial tier is gone). The
+  // owner holds a monthly plan; the attacker holds none — their attempts must
+  // still fail at the ownership/entitlement gates, not by accident.
+  const now = Date.now();
+  await db.insert(schema.subscriptions).values({
+    userId: OWNER,
+    plan: "monthly",
+    status: "active",
+    periodStartedAt: new Date(now - 86_400_000).toISOString(),
+    expiresAt: new Date(now + 30 * 86_400_000).toISOString(),
+    ocrQuota: 600,
+    grantedBy: OWNER,
+  });
 }
 
+// A real 1×1 PNG header: Phase C's fail-closed dimension parser rejects the
+// old 8-byte dummy, which never declared IHDR dimensions.
+const PNG_1X1 = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+
 function pngFile(): File {
-  return new File([new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])], "shot.png", {
-    type: "image/png",
-  });
+  return new File([PNG_1X1], "shot.png", { type: "image/png" });
+}
+
+/** Valid PNG IHDR declaring 4001×1000 — must be rejected before tx1. */
+function oversizedPng(): File {
+  const bytes = new Uint8Array(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  bytes.set([0, 0, 0, 13], 8);
+  bytes.set([0x49, 0x48, 0x44, 0x52], 12);
+  bytes.set([0, 0, 0x0f, 0xa1], 16); // width 4001
+  bytes.set([0, 0, 0x03, 0xe8], 20); // height 1000
+  return new File([bytes], "wide.png", { type: "image/png" });
 }
 
 function buildForm(opts: {
@@ -108,7 +141,26 @@ async function expectNoStore(res: Response) {
   expect(res.headers.get("cache-control")).toBe("no-store");
 }
 
+/** Phase B: POST is a 202 ticket; terminal results arrive via status. */
+async function settledJob(res: Response): Promise<Record<string, unknown>> {
+  expect(res.status).toBe(202);
+  const ticket = (await res.json()) as { jobId: string };
+  for (let i = 0; i < 300; i++) {
+    const status = await STATUS(
+      new Request(
+        `http://localhost:3000/api/ocr/status?jobId=${encodeURIComponent(ticket.jobId)}`,
+      ),
+    );
+    const body = (await status.json()) as Record<string, unknown>;
+    if (body.state === "done" || body.state === "failed") return body;
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("job never settled");
+}
+
 beforeEach(async () => {
+  resetOcrQueueForTests();
+  resetOcrCacheForTests();
   const { db, cleanup: c } = await testDb();
   state.cleanup = c;
   state.db = db;
@@ -180,6 +232,27 @@ describe("POST /api/ocr guard stack", () => {
     expect(await state.db!.select().from(schema.matches)).toHaveLength(0);
   });
 
+  it("oversized image header → 400 BAD_REQUEST before any DB/model work (C3)", async () => {
+    mockedGetAuthedUser.mockResolvedValue({ id: OWNER, email: null });
+    await seedSessions();
+    const form = new FormData();
+    form.set("sessionId", OWNED_SESSION);
+    form.set("matchNo", "1");
+    form.append("images", oversizedPng());
+
+    const res = await POST(post(form));
+    await expectNoStore(res);
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as {
+      ok: boolean;
+      error: { code: string; message: string };
+    };
+    expect(body.ok).toBe(false);
+    expect(body.error.code).toBe("BAD_REQUEST");
+    expect(body.error.message).toMatch(/4000|dimension/i);
+    expect(await state.db!.select().from(schema.matches)).toHaveLength(0);
+  });
+
   it("spoofed userId in the form is ignored — identity comes only from getAuthedUser", async () => {
     mockedGetAuthedUser.mockResolvedValue({ id: OWNER, email: null });
     await seedSessions();
@@ -187,28 +260,26 @@ describe("POST /api/ocr guard stack", () => {
     vi.stubEnv("SAMPLE_OCR", "");
 
     // Attacker's id smuggled in the form; the owned session is still accepted
-    // and the pipeline proceeds to the (key-less) Gemini branch.
+    // and the worker's key-less Gemini branch fails the job (never 401/404).
     const res = await POST(
       post(buildForm({ userId: ATTACKER, matchNo: "1" })),
     );
-    expect(res.status).toBe(500); // GEMINI_NO_KEY — NOT 401/404
     await expectNoStore(res);
-    const body = await res.json();
-    expect(body.ok).toBe(false);
-    expect(body.error.code).toBe("GEMINI_NO_KEY");
+    const body = await settledJob(res);
+    expect(body.state).toBe("failed");
+    expect((body.error as { code: string }).code).toBe("GEMINI_NO_KEY");
   });
 
-  it("owner + SAMPLE_OCR fixture mode → 200 and the draft match row is inserted under RLS", async () => {
+  it("owner + SAMPLE_OCR fixture mode → 202/done and the draft match row is inserted under RLS", async () => {
     mockedGetAuthedUser.mockResolvedValue({ id: OWNER, email: null });
     await seedSessions();
     vi.stubEnv("GEMINI_API_KEY", "");
     vi.stubEnv("SAMPLE_OCR", "1");
 
     const res = await POST(post(buildForm({ matchNo: "1" })));
-    expect(res.status).toBe(200);
     await expectNoStore(res);
-    const body = await res.json();
-    expect(body.ok).toBe(true);
+    const body = await settledJob(res);
+    expect(body.state).toBe("done");
     expect(body.model).toBe("sample");
 
     const rows = await state

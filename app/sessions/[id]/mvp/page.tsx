@@ -9,6 +9,7 @@ import {
   type MvpEditorEntry,
   type MvpPlayerOption,
 } from "@/components/mvp/MvpEditor";
+import { RebuildMvpButton } from "@/components/mvp/RebuildMvpButton";
 import { UnlockButton } from "@/components/mvp/UnlockButton";
 import { withUserDb } from "@/lib/db/user";
 import {
@@ -21,6 +22,7 @@ import {
 import { orgMemberPredicate } from "@/lib/orgs/orgs";
 import { MVP_SUBTITLE, toMvpDisplay } from "@/lib/graphics/mvp";
 import { aggregatePlayers, draftMvpTop5 } from "@/lib/mvp";
+import { isMvpStale } from "@/lib/mvp/staleness";
 import {
   ButtonLink,
   EmptyState,
@@ -75,12 +77,25 @@ export default async function MvpPage({
       .from(teams)
       .where(eq(teams.sessionId, sessionId));
 
-    const confirmedCount = (
-      await userDb
-        .select({ id: matches.id })
-        .from(matches)
-        .where(and(eq(matches.sessionId, sessionId), eq(matches.status, "confirmed")))
-    ).length;
+    const confirmedRows = await userDb
+      .select({ id: matches.id, confirmedAt: matches.confirmedAt })
+      .from(matches)
+      .where(and(eq(matches.sessionId, sessionId), eq(matches.status, "confirmed")));
+    const confirmedCount = confirmedRows.length;
+    // Latest confirmation among this session's confirmed matches — the
+    // staleness comparison point for a locked Top 5 (null when no
+    // confirmed match carries a timestamp).
+    let latestConfirmedAt: string | null = null;
+    for (const row of confirmedRows) {
+      const candidate = row.confirmedAt;
+      if (!candidate) continue;
+      if (
+        latestConfirmedAt === null ||
+        isMvpStale(latestConfirmedAt, candidate)
+      ) {
+        latestConfirmedAt = candidate;
+      }
+    }
 
     if (confirmedCount === 0) {
       return { kind: "no-results" as const, session, teamRows, confirmedCount };
@@ -91,6 +106,8 @@ export default async function MvpPage({
         teamId: matchResults.teamId,
         matchNo: matches.matchNo,
         players: matchResults.players,
+        // aggregatePlayers skips guest rows — guest kills never draft MVP.
+        isGuest: matchResults.isGuest,
       })
       .from(matchResults)
       .innerJoin(matches, eq(matchResults.matchId, matches.id))
@@ -113,6 +130,7 @@ export default async function MvpPage({
       session,
       teamRows,
       confirmedCount,
+      latestConfirmedAt,
       players,
       draft,
       saved,
@@ -147,9 +165,10 @@ export default async function MvpPage({
     );
   }
 
-  const { players, draft, saved } = data;
+  const { players, draft, saved, latestConfirmedAt } = data;
   if (saved && saved.locked) {
     const lockedEntries = toMvpDisplay(saved.entries, teamRows);
+    const stale = isMvpStale(saved.lockedAt, latestConfirmedAt);
 
     return (
       <main className="mx-auto w-full max-w-[1120px] px-4 py-6 sm:px-6 lg:py-8">
@@ -166,6 +185,27 @@ export default async function MvpPage({
           }
           actions={<UnlockButton sessionId={sessionId} />}
         />
+
+        {stale ? (
+          <section
+            role="alert"
+            aria-label="Locked Top 5 may be stale"
+            className="mt-6 rounded-dash border border-dash-amber/40 bg-dash-amber-bg/60 p-4 sm:p-5"
+          >
+            <p className="text-sm font-semibold text-dash-amber-ink">
+              Match results changed after this Top 5 was locked. It may
+              not include the latest results.
+            </p>
+            <p className="mt-1 text-[13px] leading-5 text-dash-amber-ink/90">
+              Unlock to edit keeps the locked names and kills. Rebuild
+              from current results discards manual edits and opens the
+              editor from the current results instead.
+            </p>
+            <div className="mt-3">
+              <RebuildMvpButton sessionId={sessionId} />
+            </div>
+          </section>
+        ) : null}
 
         <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
           <section className="rounded-dash-lg bg-dash-surface p-4 sm:p-6">

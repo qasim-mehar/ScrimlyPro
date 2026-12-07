@@ -198,6 +198,15 @@ export function ChevronRightIcon(props: IconProps) {
   );
 }
 
+export function DiamondIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M7 4h10l3 5-8 11L4 9l3-5Z" />
+      <path d="M4 9h16M12 20 8.5 9l2.5-5M12 20l3.5-11L13 4" />
+    </Icon>
+  );
+}
+
 export function PanelIcon(props: IconProps) {
   return (
     <Icon {...props}>

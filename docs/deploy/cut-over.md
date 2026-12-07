@@ -71,10 +71,11 @@ Observable: `grep -r "SUPABASE_SERVICE_ROLE_KEY\|SUPABASE_DB_URL" app components
     (`supabase db push` after `supabase link`, or run each file of
     `db/migrations/*.sql` in numeric order in the SQL editor).
     The GoTrue-dependent conditional blocks in `0002` no-op on hosted
-    (`auth` schema and `authenticated` role already exist there). On the
-    integrated tree the exact chain is **0000–0003 (M1), 0010–0014 (Lane B
-    orgs + the 0014 quota/role hardening), 0020 (Lane C admin tables)** —
-    ten files; `db/migrations/meta/_journal.json` is the source of truth.
+    (`auth` schema and `authenticated` role already exist there). The chain
+    covers **0000–0003 (M1), 0010–0014 (Lane B orgs + 0014 hardening),
+    0020–0021 (admin + team slots), and 0040–0043 (subscriptions, monthly
+    session cap, 200-session org trigger at idx 13, S2 plans/contact at
+    idx 14)**; `db/migrations/meta/_journal.json` is the source of truth.
 3.2 **[AUTO]** Assert the trigger exists:
 
     psql "<direct-dsn>" -tAc "select tgname from pg_trigger where tgname='on_auth_user_created';"

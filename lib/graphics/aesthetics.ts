@@ -1,5 +1,5 @@
 import type { AestheticId, AnnouncementBarLayout, TemplateConfig } from "./types";
-import { BRUSH_FONTS, FONTS, FONTS_EDITORIAL, FONTS_FULL } from "./fonts";
+import { BRUSH_FONTS, FONTS, FONTS_EDITORIAL, FONTS_FULL, TALL_FONTS } from "./fonts";
 
 /** Geometry shared by the three gradient aesthetics — identical until real
  * PNG templates (P4) need per-template geometry. */
@@ -223,9 +223,9 @@ const PMPL_LIGHT: TemplateConfig = {
   id: "pmpl-light",
   name: "PMPL Light",
   backgrounds: {
-    standings: { type: "image", src: "/templates/pmpl-light/overall.png" },
+    standings: { type: "image", src: "/templates/pmpl-light/overall.webp" },
     mvp: PMPL_LIGHT_FALLBACK_BG,
-    announcement: { type: "image", src: "/templates/pmpl-light/announcement.png" },
+    announcement: { type: "image", src: "/templates/pmpl-light/announcement.webp" },
   },
   labelsBakedIn: true,
   subtitleMode: "matchNumber",
@@ -355,7 +355,7 @@ const NEON_GREEN: TemplateConfig = {
   id: "neon-green",
   name: "Neon Green",
   backgrounds: {
-    standings: { type: "image", src: "/templates/neon-green/overall.png" },
+    standings: { type: "image", src: "/templates/neon-green/overall.webp" },
     mvp: NEON_GREEN_STANDINGS_FALLBACK_BG,
     announcement: NEON_GREEN_STANDINGS_FALLBACK_BG,
   },
@@ -468,13 +468,14 @@ const CHALLENGERS_RED: TemplateConfig = {
   id: "challengers-red",
   name: "Challengers Red",
   backgrounds: {
-    standings: { type: "image", src: "/templates/challengers-red/overall.png" },
-    mvp: { type: "image", src: "/templates/challengers-red/mvp.png" },
+    standings: { type: "image", src: "/templates/challengers-red/overall.webp" },
+    mvp: { type: "image", src: "/templates/challengers-red/mvp.webp" },
     announcement: CHALLENGERS_RED_FALLBACK_BG,
   },
   labelsBakedIn: true,
   subtitleMode: "matchNumber",
   uniformMvpRows: true,
+  mvpShowTeam: false,
   header: {
     title: { x: 140, y: 18, w: 800, align: "center" },
     subtitle: { x: 190, y: 188, w: 700, align: "center" },
@@ -485,11 +486,11 @@ const CHALLENGERS_RED: TemplateConfig = {
   },
   variantHeaders: {
     standings: {
-      // Baked "MATCH #" ink ends x964.3; the cyan chip ends x1012.3. Digits
-      // fill that whole 48px slot instead of floating small inside it.
-      subtitle: { x: 964, y: 224, w: 48, align: "center" },
+      // Baked "MATCH #" ink ends x964.3; the cyan chip ends x1012.3. Tall
+      // condensed display digits sit slightly smaller and uplifted in the slot.
+      subtitle: { x: 964, y: 201, w: 48, align: "center" },
       subtitleColor: "#061014",
-      subtitleFont: `800 48px ${FONTS}`,
+      subtitleFont: `400 72px ${TALL_FONTS}`,
     },
   },
   variantHideScrimName: {
@@ -553,9 +554,9 @@ const CHALLENGERS_RED: TemplateConfig = {
     rowHeight: 140,
     rankX: 110,
     playerX: 280,
-    playerW: 200,
-    teamX: 490,
-    teamW: 210,
+    playerW: 580,
+    teamX: 880, // never rendered (mvpShowTeam: false)
+    teamW: 0,
     killsX: 900, // centers the 90-wide box under the baked KILLS ink (944.7)
     killsW: 90,
     rankFont: `700 64px ${FONTS}`,
@@ -615,7 +616,7 @@ const EWC_YELLOW: TemplateConfig = {
   id: "ewc-yellow",
   name: "EWC Yellow",
   backgrounds: {
-    standings: { type: "image", src: "/templates/ewc-yellow/overall.png" },
+    standings: { type: "image", src: "/templates/ewc-yellow/overall.webp" },
     mvp: EWC_YELLOW_FALLBACK_BG,
     announcement: EWC_YELLOW_FALLBACK_BG,
   },
@@ -640,8 +641,8 @@ const EWC_YELLOW: TemplateConfig = {
       subtitle: { x: 1028, y: 228, w: 50, align: "left" },
       organizer: { x: 140, y: 130, w: 800, align: "center" },
       titleFont: `700 28px ${FONTS}`,
-      subtitleFont: `800 38px ${FONTS}`,
-      subtitleColor: "#2B0F00", // deep espresso inside the orange ribbon
+      subtitleFont: `400 38px ${TALL_FONTS}`,
+      subtitleColor: "#FFFFFF", // crisp white inside the orange ribbon
       organizerFont: `500 22px ${FONTS}`,
     },
   },
@@ -754,9 +755,9 @@ const ONYX_GREEN: TemplateConfig = {
   id: "onyx-green",
   name: "Onyx Green",
   backgrounds: {
-    standings: { type: "image", src: "/templates/onyx-green/overall.png" },
+    standings: { type: "image", src: "/templates/onyx-green/overall.webp" },
     mvp: ONYX_GREEN_FALLBACK_BG,
-    announcement: { type: "image", src: "/templates/onyx-green/announcement.png" },
+    announcement: { type: "image", src: "/templates/onyx-green/announcement.webp" },
   },
   labelsBakedIn: true,
   subtitleMode: "matchNumber",
@@ -925,7 +926,7 @@ const PMGC_CRIMSON: TemplateConfig = {
   id: "pmgc-crimson",
   name: "PMGC Crimson",
   backgrounds: {
-    standings: { type: "image", src: "/templates/pmgc-crimson/overall.png" },
+    standings: { type: "image", src: "/templates/pmgc-crimson/overall.webp" },
     mvp: PMGC_CRIMSON_FALLBACK_BG,
     announcement: PMGC_CRIMSON_FALLBACK_BG,
   },
@@ -944,8 +945,8 @@ const PMGC_CRIMSON: TemplateConfig = {
     standings: {
       // Re-measured: baked "#" ink ends x1005; digits sit inside the gold slot
       // from x1012 (7px gap) to x1056, clear of the parallelogram's right edge.
-      subtitle: { x: 1012, y: 250, w: 44, align: "center" },
-      subtitleFont: `800 44px ${FONTS}`,
+      subtitle: { x: 1007, y: 254, w: 44, align: "center" },
+      subtitleFont: `400 44px ${TALL_FONTS}`,
       subtitleColor: "#140A00",
       // The generic organizer slot (y236) would land on the baked title; park
       // it in the clear dark band above "OVERALL RANKINGS" if ever supplied.
@@ -1067,7 +1068,7 @@ const PMWI_VIOLET: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmwi-violet/overall.png",
+      src: "/templates/pmwi-violet/overall.webp",
       // Uniform ×1080/1882 width fit, anchored at the top so the baked PUBG
       // MOBILE logo is fully visible; the art's bottom y1620..1919 is cropped.
       fit: { width: 1080, height: 1918.979809, left: 0, top: 0 },
@@ -1093,7 +1094,7 @@ const PMWI_VIOLET: TemplateConfig = {
       // (11px gap) in the open dark slot above the cyan header band, shifted
       // 130.25px down now that the art is anchored to its top edge.
       subtitle: { x: 534, y: 382, w: 64, align: "left" },
-      subtitleFont: `800 56px ${FONTS}`,
+      subtitleFont: `400 56px ${TALL_FONTS}`,
       subtitleColor: "#FFFFFF", // white digits on the measured dark violet slot
       // Park the optional organizer in the dark band below "MATCH #" (ends
       // canvas y421.2) and above the cyan header (starts y451.4) — zero text
@@ -1226,7 +1227,7 @@ const PMGC_AQUA: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmgc-aqua/overall.png",
+      src: "/templates/pmgc-aqua/overall.webp",
       // Uniform ×1080/968 cover crop: art ratio 0.5957 is taller than 2:3,
       // so the centred crop removes art y0–86.5 and y1538.5–1625. No stretch.
       fit: { width: 1080, height: 1813.01652892562, left: 0, top: -96.50826446281 },
@@ -1361,8 +1362,8 @@ const GRUNGE_RED: TemplateConfig = {
     standings: GRUNGE_RED_FALLBACK_BG,
     mvp: {
       type: "image",
-      src: "/templates/grunge-red/mvp.png",
-      fit: { width: 1207.599624, height: 1508.961384, left: -11, top: -17 },
+      src: "/templates/grunge-red/mvp.webp",
+      fit: { width: 1296.462197, height: 1620, left: -108.231098, top: 0 },
     },
     announcement: GRUNGE_RED_FALLBACK_BG,
   },
@@ -1384,24 +1385,24 @@ const GRUNGE_RED: TemplateConfig = {
     organizerFont: `500 24px ${FONTS}`,
   },
   mvp: {
-    rowY0: 226,
-    rowPitch: 232,
-    rowHeight: 204,
-    rankX: 370,
-    playerX: 482,
-    playerW: 340,
-    teamX: 482, // never rendered (mvpShowTeam: false)
-    teamW: 340,
-    killsX: 496,
+    rowY0: 259,
+    rowPitch: 250,
+    rowHeight: 216,
+    rankX: 336,
+    playerX: 446,
+    playerW: 410,
+    teamX: 446, // never rendered (mvpShowTeam: false)
+    teamW: 410,
+    killsX: 458,
     killsW: 290,
     rankFont: `700 64px ${FONTS}`,
     playerFont: `800 56px ${FONTS_FULL}`,
     statFont: `400 56px ${BRUSH_FONTS}`,
     subtitleBakedIn: true,
     brush: {
-      rowHeight: 204,
+      rowHeight: 216,
       badge: {
-        x: 370,
+        x: 336,
         w: 110,
         fontFamily: FONTS,
         // "#N FRAGGER" is a single-line callout inside the 110px frame.
@@ -1413,11 +1414,8 @@ const GRUNGE_RED: TemplateConfig = {
         rule: "rgba(255,255,255,0.78)",
       },
       name: {
-        x: 482,
-        // Widened from 340 → 400 (still inside the painted bar, which ends
-        // x≈911) and capped at 56px: the old 68px/340px pair ellipsized
-        // "4NM | BROKEN_X" and "TRB HANAN OP".
-        w: 400,
+        x: 446,
+        w: 410,
         maxFontSize: 56,
         minFontSize: 24,
         fontFamily: FONTS_FULL,
@@ -1425,7 +1423,7 @@ const GRUNGE_RED: TemplateConfig = {
         color: "#FFFFFF",
       },
       kills: {
-        x: 496,
+        x: 458,
         w: 290,
         fontFamily: BRUSH_FONTS,
         fontSize: 56,
@@ -1433,7 +1431,7 @@ const GRUNGE_RED: TemplateConfig = {
         color: "#E51920",
       },
       watermark: {
-        x: 650,
+        x: 616,
         w: 180,
         fontFamily: FONTS,
         fontSize: 152,
@@ -1487,7 +1485,7 @@ const ESPORTS_CLASH: TemplateConfig = {
     standings: ESPORTS_CLASH_FALLBACK_BG,
     mvp: {
       type: "image",
-      src: "/templates/esports-clash/mvp.png",
+      src: "/templates/esports-clash/mvp.webp",
       fit: { width: 911.73445, height: 1620, left: 84.132775, top: 0 },
     },
     announcement: ESPORTS_CLASH_FALLBACK_BG,
@@ -1623,7 +1621,7 @@ const RUNDOWN_ORANGE: TemplateConfig = {
   backgrounds: {
     standings: RUNDOWN_ORANGE_FALLBACK_BG,
     mvp: RUNDOWN_ORANGE_FALLBACK_BG,
-    announcement: { type: "image", src: "/templates/rundown-orange/announcement.png" },
+    announcement: { type: "image", src: "/templates/rundown-orange/announcement.webp" },
   },
   header: {
     title: { x: 0, y: 0, w: 0 },
@@ -1734,7 +1732,7 @@ const ROYAL_BLUE: TemplateConfig = {
   backgrounds: {
     standings: ROYAL_BLUE_FALLBACK_BG,
     mvp: ROYAL_BLUE_FALLBACK_BG,
-    announcement: { type: "image", src: "/templates/royal-blue/announcement.png" },
+    announcement: { type: "image", src: "/templates/royal-blue/announcement.webp" },
   },
   header: {
     title: { x: -9999, y: -9999, w: 0 },
@@ -1849,7 +1847,7 @@ const VARSITY_YELLOW: TemplateConfig = {
   backgrounds: {
     standings: VARSITY_YELLOW_FALLBACK_BG,
     mvp: VARSITY_YELLOW_FALLBACK_BG,
-    announcement: { type: "image", src: "/templates/varsity-yellow/announcement.png" },
+    announcement: { type: "image", src: "/templates/varsity-yellow/announcement.webp" },
   },
   header: {
     title: { x: -9999, y: -9999, w: 0 },
@@ -1965,7 +1963,7 @@ const COURT_ORANGE: TemplateConfig = {
     standings: COURT_ORANGE_FALLBACK_BG,
     mvp: {
       type: "image",
-      src: "/templates/court-orange/mvp.png",
+      src: "/templates/court-orange/mvp.webp",
       fit: { width: 911.73445, height: 1620, left: 84.132775, top: 0 },
     },
     announcement: COURT_ORANGE_FALLBACK_BG,
@@ -2100,7 +2098,7 @@ const DUSK_AMBER: TemplateConfig = {
     standings: DUSK_AMBER_FALLBACK_BG,
     mvp: {
       type: "image",
-      src: "/templates/dusk-amber/mvp.png",
+      src: "/templates/dusk-amber/mvp.webp",
       fit: { width: 911.7344497607655, height: 1620, left: 84.13277511961724, top: 0 },
     },
     announcement: DUSK_AMBER_FALLBACK_BG,
@@ -2224,7 +2222,7 @@ const CARDINAL_GOLD: TemplateConfig = {
     standings: CARDINAL_GOLD_FALLBACK_BG,
     mvp: {
       type: "image",
-      src: "/templates/cardinal-gold/mvp.png",
+      src: "/templates/cardinal-gold/mvp.webp",
       fit: { width: 911.73445, height: 1620, left: 84.132775, top: 0 },
     },
     // announcement.png is a TRUE 1664×2496 art — exactly the 2:3 canvas
@@ -2232,7 +2230,7 @@ const CARDINAL_GOLD: TemplateConfig = {
     // (×0.6490385, zero crop), so every coordinate below is already measured
     // in canvas space. The baked PUBG MOBILE / "TEAM PARTICIPATION" hero owns
     // y0..~405 and the KRAFTON footer y~1500+, leaving the 24-team grid clear.
-    announcement: { type: "image", src: "/templates/cardinal-gold/announcement.png" },
+    announcement: { type: "image", src: "/templates/cardinal-gold/announcement.webp" },
   },
   canvasBackground: "#141210",
   uniformMvpRows: true,
@@ -2280,13 +2278,13 @@ const CARDINAL_GOLD: TemplateConfig = {
     rowY0: 261.8451,
     rowPitch: 171.7979,
     rowHeight: 152.7954,
-    rankX: 748,
-    playerX: 748,
-    playerW: 220,
-    teamX: 748, // never rendered (mvpShowTeam: false)
+    rankX: 742,
+    playerX: 742,
+    playerW: 210,
+    teamX: 742, // never rendered (mvpShowTeam: false)
     teamW: 0,
-    killsX: 748,
-    killsW: 220,
+    killsX: 742,
+    killsW: 210,
     rankFont: `800 21px ${FONTS_FULL}`,
     playerFont: `800 30px ${FONTS_FULL}`,
     statFont: `800 21px ${FONTS_FULL}`,
@@ -2297,8 +2295,8 @@ const CARDINAL_GOLD: TemplateConfig = {
       rowHeight: 152.7954,
       barTops: [261.8451, 438.1848, 609.4378, 780.933, 949.0371],
       barBottoms: [419.049, 591.2709, 762.7661, 930.3858, 1099.9432],
-      textLeft: 748,
-      textWidth: 220,
+      textLeft: 742,
+      textWidth: 210,
       kills: {
         fontFamily: FONTS_FULL,
         fontSize: 21,
@@ -2421,7 +2419,7 @@ const APEX_BLAZE: TemplateConfig = {
     standings: APEX_BLAZE_FALLBACK_BG,
     mvp: {
       type: "image",
-      src: "/templates/apex-blaze/mvp.jpeg",
+      src: "/templates/apex-blaze/mvp.webp",
       fit: { width: 914.823529, height: 1620, left: 82.588235, top: 0 },
     },
     announcement: APEX_BLAZE_FALLBACK_BG,
@@ -2548,7 +2546,7 @@ const URBAN_SLATE: TemplateConfig = {
     standings: URBAN_SLATE_FALLBACK_BG,
     mvp: {
       type: "image",
-      src: "/templates/urban-slate/mvp.png",
+      src: "/templates/urban-slate/mvp.webp",
       fit: { width: 903.461538, height: 1620, left: 88.269231, top: 0 },
     },
     announcement: URBAN_SLATE_FALLBACK_BG,
@@ -2702,7 +2700,7 @@ const VARSITY_PURPLE: TemplateConfig = {
   backgrounds: {
     standings: VARSITY_PURPLE_FALLBACK_BG,
     mvp: VARSITY_PURPLE_FALLBACK_BG,
-    announcement: { type: "image", src: "/templates/varsity-purple/announcement.png" },
+    announcement: { type: "image", src: "/templates/varsity-purple/announcement.webp" },
   },
   uniformMvpRows: true,
   header: {
@@ -2879,7 +2877,7 @@ const VARSITY_ORANGE: TemplateConfig = {
   backgrounds: {
     standings: VARSITY_ORANGE_FALLBACK_BG,
     mvp: VARSITY_ORANGE_FALLBACK_BG,
-    announcement: { type: "image", src: "/templates/varsity-orange/announcement.png" },
+    announcement: { type: "image", src: "/templates/varsity-orange/announcement.webp" },
   },
   uniformMvpRows: true,
   header: {
@@ -2996,7 +2994,7 @@ const PMSL_COBALT: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmsl-cobalt/overall.png",
+      src: "/templates/pmsl-cobalt/overall.webp",
       // Uniform width fit; centred 0.32px letterbox. No distortion.
       fit: { width: 1080, height: 1619.3594306049824, left: 0, top: 0.3202846975088968 },
     },
@@ -3141,7 +3139,7 @@ const PMGC_SAPPHIRE: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmgc-sapphire/overall.png",
+      src: "/templates/pmgc-sapphire/overall.webp",
       fit: { width: 1080, height: 1919.53125, left: 0, top: -149.765625 },
     },
     mvp: PMGC_SAPPHIRE_FALLBACK_BG,
@@ -3188,7 +3186,7 @@ const PMGC_SAPPHIRE: TemplateConfig = {
         ],
         stripX: 38,
         stripW: 486,
-        rowsPerColumn: 8,
+        rowsPerColumn: 14,
         fixedRowPitch: true,
       },
       {
@@ -3203,7 +3201,7 @@ const PMGC_SAPPHIRE: TemplateConfig = {
         ],
         stripX: 546,
         stripW: 486,
-        rowsPerColumn: 8,
+        rowsPerColumn: 14,
         fixedRowPitch: true,
       },
     ],
@@ -3211,8 +3209,8 @@ const PMGC_SAPPHIRE: TemplateConfig = {
     rowY0: 253, // bar 1 top canvas 250; 66px box centre 286 ≈ painted centre 284.5
     rowPitch: 78, // least-squares fit of the 14 painted bar centres (~78.1)
     rowHeight: 66,
-    maxRowsLeft: 8,
-    rowsPerColumn: 8,
+    maxRowsLeft: 14,
+    rowsPerColumn: 14,
     fixedRowPitch: true,
     ranksBakedIn: false, // table-wide default; art leaves the rank boxes empty
     statBoxW: 52,
@@ -3288,7 +3286,7 @@ const EWC_TEAL: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/ewc-teal/overall.png",
+      src: "/templates/ewc-teal/overall.webp",
       // Uniform ×1620/1532 height fit; centred object-fit: cover crop (3px
       // per side). No distortion, so every measured slot stays pixel-exact.
       fit: {
@@ -3454,7 +3452,7 @@ const PMGC_LEAGUE_BLUE: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmgc-league-blue/overall.png",
+      src: "/templates/pmgc-league-blue/overall.webp",
       // Native 2:3 art: exact full-canvas fit, no letterbox, no distortion.
       fit: { width: 1080, height: 1620, left: 0, top: 0 },
     },
@@ -3617,7 +3615,7 @@ const PMGO_BRAZIL_GREEN: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmgo-brazil-green/overall.png",
+      src: "/templates/pmgo-brazil-green/overall.webp",
       // Uniform ×1080/1024 width fit: exact 2:3 art, so the image lands at
       // 1080×1620 with no crop. The black edge ink fills behind it.
       fit: { width: 1080, height: 1620, left: 0, top: 0 },
@@ -3638,7 +3636,7 @@ const PMGO_BRAZIL_GREEN: TemplateConfig = {
     subtitle: { x: 640.2, y: 284.7, w: 43, align: "center" },
     organizer: { x: -9999, y: -9999, w: 0 },
     titleFont: `500 1px ${FONTS}`,
-    subtitleFont: `900 36px ${FONTS}`,
+    subtitleFont: `400 36px ${TALL_FONTS}`,
     subtitleColor: "#000000",
     subtitleTextTransform: "uppercase",
     organizerFont: `500 1px ${FONTS}`,
@@ -3763,7 +3761,7 @@ const PMGO_TEAL: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmgo-teal/overall.png",
+      src: "/templates/pmgo-teal/overall.webp",
       // Uniform width fit; centred 5.09px letterbox. No distortion.
       fit: {
         width: 1080,
@@ -3795,7 +3793,7 @@ const PMGO_TEAL: TemplateConfig = {
       title: { x: -9999, y: -9999, w: 0 },
       // Baked "#" ink ends canvas x624.7; digits start 9.3px right of it and
       // sit on the measured cyan-ink band (y283–323), below the baked title.
-      subtitle: { x: 634, y: 278, w: 68, align: "left" },
+      subtitle: { x: 634, y: 272, w: 68, align: "left" },
       organizer: { x: -9999, y: -9999, w: 0 },
       titleFont: `500 1px ${FONTS}`,
       subtitleFont: `800 56px ${FONTS}`,
@@ -3920,7 +3918,7 @@ const PMHI_CRIMSON: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmhi-crimson/standings.png",
+      src: "/templates/pmhi-crimson/standings.webp",
       fit: {
         width: 1080,
         height: 1609.811320754717,
@@ -3968,8 +3966,8 @@ const PMHI_CRIMSON: TemplateConfig = {
     columns: [
       {
         rankX: 43.3, // baked white rank ink x69–104 art; no code numeral
-        teamX: 136, // first clear pixel of the TEAM cell (art x205)
-        teamW: 130, // ends at 266, 2px before the WWCD box
+        teamX: 84, // ~13px clear of baked #12 ink (ends 70.7px)
+        teamW: 178, // ends at 262, ~6px before the WWCD box at 268.29
         statColumns: [
           { key: "wwcd", x: 268.29 },
           { key: "pp", x: 345.34 },
@@ -3984,8 +3982,8 @@ const PMHI_CRIMSON: TemplateConfig = {
       },
       {
         rankX: 565.47, // baked rank ink art x895–931
-        teamX: 665, // TEAM cell starts art x1036 (NOT +529 uniform)
-        teamW: 130,
+        teamX: 616, // ~12px clear of baked #24 ink (ends 603.7px)
+        teamW: 175, // ends at 791, ~6px before the WWCD box at 797.14
         statColumns: [
           { key: "wwcd", x: 797.14 },
           { key: "pp", x: 874.51 },
@@ -4000,7 +3998,7 @@ const PMHI_CRIMSON: TemplateConfig = {
       },
     ],
     headerLabelsY: 429.2, // cyan baked label band top (art y666)
-    rowY0: 480.72, // text box top art y747; row-1 centre = 519.7
+    rowY0: 484.72, // shifted +4px down so row text sits centered on baked bars
     rowPitch: 79.73, // least-squares fit of the 12 baked bar centres (125.2 art)
     rowHeight: 78, // painted interior height, always ≤ rowPitch
     maxRowsLeft: 12,
@@ -4012,7 +4010,7 @@ const PMHI_CRIMSON: TemplateConfig = {
     logoNameGap: 36,
     uniformRowInk: true, // rank-1 badge is baked; no synthetic highlight
     uniformStatInk: true,
-    nameFont: `800 22px ${FONTS}`,
+    nameFont: `800 20px ${FONTS}`,
     statFont: `800 26px ${FONTS}`,
     labelFont: `700 20px ${FONTS}`,
   },
@@ -4087,7 +4085,7 @@ const PMNC_PAKISTAN_LIME: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmnc-pakistan-lime/overall.png",
+      src: "/templates/pmnc-pakistan-lime/overall.webp",
       // Uniform ×1620/2528 height fit; centred cover crop (3.42px/side), no
       // distortion, so every measured slot lands exactly on the config coords.
       fit: {
@@ -4120,10 +4118,10 @@ const PMNC_PAKISTAN_LIME: TemplateConfig = {
       // park the optional organizer, and paint ONLY the confirmed-match digits
       // in the measured white slot after the "#" (ink ends canvas x795).
       title: { x: -9999, y: -9999, w: 0 },
-      subtitle: { x: 802, y: 72, w: 44, align: "left" },
+      subtitle: { x: 802, y: 78, w: 60, align: "left" },
       organizer: { x: -9999, y: -9999, w: 0 },
       titleFont: `500 1px ${FONTS}`,
-      subtitleFont: `italic 800 36px ${FONTS}`,
+      subtitleFont: `italic 400 76px ${TALL_FONTS}`,
       subtitleLetterSpacing: "-0.04em",
       subtitleColor: "#5C8A00",
       subtitleTextTransform: "uppercase",
@@ -4148,6 +4146,7 @@ const PMNC_PAKISTAN_LIME: TemplateConfig = {
         stripX: 106,
         stripW: 420,
         ranksBakedIn: true,
+        rowsPerColumn: 12,
         fixedRowPitch: true,
       },
       {
@@ -4163,6 +4162,7 @@ const PMNC_PAKISTAN_LIME: TemplateConfig = {
         stripX: 634,
         stripW: 420,
         ranksBakedIn: true,
+        rowsPerColumn: 12,
         fixedRowPitch: true,
       },
     ],
@@ -4171,9 +4171,7 @@ const PMNC_PAKISTAN_LIME: TemplateConfig = {
     rowPitch: 110.2797756041427, // baked rank ink centres 320.41 … 1533.49 / 11
     rowHeight: 96, // ≤ pitch; painted bar interior 96–100px
     maxRowsLeft: 12,
-    // `rowsPerColumn` is deliberately NOT set: the engine's default splitRows()
-    // yields 24 → [12,12] but 16 → [8,8] — exactly the reference image's 8+8
-    // layout with the remaining baked rows left blank.
+    rowsPerColumn: 12,
     fixedRowPitch: true,
     ranksBakedIn: true,
     statBoxW: 46,
@@ -4250,7 +4248,7 @@ const PMPL_SEA_PURPLE: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmpl-sea-purple/standings.png",
+      src: "/templates/pmpl-sea-purple/standings.webp",
     },
     mvp: PMPL_SEA_PURPLE_FALLBACK_BG,
     announcement: PMPL_SEA_PURPLE_FALLBACK_BG,
@@ -4270,7 +4268,7 @@ const PMPL_SEA_PURPLE: TemplateConfig = {
     standings: {
       title: { x: -9999, y: -9999, w: 0 },
       // Digits only: the art already prints the brush "MATCH #" words.
-      subtitle: { x: 992, y: 156, w: 88, align: "left" },
+      subtitle: { x: 992, y: 150, w: 88, align: "left" },
       organizer: { x: -9999, y: -9999, w: 0 },
       titleFont: `500 1px ${FONTS}`,
       subtitleFont: `900 76px ${BRUSH_FONTS}`,
@@ -4403,7 +4401,7 @@ const PMRC_LIME: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmrc-lime/overall.png",
+      src: "/templates/pmrc-lime/overall.webp",
       // The 1024×1536 source is uniformly upscaled to the exact canvas —
       // zero crop, zero distortion (art px × 1080/1024 = every coordinate).
       fit: { width: 1080, height: 1620, left: 0, top: 0 },
@@ -4566,7 +4564,7 @@ const PMSL_CSA_AMBER: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmsl-csa-amber/standings.png",
+      src: "/templates/pmsl-csa-amber/standings.webp",
       // Uniform ×1620/2528 height fit; 3.42px cover crop per side, no
       // distortion and no vertical letterbox (every painted slot stays exact).
       fit: {
@@ -4733,7 +4731,7 @@ const PMWC_BLUE: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmwc-blue/overall.png",
+      src: "/templates/pmwc-blue/overall.webp",
       // Uniform width fit; centred 4.9951px letterbox filled by canvasBackground.
       fit: { width: 1080, height: 1610.0097370983447, left: 0, top: 4.995131450827671 },
     },
@@ -4767,7 +4765,7 @@ const PMWC_BLUE: TemplateConfig = {
       // title's #E6FBFF ink, baseline-aligned to the baked MATCH # bbox.
       title: { x: -9999, y: -9999, w: 0 },
       titleFont: `800 120px ${FONTS}`,
-      subtitle: { x: 958, y: 298, w: 100, align: "left" },
+      subtitle: { x: 958, y: 292, w: 100, align: "left" },
       subtitleFont: `800 66px ${FONTS}`,
       subtitleColor: "#E6FBFF",
       subtitleTextTransform: "uppercase",
@@ -4891,7 +4889,7 @@ const PMWC_ORANGE: TemplateConfig = {
   backgrounds: {
     standings: {
       type: "image",
-      src: "/templates/pmwc-orange/standings.png",
+      src: "/templates/pmwc-orange/standings.webp",
       fit: {
         width: 1080,
         height: 1610.0097370983447,

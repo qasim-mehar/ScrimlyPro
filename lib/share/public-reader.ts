@@ -55,7 +55,7 @@ export async function getSharedStandings(
 
   const resultRows: ResultRow[] = (
     await sql`
-      select r.team_id, r.placement, r.kills, r.placement_points
+      select r.team_id, r.placement, r.kills, r.placement_points, r.is_guest
       from public.match_results r
       join public.matches m on m.id = r.match_id
       where m.session_id = ${link.id} and m.status = 'confirmed'`
@@ -64,6 +64,8 @@ export async function getSharedStandings(
     placement: r.placement,
     kills: r.kills,
     placementPoints: r.placement_points,
+    // Public standings must exclude guest results like every other surface.
+    isGuest: r.is_guest === true,
   }));
 
   const confirmedCount = Number(

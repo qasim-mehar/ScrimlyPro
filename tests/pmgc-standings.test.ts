@@ -51,9 +51,9 @@ describe("pmgc-crimson standings config (measured 24-slot art)", () => {
   it("points standings at overall.png, which exists on disk", () => {
     expect(CONFIG.backgrounds.standings).toEqual({
       type: "image",
-      src: "/templates/pmgc-crimson/overall.png",
+      src: "/templates/pmgc-crimson/overall.webp",
     });
-    expect(() => readFileSync("public/templates/pmgc-crimson/overall.png")).not.toThrow();
+    expect(() => readFileSync("design-sources/templates/pmgc-crimson/overall.png")).not.toThrow();
     // MVP + announcement have no art: clean gradient fallbacks, never broken paths.
     for (const variant of ["mvp", "announcement"] as const) {
       expect(CONFIG.backgrounds[variant].type).toBe("gradient");
@@ -61,7 +61,7 @@ describe("pmgc-crimson standings config (measured 24-slot art)", () => {
   });
 
   it("ships the 4096×6144 JPEG payload the measurements were taken from", () => {
-    const bytes = readFileSync("public/templates/pmgc-crimson/overall.png");
+    const bytes = readFileSync("design-sources/templates/pmgc-crimson/overall.png");
     expect(bytes[0]).toBe(0xff);
     expect(bytes[1]).toBe(0xd8);
     let pos = 2;
@@ -189,8 +189,8 @@ describe("pmgc-crimson standings config (measured 24-slot art)", () => {
   it("drops the match number into the open gold slot right of the baked #", () => {
     // "#" ink ends art x3798 → 1001.8; gold badge ends art x4000 → 1054.7.
     const sub = CONFIG.variantHeaders?.standings?.subtitle;
-    expect(sub).toEqual({ x: 1012, y: 250, w: 44, align: "center" });
-    expect(CONFIG.variantHeaders?.standings?.subtitleFont).toContain("800 44px");
+    expect(sub).toEqual({ x: 1007, y: 254, w: 44, align: "center" });
+    expect(CONFIG.variantHeaders?.standings?.subtitleFont).toContain("400 44px");
     expect(CONFIG.variantHeaders?.standings?.subtitleColor).toBe("#140A00");
     expect(sub!.x!).toBeGreaterThan(1005);
     expect(sub!.x! + sub!.w!).toBeLessThanOrEqual(1056);
@@ -252,7 +252,7 @@ describe("pmgc-crimson standings render (SSR)", () => {
 
   it("renders the match number in the gold chip with tabular stats", () => {
     const html = render(24);
-    expect(html).toContain("left:1012px");
+    expect(html).toContain("left:1007px");
     expect(html).toContain("color:#140A00");
     expect(html).toContain(">6<");
     expect(html).toContain("font-variant-numeric:tabular-nums");

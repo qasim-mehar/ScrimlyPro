@@ -549,7 +549,7 @@ describe("P8 — pmgc-crimson standings SSR rendering", () => {
     const html = renderToStaticMarkup(standings("pmgc-crimson", "FINAL RESULTS", 16, { matchCount: 6 }));
     expect(html).not.toContain("SCRIM");
     expect(html).not.toContain("FINAL RESULTS");
-    expect(html).toContain("left:1012px");
+    expect(html).toContain("left:1007px");
     expect(html).toContain("color:#140A00");
     expect(html).toContain(">6<");
   });

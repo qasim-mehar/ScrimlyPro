@@ -88,6 +88,29 @@ describe("createSessionAction — max_sessions quota", () => {
     expect(await state.db!.select().from(schema.sessions)).toHaveLength(2);
   });
 
+  it("the cap is monthly: a session back-dated to last month frees a slot", async () => {
+    const orgId = await orgIdOf();
+    await db_update_quota(2);
+    await createSessionAction(draft(orgId, "Scrim One"));
+    await createSessionAction(draft(orgId, "Scrim Two"));
+    expect(await createSessionAction(draft(orgId, "Scrim Three"))).toEqual({
+      ok: false,
+      message: expect.stringMatching(/Contact support/),
+    });
+
+    // Same server-clock window assertSessionQuota counts against: one second
+    // before this month's start is last month and must not consume a slot.
+    await state.db!.execute(sql`
+      update sessions set created_at = date_trunc('month', now()) - interval '1 second'
+      where name = 'Scrim One'
+    `);
+    expect(await createSessionAction(draft(orgId, "Scrim Three"))).toEqual({
+      ok: true,
+      sessionId: expect.any(String),
+    });
+    expect(await state.db!.select().from(schema.sessions)).toHaveLength(3);
+  });
+
   it("a foreign orgId is rejected with zero existence leakage", async () => {
     await db_update_quota(100);
     const foreign = "aaaaaaaa-0000-4000-8000-0000000000ff";

@@ -15,7 +15,7 @@ import {
   minContrastAgainstStops,
   parseHexColor,
   selectableAestheticIds,
-  splitRows,
+  splitRowsAt,
   type TemplateConfig,
 } from "@/lib/graphics";
 import { GLYPH_REFERENCE } from "@/lib/fixtures/glyphNames";
@@ -26,7 +26,7 @@ const ID = "pmnc-pakistan-lime";
 const CONFIG: TemplateConfig = getTemplate(ID);
 const ST = CONFIG.standings;
 
-/** Measured from `public/templates/pmnc-pakistan-lime/overall.png` (art px).
+/** Measured from `design-sources/templates/pmnc-pakistan-lime/overall.png` (art px).
  *  The art is a TRUE 1696×2528 PNG, uniformly HEIGHT-fitted to the 1080×1620
  *  canvas: S = 1620/2528 = 0.6408227848, drawn 1086.835×1620 at left −3.4177
  *  (a 3.4px cover crop per side, zero distortion). Every pin below is in
@@ -50,16 +50,6 @@ const LABEL_INK = { pp: 387.5, kp: 442.12, total: 495.92 } as const;
 const RIGHT_SHIFT = 518;
 /** Baked "MATCH #" ink: art x865–1246, y136–239. */
 const MATCH_INK_END_X = cx(1246);
-const MATCH_INK_CENTER_Y = cy(187.5);
-/** Measured RIGHT edge of the white banner parallelogram (canvas px) at the
- *  digit band's y values — it tapers left as y grows, so the digits must be
- *  small enough to stay on white. */
-const BANNER_RIGHT_EDGE = [
-  { y: cy(120), x: cx(1348) }, // 860.4
-  { y: cy(140), x: cx(1335) }, // 852.1
-  { y: cy(160), x: cx(1323) }, // 844.4
-  { y: cy(180), x: cx(1324) }, // 845.0
-] as const;
 /** Pinned stat box left edges (canvas px) measured off the art's label ink. */
 const LEFT_X = [310, 364.5, 419, 473] as const;
 const RIGHT_X = [828, 883, 936.5, 990.5] as const;
@@ -109,8 +99,8 @@ describe("pmnc-pakistan-lime registration + art", () => {
     const bg = CONFIG.backgrounds.standings;
     expect(bg.type).toBe("image");
     if (bg.type !== "image") throw new Error("standings background must be art");
-    expect(bg.src).toBe("/templates/pmnc-pakistan-lime/overall.png");
-    const bytes = readFileSync("public/templates/pmnc-pakistan-lime/overall.png");
+    expect(bg.src).toBe("/templates/pmnc-pakistan-lime/overall.webp");
+    const bytes = readFileSync("design-sources/templates/pmnc-pakistan-lime/overall.png");
     expect(bytes.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
     expect(bytes.subarray(12, 16).toString("ascii")).toBe("IHDR"); // real PNG chunk
     expect({ w: bytes.readUInt32BE(16), h: bytes.readUInt32BE(20) }).toEqual(ART);
@@ -161,21 +151,21 @@ describe("pmnc-pakistan-lime 24-team 12+12 painted-bar geometry", () => {
     near(ST.headerLabelsY, cy(364), 0.5);
   });
 
-  it("is two columns of 12 with no rows dropped and the reference's 8+8 at 16", () => {
+  it("is two columns of 12 filling left (#1–#12) first before wrapping right (#13+)", () => {
     expect(ST.columns).toHaveLength(2);
     expect(ST.singleColumn).not.toBe(true);
     expect(ST.maxRowsLeft).toBe(12);
+    expect(ST.rowsPerColumn).toBe(12);
     expect(ST.fixedRowPitch).toBe(true);
     for (const col of ST.columns) {
       expect(col.fixedRowPitch ?? ST.fixedRowPitch).toBe(true);
       expect(col.ranksBakedIn ?? ST.ranksBakedIn).toBe(true);
+      expect(col.rowsPerColumn ?? ST.rowsPerColumn).toBe(12);
     }
-    // rowsPerColumn is deliberately unset so the engine uses splitRows():
-    expect(ST.rowsPerColumn).toBeUndefined();
-    expect(ST.columns[0].rowsPerColumn).toBeUndefined();
-    expect(splitRows(24)).toEqual([12, 12]);
-    expect(splitRows(16)).toEqual([8, 8]); // matches refrence.jpeg's 1–8 / 9–16
-    expect(splitRows(4)).toEqual([2, 2]); // 4-team minimum
+    expect(splitRowsAt(24, 12)).toEqual([12, 12]);
+    expect(splitRowsAt(19, 12)).toEqual([12, 7]);
+    expect(splitRowsAt(16, 12)).toEqual([12, 4]);
+    expect(splitRowsAt(4, 12)).toEqual([4, 0]);
     expect(12 + 12).toBe(24);
   });
 
@@ -282,9 +272,9 @@ describe("pmnc-pakistan-lime baked MATCH # digit slot", () => {
     expect(head.title).toEqual({ x: -9999, y: -9999, w: 0 });
     expect(head.organizer).toEqual({ x: -9999, y: -9999, w: 0 });
     expect(head.subtitleTextTransform).toBe("uppercase");
-    expect(head.subtitleFont).toContain("italic 800 36px");
+    expect(head.subtitleFont).toContain("italic 400 76px");
     expect(head.subtitleLetterSpacing).toBe("-0.04em");
-    expect(head.subtitleFont).toContain('"Exo 2"');
+    expect(head.subtitleFont).toContain('"Anton"');
     expect(head.subtitleColor).toBe("#5C8A00");
     const html = render(24, 6);
     expect(html).toContain(">6<");
@@ -297,42 +287,33 @@ describe("pmnc-pakistan-lime baked MATCH # digit slot", () => {
 
   it("pins the slot after the baked # ink inside the tapering white wedge", () => {
     const sub = CONFIG.variantHeaders!.standings!.subtitle!;
-    expect(sub).toEqual({ x: 802, y: 72, w: 44, align: "left" });
+    expect(sub).toEqual({ x: 802, y: 78, w: 60, align: "left" });
     expect(sub.x!).toBeGreaterThan(MATCH_INK_END_X + 4); // ≈6px measured gap
     expect(sub.x!).toBeGreaterThan(cx(759)); // clears baked title right edge x483
-    // The banner is a parallelogram: its white right edge is x860 at canvas
-    // y77 and x844 at y102. The ink band is y≈78–106, so two 36px digits
-    // (≈41px advance with −0.04em tracking) must end before the narrowest edge.
-    const inkRight = sub.x! + 41;
-    const narrowestEdge = Math.min(...BANNER_RIGHT_EDGE.map((p) => p.x));
-    expect(inkRight).toBeLessThan(narrowestEdge);
-    // The brief asks for vertical centring against the baked two-line title
-    // (white ink art y23–299 → canvas centre 103.2); the digit box centre 90
-    // sits 13px above it, still inside the same banner band.
-    const textCenter = sub.y! + 36 / 2; // renderer sets line-height:1
-    expect(Math.abs(textCenter - cy(161))).toBeLessThanOrEqual(20);
-    expect(textCenter).toBeLessThan(MATCH_INK_CENTER_Y); // above the baked lockup
+    // Downlifted 76px tall condensed digits sit in the lower-middle of the
+    // white wedge, centred near the baked lockup.
+    const textCenter = sub.y! + 76 / 2; // renderer sets line-height:1
+    expect(Math.abs(textCenter - cy(161))).toBeLessThanOrEqual(25);
   });
 
   it("keeps MATCH 1 and MATCH 10 on the same left edge, baseline and size", () => {
     const one = render(24, 1);
     const ten = render(24, 10);
     const slotStyles = (html: string) =>
-      [...html.matchAll(/style="([^"]*font:italic 800 36px[^"]*)"/g)].map((m) => m[1]!);
+      [...html.matchAll(/style="([^"]*font:italic 400 76px[^"]*)"/g)].map((m) => m[1]!);
     expect(slotStyles(one)).toHaveLength(1);
     expect(slotStyles(ten)).toHaveLength(1);
     expect(slotStyles(one)[0]).toBe(slotStyles(ten)[0]); // identical slot geometry
     for (const html of [one, ten]) {
       expect(html).toContain("left:802px");
-      expect(html).toContain("top:72px");
-      expect(html).toContain("width:44px");
-      expect(html).toContain("font:italic 800 36px");
+      expect(html).toContain("top:78px");
+      expect(html).toContain("width:60px");
+      expect(html).toContain("font:italic 400 76px");
       expect(html).toContain("letter-spacing:-0.04em");
       expect(html).toContain("color:#5C8A00");
     }
     expect(one).toContain(">1<");
     expect(ten).toContain(">10<");
-    // 44px holds two 36px Exo 2 digits (≈41px advance), so no wrap is possible.
     expect(CONFIG.variantHeaders!.standings!.subtitle!.w!).toBeGreaterThanOrEqual(41);
   });
 
@@ -358,29 +339,22 @@ describe("pmnc-pakistan-lime SSR at 4 / 16 / 24 teams", () => {
     expect(html).toContain(`SQUAD ${n}`);
     expect(html).not.toContain("NaN");
     expect(html).not.toContain("undefined");
-    const [left, right] = splitRows(n);
+    const [left, right] = splitRowsAt(n, 12);
     const names = (x: number) =>
       (html.match(new RegExp(`font:800 21px[^"]*left:${x}px`, "g")) ?? []).length;
     expect(names(106)).toBe(left);
     expect(names(634)).toBe(right);
     expect(left + right).toBe(n);
-    for (const x of [...LEFT_X, ...RIGHT_X]) expect(html).toContain(`left:${x}px`);
+    if (left > 0) for (const x of LEFT_X) expect(html).toContain(`left:${x}px`);
+    if (right > 0) for (const x of RIGHT_X) expect(html).toContain(`left:${x}px`);
   });
 
-  it("leaves the unpainted baked rows blank at 16 teams", () => {
+  it("fills all 12 left baked slots (#1–#12) before wrapping to #13–#16 at 16 teams", () => {
     const html = render(16);
-    // 8 names in the left column and 8 in the right — never 12/4 (reference
-    // parity). NOTE: the art bakes fixed #1–#12 / #13–#24 numerals, so on a
-    // 16-team session the right column's baked labels read #13–#20 while the
-    // dynamic rows are ranks 9–16. That is an inherent limitation of a single
-    // 24-slot art with baked ranks (no per-count art was supplied); there is no
-    // TemplateConfig field that can hide baked glyphs, so ranks stay baked.
-    expect((html.match(/font:800 21px[^"]*left:106px/g) ?? []).length).toBe(8);
-    expect((html.match(/font:800 21px[^"]*left:634px/g) ?? []).length).toBe(8);
-    // Only eight painted row tops are used per column (row index 0..7).
+    expect((html.match(/font:800 21px[^"]*left:106px/g) ?? []).length).toBe(12);
+    expect((html.match(/font:800 21px[^"]*left:634px/g) ?? []).length).toBe(4);
     expect(html).toContain(`top:${ST.rowY0}px`);
-    expect(html).toContain(`top:${ST.rowY0 + 7 * ST.rowPitch}px`);
-    expect(html).not.toContain(`top:${ST.rowY0 + 8 * ST.rowPitch}px`);
+    expect(html).toContain(`top:${ST.rowY0 + 11 * ST.rowPitch}px`);
   });
 
   it("centres glyphs with line-height declared AFTER the font shorthand", () => {

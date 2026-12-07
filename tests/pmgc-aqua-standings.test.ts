@@ -85,9 +85,9 @@ describe("pmgc-aqua registration + art fit", () => {
     const bg = CONFIG.backgrounds.standings;
     expect(bg.type).toBe("image");
     if (bg.type !== "image") throw new Error("standings background must be art");
-    expect(bg.src).toBe("/templates/pmgc-aqua/overall.png");
-    expect(() => readFileSync("public/templates/pmgc-aqua/overall.png")).not.toThrow();
-    const bytes = readFileSync("public/templates/pmgc-aqua/overall.png");
+    expect(bg.src).toBe("/templates/pmgc-aqua/overall.webp");
+    expect(() => readFileSync("design-sources/templates/pmgc-aqua/overall.png")).not.toThrow();
+    const bytes = readFileSync("design-sources/templates/pmgc-aqua/overall.png");
     // The upscaled file on disk is a JPEG payload inside a .png name (SOI + SOF).
     expect(bytes[0]).toBe(0xff);
     expect(bytes[1]).toBe(0xd8);

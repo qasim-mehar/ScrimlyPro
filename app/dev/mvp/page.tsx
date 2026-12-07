@@ -39,7 +39,7 @@ export default async function DevMvpPage() {
   // Confirmed matches only, matchNo ASC — the MVP aggregate is a whole-session
   // view over every ingested match (ERD §5: no aggregate columns, always derived).
   const rows = await db
-    .select({ teamId: matchResults.teamId, matchNo: matches.matchNo, players: matchResults.players })
+    .select({ teamId: matchResults.teamId, matchNo: matches.matchNo, players: matchResults.players, isGuest: matchResults.isGuest })
     .from(matchResults)
     .innerJoin(matches, eq(matchResults.matchId, matches.id))
     .where(and(eq(matches.sessionId, SEED_SESSION_ID), eq(matches.status, "confirmed")))

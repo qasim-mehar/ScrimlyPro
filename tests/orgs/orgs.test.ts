@@ -20,12 +20,11 @@ import {
   setMemberRole,
 } from "@/lib/orgs/roles";
 import {
-  assertOcrQuota,
   assertSessionQuota,
   getOrgQuota,
-  monthlyOcrCount,
   recordUsage,
 } from "@/lib/orgs/quotas";
+import { countUserOcrSince, assertEntitledOcrQuota } from "@/lib/subscriptions/quotas";
 import {
   acceptInvite,
   createInvite,
@@ -83,7 +82,7 @@ function asUser<T>(user: string, fn: (userDb: Db) => Promise<T>): Promise<T> {
 }
 
 describe("orgs: create + membership", () => {
-  it("createOrg mints org + owner membership + default quota (100/300)", async () => {
+  it("createOrg mints org + owner membership + default quota (200/300)", async () => {
     const orgId = await asUser(OUTSIDER, (userDb) =>
       createOrg(userDb, "  New Org  ", OUTSIDER),
     );
@@ -101,7 +100,7 @@ describe("orgs: create + membership", () => {
     expect(membership.role).toBe("owner");
 
     const quota = await getOrgQuota(db, orgId);
-    expect(quota).toEqual({ maxSessions: 100, monthlyOcrCalls: 300 });
+    expect(quota).toEqual({ maxSessions: 200, monthlyOcrCalls: 300 });
   });
 
   it("getActiveOrgs lists memberships oldest-first; ensurePersonalOrg reuses", async () => {
@@ -140,6 +139,36 @@ describe("orgs: create + membership", () => {
   });
 });
 
+describe("org bootstrap quota (0042)", () => {
+  it("a fresh DB mints max_sessions=200 on inserting a brand-new organization", async () => {
+    // beforeEach created this throwaway DB via the full migration set,
+    // including 0042. Insert the org directly — no app-side quota insert and
+    // no createOrg helper — so only the AFTER INSERT trigger can mint the row.
+    const creator = "66666666-6666-6666-6666-666666666666";
+    await db.execute(
+      sql`insert into auth.users (id, email) values (${creator}, ${creator + "@test.dev"}) on conflict (id) do nothing`,
+    );
+    const orgId = crypto.randomUUID();
+    await db.insert(schema.organizations).values({
+      id: orgId,
+      name: "Fresh Org",
+      slug: `u-${crypto.randomUUID().replace("-", "").slice(0, 8)}`,
+      createdBy: creator,
+    });
+
+    const quota = (
+      await db
+        .select({
+          maxSessions: schema.orgQuotas.maxSessions,
+          monthlyOcrCalls: schema.orgQuotas.monthlyOcrCalls,
+        })
+        .from(schema.orgQuotas)
+        .where(eq(schema.orgQuotas.orgId, orgId))
+    )[0];
+    expect(quota).toEqual({ maxSessions: 200, monthlyOcrCalls: 300 });
+  });
+});
+
 describe("orgs: member management (last-owner protection)", () => {
   it("removeMember: admin removable; the LAST owner is not", async () => {
     const orgId = await orgIdOf(OWNER);
@@ -167,30 +196,59 @@ describe("orgs: member management (last-owner protection)", () => {
 });
 
 describe("orgs: quotas", () => {
-  it("assertSessionQuota passes under the limit and throws at it", async () => {
+  const RULES = { kill_points: 1, placement_points: {}, default_placement_points: 0 };
+  const mk = (id: string, orgId: string) => ({
+    id,
+    userId: OWNER,
+    orgId,
+    name: `S ${id}`,
+    plannedMatches: 2,
+    teamCount: 4,
+    scoringRules: RULES,
+  });
+
+  it("assertSessionQuota: 199 sessions this month pass, the 200th throws", async () => {
     const orgId = await orgIdOf(OWNER);
     await db
       .update(schema.orgQuotas)
-      .set({ maxSessions: 2 })
+      .set({ maxSessions: 200 })
       .where(eq(schema.orgQuotas.orgId, orgId));
 
-    const mk = (id: string) => ({
-      id,
-      userId: OWNER,
-      orgId,
-      name: `S ${id}`,
-      plannedMatches: 2,
-      teamCount: 4,
-      scoringRules: { kill_points: 1, placement_points: {}, default_placement_points: 0 },
-    });
-    await db.insert(schema.sessions).values([mk("q-s1"), mk("q-s2")]);
+    const ids = Array.from({ length: 199 }, (_, i) => `q-m${String(i).padStart(3, "0")}`);
+    await db.insert(schema.sessions).values(ids.map((id) => mk(id, orgId)));
+    // 199 < 200 → allowed (a lifetime count would already be over the old 100).
+    await expect(assertSessionQuota(db, orgId)).resolves.toBeDefined();
 
+    await db.insert(schema.sessions).values(mk("q-m199", orgId));
     await expect(assertSessionQuota(db, orgId)).rejects.toMatchObject({
       quota: "max_sessions",
     });
-    // Under the limit (2 sessions, just deleted one) it resolves.
-    await db.delete(schema.sessions).where(eq(schema.sessions.id, "q-s2"));
+  });
+
+  it("assertSessionQuota: last month's sessions don't count (1-second month-edge boundary)", async () => {
+    const orgId = await orgIdOf(OWNER);
+    await db
+      .update(schema.orgQuotas)
+      .set({ maxSessions: 1 })
+      .where(eq(schema.orgQuotas.orgId, orgId));
+
+    // One second BEFORE the server-clock month edge → last month → not counted.
+    await db.insert(schema.sessions).values(mk("q-old", orgId));
+    await db.execute(sql`
+      update sessions set created_at = date_trunc('month', now()) - interval '1 second'
+      where id = ${"q-old"}
+    `);
     await expect(assertSessionQuota(db, orgId)).resolves.toBeDefined();
+
+    // One second AFTER the edge → this month → counted (rejects at limit 1).
+    await db.insert(schema.sessions).values(mk("q-new", orgId));
+    await db.execute(sql`
+      update sessions set created_at = date_trunc('month', now()) + interval '1 second'
+      where id = ${"q-new"}
+    `);
+    await expect(assertSessionQuota(db, orgId)).rejects.toMatchObject({
+      quota: "max_sessions",
+    });
   });
 
   it("missing quota row falls back to defaults", async () => {
@@ -199,40 +257,49 @@ describe("orgs: quotas", () => {
     );
     await db.delete(schema.orgQuotas).where(eq(schema.orgQuotas.orgId, orgId));
     expect(await getOrgQuota(db, orgId)).toEqual({
-      maxSessions: 100,
+      maxSessions: 200,
       monthlyOcrCalls: 300,
     });
   });
 
-  it("OCR meter is per-USER: month-total across orgs; limit from the owning org", async () => {
-    // MEMBER belongs to OWNER's org (quota 2 for this test) AND creates their
-    // own second org — the classic multi-org evasion the per-org meter allowed.
+  it("OCR meter is per-USER across orgs and the entitlement gate rejects at the allowance (S1)", async () => {
+    // MEMBER belongs to OWNER's org AND creates their own second org — the
+    // classic multi-org evasion the old per-org meter allowed. The S1 gate
+    // counts per-USER (orgs are irrelevant to the meter) over the
+    // entitlement window.
     const orgA = await orgIdOf(OWNER);
     const orgB = await asUser(MEMBER, (userDb) =>
       createOrg(userDb, "Member Own", MEMBER),
     );
-    await db
-      .update(schema.orgQuotas)
-      .set({ monthlyOcrCalls: 2 })
-      .where(eq(schema.orgQuotas.orgId, orgA));
 
-    expect(await monthlyOcrCount(db, MEMBER)).toBe(0);
+    const windowStart = new Date("2000-01-01T00:00:00.000Z"); // everything counts
+    expect(await countUserOcrSince(db, MEMBER, windowStart)).toBe(0);
     await recordUsage(db, orgA, MEMBER);
     // One call in org A: MEMBER still under the limit, OWNER untouched.
-    await expect(assertOcrQuota(db, orgA, MEMBER)).resolves.toBeDefined();
-    await expect(assertOcrQuota(db, orgA, OWNER)).resolves.toBeDefined();
+    const paidGate = {
+      tier: "paid",
+      aiEnabled: true,
+      ocrAllowance: 2,
+      ocrWindowStart: windowStart,
+      expiringAt: null,
+      legacyAllGraphics: true,
+    } as const;
+    await expect(
+      assertEntitledOcrQuota(db, MEMBER, paidGate),
+    ).resolves.toBeUndefined();
 
     // Second call — but recorded in MEMBER's OWN org: a per-org meter would
     // leave org A's count at 1. The per-user count sees both.
     await recordUsage(db, orgB, MEMBER);
-    await expect(assertOcrQuota(db, orgA, MEMBER)).rejects.toMatchObject({
+    expect(await countUserOcrSince(db, MEMBER, windowStart)).toBe(2);
+    await expect(assertEntitledOcrQuota(db, MEMBER, paidGate)).rejects.toMatchObject({
       quota: "monthly_ocr_calls",
     });
-    // The limit is the owning org's: MEMBER's own org (default 300) still
-    // admits the same month-total against its own budget surface.
-    await expect(assertOcrQuota(db, orgB, MEMBER)).resolves.toBeDefined();
-    // Other members of org A are not charged for MEMBER's usage.
-    await expect(assertOcrQuota(db, orgA, OWNER)).resolves.toBeDefined();
+    // Other members are not charged for MEMBER's usage.
+    expect(await countUserOcrSince(db, OWNER, windowStart)).toBe(0);
+    await expect(
+      assertEntitledOcrQuota(db, OWNER, paidGate),
+    ).resolves.toBeUndefined();
   });
 });
 

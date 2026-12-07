@@ -2,7 +2,7 @@
 
 import { createSessionAction } from "@/app/sessions/new/actions";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 
 import {
@@ -20,12 +20,7 @@ import {
   StatusChip,
 } from "@/components/app/ui";
 import { CameraIcon, PlusIcon, SparklesIcon } from "@/components/dashboard/icons";
-import {
-  AESTHETICS,
-  defaultAestheticId,
-  selectableAestheticIds,
-  type AestheticId,
-} from "@/lib/graphics";
+import { defaultAestheticId } from "@/lib/graphics";
 import { SUPER_RULES } from "@/lib/scoring";
 import {
   parseTeamInput,
@@ -42,10 +37,15 @@ import {
   orderTeamsBySlot,
   parseSlotInput,
 } from "@/lib/sessions/slots";
-import type { ActiveOrg } from "@/lib/orgs/orgs";
 import { resizeLogoFile } from "./resize-logo";
 
 const STEP_LABELS = ["Basics", "Teams", "Confirm"] as const;
+
+// Owner decision: aesthetics are picked per-graphic inside the session, not
+// at creation. The stored templateId is an internal detail — every session
+// starts on the default aesthetic (first premium standings design), chosen
+// silently; users change the look per graphic from the Graphics tab.
+const INTERNAL_TEMPLATE_ID = defaultAestheticId();
 const MATCH_OPTIONS = [1, 2, 3, 4, 5, 6] as const;
 const MIN_TEAMS = 4;
 const MAX_TEAMS = 25;
@@ -72,19 +72,31 @@ function ordinal(n: number): string {
   return `${n}${suffix}`;
 }
 
-export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
+export default function CreateSessionWizard({
+  orgId,
+}: {
+  /**
+   * The caller's resolved Personal org id, supplied invisibly by the page:
+   * the member UI has no org concept (one-user-one-org), but tenancy still
+   * anchors every session to an org, so the draft carries this id and the
+   * server re-verifies membership on submit (createSessionAction). This
+   * prop is presentation plumbing only — never authorization.
+   */
+  orgId: string;
+}) {
   const router = useRouter();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
   const [plannedMatches, setPlannedMatches] = useState("4");
   const [teamCount, setTeamCount] = useState("16");
-  const [templateId, setTemplateId] = useState<AestheticId>(() =>
-    defaultAestheticId(),
-  );
-  // Default to the user's first org (oldest membership); server re-verifies.
-  const [orgId, setOrgId] = useState(orgs[0]?.id ?? "");
+  // orgId arrives resolved from the server (Personal org) — there is
+  // deliberately no picker/state for it in the member UI.
   const [rawTeams, setRawTeams] = useState("");
+  // Last pasted-list length, so the count derivation below fires only when
+  // the LIST SIZE changes — fixing a typo in a name must never silently
+  // overwrite a team count deliberately set on step 1.
+  const lastParsedCount = useRef(0);
   // Logos are keyed by NAME so re-parsing the textarea doesn't orphan
   // uploads — editing a name after uploading loses that association
   // (documented, acceptable for v1: re-upload).
@@ -118,7 +130,7 @@ export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
       name,
       plannedMatches: Number(plannedMatches),
       teamCount: Number(teamCount),
-      templateId,
+      templateId: INTERNAL_TEMPLATE_ID,
       teams: slotRows.map((row) => ({
         name: row.name,
         logoUrl: logos[row.name] ?? null,
@@ -126,15 +138,7 @@ export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
       })),
       orgId,
     }),
-    [
-      name,
-      plannedMatches,
-      teamCount,
-      templateId,
-      slotRows,
-      logos,
-      orgId,
-    ],
+    [name, plannedMatches, teamCount, slotRows, logos, orgId],
   );
 
   // Confirm-step preview uses the same slot ordering and labelling as the
@@ -175,10 +179,7 @@ export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
   const step1Valid = basicsIssues.length === 0;
   const step2Valid = allIssues.length === 0;
   const countMatch = parsed.length === draft.teamCount;
-  const selectedOrg = orgs.find((org) => org.id === orgId);
-  const aesthetic = AESTHETICS[templateId];
   const loggedInTeamCount = parsed.length;
-
   function changeTeamCount(delta: -1 | 1): void {
     const current = Number(teamCount);
     const base = Number.isFinite(current) ? current : MIN_TEAMS;
@@ -292,34 +293,24 @@ export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
                   Set the scrim up
                 </p>
                 <p className="mt-1 text-sm leading-6 text-dash-ink3">
-                  Name it, choose the format, and pick the look of the graphics
-                  you&apos;ll share.
+                  Name it and choose the format. The look of each graphic is
+                  picked later, inside the session.
                 </p>
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label htmlFor="scrim-org" className={fieldStyles.label}>
-                    Organization
-                  </label>
-                  <select
-                    id="scrim-org"
-                    value={orgId}
-                    onChange={(e) => setOrgId(e.target.value)}
-                    className={fieldStyles.input}
+                {/* No org picker (one-user-one-org): the resolved Personal
+                    org id is submitted invisibly in the draft. If it ever
+                    fails to resolve, the orgId validation issue renders
+                    here instead of a silent empty submission. */}
+                {issueMessage(basicsIssues, "orgId") && (
+                  <p
+                    className={clsx(fieldStyles.error, "sm:col-span-2")}
+                    role="alert"
                   >
-                    {orgs.map((org) => (
-                      <option key={org.id} value={org.id}>
-                        {org.name}
-                      </option>
-                    ))}
-                  </select>
-                  {issueMessage(basicsIssues, "orgId") && (
-                    <p className={fieldStyles.error}>
-                      {issueMessage(basicsIssues, "orgId")}
-                    </p>
-                  )}
-                </div>
+                    {issueMessage(basicsIssues, "orgId")}
+                  </p>
+                )}
 
                 <div className="sm:col-span-2">
                   <label htmlFor="scrim-name" className={fieldStyles.label}>
@@ -432,71 +423,6 @@ export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
                 )}
               </div>
 
-              <fieldset>
-                <legend className={fieldStyles.label}>Graphic aesthetic</legend>
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                  {selectableAestheticIds().map((id) => {
-                    const config = AESTHETICS[id];
-                    const selected = templateId === id;
-                    const backgrounds = Object.values(config.backgrounds);
-                    // Every option has at least one real template image; the
-                    // remaining gradient variants are internal fallbacks only.
-                    const tag = backgrounds.some((bg) => bg.type === "gradient")
-                      ? "Partial art"
-                      : null;
-                    const standingBackground = config.backgrounds.standings;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => setTemplateId(id)}
-                        className={clsx(
-                          "group rounded-dash border p-1.5 text-left transition-colors",
-                          selected
-                            ? "border-dash-ink ring-2 ring-dash-ink"
-                            : "border-dash-line hover:border-dash-ink4",
-                        )}
-                      >
-                        <span
-                          className="relative block aspect-[3/4] w-full overflow-hidden rounded-[12px]"
-                          style={
-                            standingBackground.type === "gradient"
-                              ? { background: standingBackground.css }
-                              : undefined
-                          }
-                        >
-                          {standingBackground.type === "image" ? (
-                            <span className="flex h-full items-center justify-center bg-dash-bg text-xs font-semibold text-dash-ink3">
-                              Art-backed
-                            </span>
-                          ) : null}
-                          {selected ? (
-                            <span className="absolute top-2 right-2 flex size-6 items-center justify-center rounded-full bg-dash-ink text-white">
-                              <CheckIcon width="14" height="14" />
-                            </span>
-                          ) : null}
-                        </span>
-                        <span className="mt-2 flex items-start justify-between gap-1 px-0.5 pb-0.5">
-                          <span className="text-[13px] leading-4 font-semibold text-dash-ink">
-                            {config.name}
-                          </span>
-                          {tag ? (
-                            <span className="hidden shrink-0 text-[10px] font-semibold tracking-wide text-dash-ink3 uppercase sm:inline">
-                              {tag}
-                            </span>
-                          ) : null}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {issueMessage(basicsIssues, "templateId") && (
-                  <p className={fieldStyles.error}>
-                    {issueMessage(basicsIssues, "templateId")}
-                  </p>
-                )}
-              </fieldset>
             </section>
           )}
 
@@ -520,7 +446,24 @@ export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
                   id="team-list"
                   rows={8}
                   value={rawTeams}
-                  onChange={(e) => setRawTeams(e.target.value)}
+                  onChange={(e) => {
+                    setRawTeams(e.target.value);
+                    // The pasted list size IS the team count: deriving it
+                    // when the size changes means number and list can't
+                    // disagree at creation (the validator still enforces
+                    // the 4–25 bound). Same-size edits (typo fixes) leave
+                    // a deliberately chosen step-1 count untouched.
+                    const pastedCount = parseTeamInput(e.target.value).length;
+                    const sizeChanged = pastedCount !== lastParsedCount.current;
+                    lastParsedCount.current = pastedCount;
+                    if (
+                      sizeChanged &&
+                      pastedCount >= MIN_TEAMS &&
+                      pastedCount <= MAX_TEAMS
+                    ) {
+                      setTeamCount(String(pastedCount));
+                    }
+                  }}
                   placeholder={"One team per line\nWassup Esports\nTF Squad\n4NM Esports"}
                   className={fieldStyles.textarea}
                 />
@@ -552,6 +495,8 @@ export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
                       // drop any manual seats from the previous list so the
                       // sample teams show the clean 5, 6, 7… ladder.
                       setSlotOverrides({});
+                      setTeamCount(String(SAMPLE_TEAM_NAMES.length));
+                      lastParsedCount.current = SAMPLE_TEAM_NAMES.length;
                       setRawTeams(SAMPLE_TEAM_NAMES.join("\n"));
                     }}
                     className="min-h-11 rounded-full border border-dash-line px-3 text-xs font-semibold text-dash-ink2 transition-colors hover:bg-dash-bg"
@@ -768,30 +713,16 @@ export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
                     {name.trim() || "Untitled scrim"}
                   </p>
                   <p className="mt-1 text-sm text-dash-ink3">
-                    {selectedOrg?.name ?? "No organization"} ·{" "}
                     {draft.plannedMatches} match
                     {draft.plannedMatches === 1 ? "" : "es"} ·{" "}
                     {draft.teamCount} teams
                   </p>
                   <div className="mt-2 flex flex-wrap gap-1.5">
-                    <StatusChip>{aesthetic.name}</StatusChip>
                     <StatusChip tone="neutral">
                       {parsed.length} teams listed
                     </StatusChip>
                   </div>
                 </div>
-                <span
-                  aria-hidden="true"
-                  className="hidden h-20 w-16 shrink-0 rounded-[10px] sm:block"
-                  style={
-                    aesthetic.backgrounds.standings.type === "gradient"
-                      ? {
-                          background:
-                            aesthetic.backgrounds.standings.css,
-                        }
-                      : undefined
-                  }
-                />
               </div>
 
               <div>
@@ -940,19 +871,7 @@ export default function CreateSessionWizard({ orgs }: { orgs: ActiveOrg[] }) {
               <p className="mt-1.5 break-words text-lg leading-6 font-bold tracking-[-0.01em] text-dash-ink">
                 {name.trim() || "Untitled scrim"}
               </p>
-              <p className="mt-1 text-[13px] text-dash-ink3">
-                {selectedOrg?.name ?? "Choose an organization"}
-              </p>
             </div>
-            <span
-              aria-hidden="true"
-              className="h-16 w-12 shrink-0 rounded-[8px]"
-              style={
-                aesthetic.backgrounds.standings.type === "gradient"
-                  ? { background: aesthetic.backgrounds.standings.css }
-                  : undefined
-              }
-            />
           </div>
 
           <dl className="mt-4 grid grid-cols-2 gap-2">

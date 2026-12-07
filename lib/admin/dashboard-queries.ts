@@ -42,6 +42,8 @@ export type AdminNavData = {
   reads7d: number;
   /** Users carrying the reserved kill-switch marker. */
   usersFlagged: number;
+  /** Active subscriptions within 7 days of expiry (S1/D9 nav badge). */
+  subscriptionsExpiring: number;
 };
 
 /**
@@ -64,7 +66,10 @@ export async function getAdminNavData(): Promise<AdminNavData> {
       (select count(*)::int from usage_events
         where kind = 'ocr' and created_at >= now() - interval '7 days') as reads_7d,
       (select count(distinct subject_id)::int from feature_flags
-        where subject_type = 'user' and flag = 'disabled') as users_flagged
+        where subject_type = 'user' and flag = 'disabled') as users_flagged,
+      (select count(*)::int from subscriptions
+        where status = 'active' and expires_at > now()
+          and expires_at <= now() + interval '7 days') as subs_expiring
   `)) as unknown as
     | Array<Record<string, unknown>>
     | { rows?: Array<Record<string, unknown>> };
@@ -77,6 +82,7 @@ export async function getAdminNavData(): Promise<AdminNavData> {
     aiOn: row.ai_on === true,
     reads7d: Number(row.reads_7d ?? 0),
     usersFlagged: Number(row.users_flagged ?? 0),
+    subscriptionsExpiring: Number(row.subs_expiring ?? 0),
   };
 }
 
@@ -504,7 +510,7 @@ export async function getAdminDashboardData(
         select id, name from teams where session_id = ${String(sessionRow.id)}
       `);
       const resultRows = await query(sql`
-        select r.team_id, r.placement, r.kills, r.placement_points
+        select r.team_id, r.placement, r.kills, r.placement_points, r.is_guest
         from match_results r
         join matches m on m.id = r.match_id
         where m.session_id = ${String(sessionRow.id)} and m.status = 'confirmed'
@@ -522,6 +528,7 @@ export async function getAdminDashboardData(
           placement: num(r.placement),
           kills: num(r.kills),
           placementPoints: num(r.placement_points),
+          isGuest: r.is_guest === true,
         }));
         top = computeStandings(
           results,
@@ -680,9 +687,83 @@ export function humanizeEvent(row: {
       return `Password reset requested for ${actor}`;
     case "auth.reset":
       return `${actor} changed their password`;
+    // S1 subscription vocabulary (five new append-only audit actions).
+    case "admin.subscription.grant":
+      return `${actor} granted a subscription to ${target ?? "a user"} (${String(meta.quota ?? "?")} scans)`;
+    case "admin.subscription.continue":
+      return `${actor} continued ${target ?? "a user"}'s subscription${num(meta.carriedUnusedCalls) > 0 ? ` · +${num(meta.carriedUnusedCalls)} scans carried` : ""}`;
+    case "admin.subscription.resume":
+      return `${actor} resumed ${target ?? "a user"}'s subscription`;
+    case "admin.subscription.revoke":
+      return `${actor} revoked ${target ?? "a user"}'s subscription`;
+    case "subscription.expired":
+      // Cron-written (actor null): the subscription silently lapsed (D4).
+      return `Subscription expired for ${target ?? "a user"}`;
     default:
       return action;
   }
+}
+
+/* ====================== S1 expiring subscriptions ========================= */
+
+export type ExpiringSubscriptionRow = {
+  userId: string;
+  email: string | null;
+  plan: string;
+  /** Stored status is always 'active' here — expiry is derived (D4). */
+  expiresAt: string;
+  /** Whole days left (floored at 0). */
+  daysLeft: number;
+  usedCalls: number;
+  ocrQuota: number;
+  note: string | null;
+  /** Operator follow-up details — admin dashboard/modals ONLY. */
+  contactName: string | null;
+  contactPhone: string | null;
+};
+
+/**
+ * Active subscriptions within `withinDays` days of expiry (S1/D9). Read-only
+ * input for the dashboard "Expiring soon" card + the attention modal; rows
+ * are ordered by soonest expiry. Honest numbers only: used is a live COUNT
+ * over usage_events since the period start — never invented.
+ */
+export async function expiringSubscriptions(
+  withinDays = 7,
+  now = new Date(),
+): Promise<ExpiringSubscriptionRow[]> {
+  const anchor = now.toISOString();
+  const rows = await query(sql`
+    select s.user_id, u.email, s.plan, s.expires_at, s.ocr_quota, s.note,
+           s.contact_name, s.contact_phone,
+           (select count(*)::int from usage_events ue
+              where ue.user_id = s.user_id and ue.kind = 'ocr'
+                and ue.created_at >= s.period_started_at) as used_calls
+    from subscriptions s
+    join auth.users u on u.id = s.user_id
+    where s.status = 'active' and s.expires_at > ${anchor}::timestamptz
+      and s.expires_at <= ${anchor}::timestamptz + (${withinDays} || ' days')::interval
+    order by s.expires_at asc
+    limit 50
+  `);
+  return rows.map((r) => {
+    const expiresAt = new Date(String(r.expires_at));
+    return {
+      userId: String(r.user_id),
+      email: (r.email as string | null) ?? null,
+      plan: String(r.plan),
+      expiresAt: expiresAt.toISOString(),
+      daysLeft: Math.max(
+        0,
+        Math.floor((expiresAt.getTime() - now.getTime()) / 86_400_000),
+      ),
+      usedCalls: num(r.used_calls),
+      ocrQuota: num(r.ocr_quota),
+      note: (r.note as string | null) ?? null,
+      contactName: (r.contact_name as string | null) ?? null,
+      contactPhone: (r.contact_phone as string | null) ?? null,
+    };
+  });
 }
 
 /* ============================== Orgs page (WP13) ========================== */

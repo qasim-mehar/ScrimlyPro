@@ -174,25 +174,91 @@ export function learnRosterDelta(
   return delta;
 }
 
+/**
+ * Normalized player names that are AMBIGUOUS within a single match: the
+ * same name appears under more than one distinct team in that match.
+ *
+ * A stored cross-team duplicate in a confirmed match can only exist
+ * because the organizer acknowledged it at confirm time (the confirm gate
+ * enforces that), so the evidence itself is sufficient — no stored
+ * acknowledgement flag is needed. Ambiguity is judged PER MATCH only:
+ * the same name on the same team twice is ordinary dedupe, and the same
+ * name on different teams in DIFFERENT matches is learned from each.
+ * Precondition: `confirmed` rows belong to ONE session (matchNo is
+ * unique per session) — the sole caller, unlockMatch, filters by
+ * sessionId before calling.
+ */
+function ambiguousNormsByMatch(
+  confirmed: ReadonlyArray<{
+    teamId: string;
+    matchNo: number;
+    players: ReadonlyArray<{ name: string }>;
+  }>,
+): Map<number, Set<string>> {
+  const teamsByNorm = new Map<number, Map<string, Set<string>>>();
+  for (const match of confirmed) {
+    let byNorm = teamsByNorm.get(match.matchNo);
+    if (!byNorm) {
+      byNorm = new Map<string, Set<string>>();
+      teamsByNorm.set(match.matchNo, byNorm);
+    }
+    for (const player of match.players) {
+      const norm = normalizeName(player.name);
+      if (norm === "") continue;
+      let teamIds = byNorm.get(norm);
+      if (!teamIds) {
+        teamIds = new Set<string>();
+        byNorm.set(norm, teamIds);
+      }
+      teamIds.add(match.teamId);
+    }
+  }
+  const ambiguous = new Map<number, Set<string>>();
+  for (const [matchNo, byNorm] of teamsByNorm) {
+    const norms = new Set<string>();
+    for (const [norm, teamIds] of byNorm) {
+      if (teamIds.size > 1) norms.add(norm);
+    }
+    ambiguous.set(matchNo, norms);
+  }
+  return ambiguous;
+}
+
 /** Full roster rebuild from confirmed matches (matchNo ASC = first-seen
  *  order). Dedup by (teamId, playerNorm); earliest displayName wins.
+ *  A name that appears under more than one team in the same match is
+ *  ambiguous (see ambiguousNormsByMatch) and is learned for NEITHER team
+ *  from that match — mirroring the confirm-time skip, so an acknowledged
+ *  duplicate cannot be relearned by an unlock-triggered rebuild. Other
+ *  names are learned exactly as before.
  *  Output sorted by (teamId, playerNorm) codepoint for determinism. */
 export function rebuildRosters(
   confirmed: ReadonlyArray<{
     teamId: string;
     matchNo: number;
     players: ReadonlyArray<{ name: string }>;
+    /**
+     * Guest result (match_results.is_guest): skipped entirely — a rebuild
+     * must never relearn roster evidence from a guest appearance, and a
+     * guest row must not make a competitive name "ambiguous" either.
+     * Optional (pre-guest callers); only literal `true` excludes.
+     */
+    isGuest?: boolean;
   }>,
 ): RosterEntry[] {
+  const competitive = confirmed.filter((match) => match.isGuest !== true);
+  const ambiguousByMatch = ambiguousNormsByMatch(competitive);
   const byTeam = new Map<string, Map<string, string>>();
-  const firstSeenFirst = [...confirmed].sort((a, b) => a.matchNo - b.matchNo);
+  const firstSeenFirst = [...competitive].sort((a, b) => a.matchNo - b.matchNo);
   for (const match of firstSeenFirst) {
+    const ambiguous = ambiguousByMatch.get(match.matchNo);
     let teamRoster = byTeam.get(match.teamId);
     if (!teamRoster) {
       teamRoster = new Map<string, string>();
       byTeam.set(match.teamId, teamRoster);
     }
     for (const entry of learnRosterDelta(match.teamId, match.players)) {
+      if (ambiguous?.has(entry.playerNorm)) continue;
       if (!teamRoster.has(entry.playerNorm)) {
         teamRoster.set(entry.playerNorm, entry.displayName);
       }

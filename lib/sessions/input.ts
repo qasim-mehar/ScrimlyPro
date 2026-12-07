@@ -48,6 +48,12 @@ const LOGO_MAX_CHARS = 300_000;
 /**
  * Field-scoped validation, shared by the client wizard (live) and the
  * server action (authoritative). Empty array = valid.
+ *
+ * Every graphic is free for everyone (owner decision superseding S1/D8), so
+ * there is no entitlement narrowing here: the base art-backed registry check
+ * below is the only template rule. (The former `allowedTemplateIds`
+ * narrowing parameter was retired — every caller in this tree already
+ * passed a single argument.)
  */
 export function validateSessionDraft(draft: SessionDraft): ValidationIssue[] {
   const issues: ValidationIssue[] = [];

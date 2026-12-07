@@ -37,6 +37,8 @@ export type ShellCounts = {
   users: number;
   flags: number;
   activeImpersonations: number;
+  /** Active subscriptions within 7 days of expiry (S1/D9 badge). */
+  subscriptionsExpiring: number;
 };
 
 export type ShellEvents = BellEvent[];
@@ -69,6 +71,12 @@ function navGroups(counts: ShellCounts): Array<{ title: string; items: NavItem[]
           badge: counts.orgs,
         },
         { href: "/admin/tenants", label: "Users", icon: IconUsers, badge: counts.users },
+        {
+          href: "/admin/subscriptions",
+          label: "Subscriptions",
+          icon: IconChart,
+          badge: counts.subscriptionsExpiring,
+        },
       ],
     },
     {

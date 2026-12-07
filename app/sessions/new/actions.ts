@@ -28,6 +28,9 @@ export type CreateSessionResult =
  * (fetchOrgRole) — request input can never set the owner or a foreign org.
  * The session-quota COUNT runs inside that same tx (cheap, no external
  * calls anywhere near it).
+ *
+ * Every graphic is free for everyone (owner decision), so the template check
+ * is the base art-backed registry check only — no entitlement narrowing.
  */
 export async function createSessionAction(
   draft: SessionDraft,

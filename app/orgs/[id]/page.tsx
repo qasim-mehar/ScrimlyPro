@@ -1,5 +1,7 @@
 import { eq } from "drizzle-orm";
+import { redirect } from "next/navigation";
 
+import { isPlatformAdmin } from "@/lib/auth/platform-role";
 import { withUserDb } from "@/lib/db/user";
 import { organizations } from "@/lib/db/schema";
 import { listInvites } from "@/lib/orgs/invites";
@@ -34,6 +36,10 @@ function shortId(id: string): string {
  * /orgs/[id] — members + invites management. requireOrgRole is the guard:
  * verified identity + DB-checked membership (member+ to view, admin+ for
  * the invite form and mutations). Foreign/missing orgs render 404.
+ *
+ * S1/D10 one-user-one-org: members are redirected to /dashboard — the org
+ * module is platform-admin-only now (a testing surface for the owner).
+ * Existing multi-org users are untouched (no collapse); RLS is unchanged.
  */
 export default async function OrgMembersPage({
   params,
@@ -42,6 +48,10 @@ export default async function OrgMembersPage({
 }) {
   const { id } = await params;
   const { user, role } = await requireOrgRole(id, "member");
+  // S1/D10 one-user-one-org: members are redirected to /dashboard — the org
+  // module is platform-admin-only now (a testing surface for the owner).
+  // Existing multi-org users are untouched (no collapse); RLS is unchanged.
+  if (!(await isPlatformAdmin(user.id))) redirect("/dashboard");
   const isAdmin = roleAtLeast(role, "admin");
 
   const [members, invites, quota, org] = await withUserDb(

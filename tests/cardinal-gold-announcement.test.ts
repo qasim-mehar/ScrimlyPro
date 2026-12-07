@@ -21,7 +21,7 @@ import { GLYPH_TEAM_NAMES } from "@/lib/fixtures/glyphNames";
 import { announcementSlotLabels, orderTeamsBySlot } from "@/lib/sessions/slots";
 import type { StandingRow } from "@/lib/scoring";
 
-const ART = "public/templates/cardinal-gold/announcement.png";
+const ART = "design-sources/templates/cardinal-gold/announcement.png";
 const CONFIG = getTemplate("cardinal-gold");
 
 type AnnTeam = { id: string; name: string; logoUrl: string | null; slotNumber: number | null };
@@ -136,20 +136,20 @@ describe("cardinal-gold — announcement art + registry", () => {
     expect(CONFIG.canvas).toEqual({ w: 1080, h: 1620 });
     expect(CONFIG.backgrounds.announcement).toEqual({
       type: "image",
-      src: "/templates/cardinal-gold/announcement.png",
+      src: "/templates/cardinal-gold/announcement.webp",
     });
     // Standings keeps the deep cardinal gradient fallback; MVP art is intact.
     expect(CONFIG.backgrounds.standings.type).toBe("gradient");
     expect(CONFIG.backgrounds.mvp).toMatchObject({
       type: "image",
-      src: "/templates/cardinal-gold/mvp.png",
+      src: "/templates/cardinal-gold/mvp.webp",
     });
   });
 
   it("hides the baked hero title and renders the watermark bottom-right", () => {
     expect(hideScrimNameFor(CONFIG, "announcement")).toBe(true);
     const html = renderToStaticMarkup(h(GraphicCanvas, { config: CONFIG, variant: "announcement" }));
-    expect(html).toContain("/templates/cardinal-gold/announcement.png");
+    expect(html).toContain("/templates/cardinal-gold/announcement.webp");
     expect(html).toContain("object-fit:cover");
     expect(html).toContain("scrimlypro.com");
     expect(html).toContain("top:1570px");

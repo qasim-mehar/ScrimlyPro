@@ -360,6 +360,24 @@ export async function seedDatabase(sql) {
     // Default quota row: minted by the 0014 org_quotas_bootstrap trigger on
     // the organizations INSERT above.
 
+    // S2: an active MONTHLY subscription (default 500 scans) for the dev
+    // user, so local dev has AI + all graphics without manual admin steps.
+    // Idempotent: upserted on user_id (one row per user — the D2 licensing
+    // unit). One calendar month from now, mirroring the admin grant path.
+    await tx`INSERT INTO subscriptions
+      (user_id, plan, status, period_started_at, expires_at, ocr_quota, credit_days, credit_ocr, granted_by, note, updated_at)
+    VALUES (${SEED_OWNER_ID}, 'monthly', 'active', ${now}::timestamptz,
+      (now() + interval '1 month')::timestamptz, 500, NULL, NULL, ${SEED_OWNER_ID}, 'seed dev subscription', now())
+    ON CONFLICT (user_id) DO UPDATE SET
+      status = 'active',
+      period_started_at = EXCLUDED.period_started_at,
+      expires_at = EXCLUDED.expires_at,
+      ocr_quota = EXCLUDED.ocr_quota,
+      credit_days = NULL,
+      credit_ocr = NULL,
+      note = EXCLUDED.note,
+      updated_at = now()`;
+
     await tx`INSERT INTO sessions (id, user_id, org_id, name, planned_matches, team_count, template_id, scoring_rules, status, created_at)
       VALUES (${SESSION_ID}, ${SEED_OWNER_ID}, ${SEED_ORG_ID}, 'Seed Demo Scrim', 6, 16, 'dev-dark-gold', ${tx.json(scoringRules)}, 'active', ${now})`;
 
@@ -447,6 +465,16 @@ if (isMain) {
   );
   check("32 match_results", counts.match_results === 32, `got ${counts.match_results}`);
   check("rosters >= 64", counts.rosters >= 64, `got ${counts.rosters}`);
+
+  // S1: the dev subscription exists and is active.
+  const seedSub = (
+    await sql`SELECT status, ocr_quota FROM subscriptions WHERE user_id = ${SEED_OWNER_ID}`
+  )[0];
+  check(
+    "seed subscription active with quota 500",
+    Boolean(seedSub && seedSub.status === "active" && seedSub.ocr_quota === 500),
+    `got ${seedSub ? `${seedSub.status}/${seedSub.ocr_quota}` : "no row"}`,
+  );
 
   const matches = await sql`
     SELECT id, match_no FROM matches WHERE session_id = ${SESSION_ID} ORDER BY match_no`;

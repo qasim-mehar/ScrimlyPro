@@ -41,12 +41,13 @@ export function StandingsPreview({
   initialAestheticId,
 }: StandingsPreviewProps) {
   const variant = "standings" as const;
-  const [aestheticId, setAestheticId] = useState<AestheticId>(() =>
-    initialAestheticId && selectableAestheticIds(variant).includes(initialAestheticId)
-      ? initialAestheticId
-      : defaultAestheticId(variant),
-  );
   const available = selectableAestheticIds(variant);
+  const [aestheticId, setAestheticId] = useState<AestheticId>(() => {
+    if (initialAestheticId && available.includes(initialAestheticId)) {
+      return initialAestheticId;
+    }
+    return defaultAestheticId(variant);
+  });
   const effectiveId = available.includes(aestheticId)
     ? aestheticId
     : available[0]!;

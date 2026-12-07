@@ -105,7 +105,7 @@ describe("pmgc-league-blue registration + assets", () => {
   });
 
   it("ships the real 1024×1536 PNG (not a JPEG payload in a .png name)", () => {
-    const bytes = readFileSync(`public/templates/${ID}/overall.png`);
+    const bytes = readFileSync(`design-sources/templates/${ID}/overall.png`);
     expect(bytes.subarray(0, 8)).toEqual(
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     );
@@ -119,7 +119,7 @@ describe("pmgc-league-blue registration + assets", () => {
     const bg = CONFIG.backgrounds.standings;
     expect(bg.type).toBe("image");
     if (bg.type !== "image") throw new Error("standings background must be art");
-    expect(bg.src).toBe(`/templates/${ID}/overall.png`);
+    expect(bg.src).toBe(`/templates/${ID}/overall.webp`);
     expect(bg.fit).toEqual({ width: 1080, height: 1620, left: 0, top: 0 });
     expect(ART.h * S).toBe(1620); // exact ratio, no crop/letterbox needed
   });

@@ -82,6 +82,9 @@ export default function SiteFooter() {
               ScrimlyPro turns PUBG Mobile scrim screenshots into
               auto-computed standings. Match images are read by Google Gemini;
               results live in your organization&rsquo;s private workspace.
+              Match screenshots are processed by Google&rsquo;s free-tier AI,
+              which may use that content to improve its products. We send
+              nothing but the match screenshots.
             </p>
             <p>
               PUBG Mobile is a trademark of its respective owners. ScrimlyPro

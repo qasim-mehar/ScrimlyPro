@@ -80,10 +80,10 @@ describe("pmwi-violet registration + measured art", () => {
   it("backs standings with the delivered overall.png and leaves MVP/announcement on a gradient", () => {
     expect(CONFIG.backgrounds.standings).toEqual({
       type: "image",
-      src: "/templates/pmwi-violet/overall.png",
+      src: "/templates/pmwi-violet/overall.webp",
       fit: { width: 1080, height: 1918.979809, left: 0, top: 0 },
     });
-    const bytes = readFileSync("public/templates/pmwi-violet/overall.png");
+    const bytes = readFileSync("design-sources/templates/pmwi-violet/overall.png");
     // The delivered file is now a 2× JPEG payload inside a .png name.
     expect(bytes[0]).toBe(0xff);
     expect(bytes[1]).toBe(0xd8);
@@ -232,7 +232,7 @@ describe("pmwi-violet measured 12/12 bar geometry", () => {
     const sub = header?.subtitle;
     const organizer = header?.organizer;
     expect(sub).toEqual({ x: 534, y: 382, w: 64, align: "left" });
-    expect(header?.subtitleFont).toContain("800 56px");
+    expect(header?.subtitleFont).toContain("400 56px");
     // "MATCH #" white ink ends at art x456 → canvas 523.4; digits start after it.
     expect(sub!.x!).toBeGreaterThan(cx(456));
     expect(sub!.x!).toBeLessThan(cx(456) + 14);

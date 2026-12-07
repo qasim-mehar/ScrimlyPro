@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 
+import { isPlatformAdmin } from "@/lib/auth/platform-role";
 import { requireOrgRole } from "@/lib/orgs/roles";
 import { withUserDb } from "@/lib/db/user";
 import { createInvite, revokeInvite } from "@/lib/orgs/invites";
@@ -16,7 +17,20 @@ const UUID_RE =
  * Org management server actions. Every action re-derives the caller's role
  * server-side (requireOrgRole — verified identity + DB membership); form
  * input is only ever the target of the operation, never the authority.
+ *
+ * S1/D10 one-user-one-org: EVERY mutation additionally requires the PLATFORM
+ * admin role (server-side; members get a plain refusal). The invite machinery
+ * stays compiled but dormant — member minting is refused here, which makes
+ * it unreachable from the member surface (its UI is removed too).
  */
+
+const MEMBER_REFUSAL =
+  "Organization management is handled by the platform team.";
+
+/** Server-side platform-admin gate shared by the three mutations. */
+async function refuseIfMember(userId: string): Promise<boolean> {
+  return !(await isPlatformAdmin(userId));
+}
 
 function badState(message: string): InviteFormState {
   return { kind: "error", message };
@@ -41,6 +55,9 @@ export async function createInviteAction(
   try {
     // 404s for foreign/missing orgs (existence never confirmed).
     const { user } = await requireOrgRole(orgId, "admin");
+    if (await refuseIfMember(user.id)) {
+      return badState(MEMBER_REFUSAL);
+    }
     const invite = await withUserDb({ sub: user.id }, (userDb) =>
       createInvite(userDb, {
         orgId,
@@ -76,6 +93,9 @@ export async function revokeInviteAction(
   }
   try {
     const { user } = await requireOrgRole(orgId, "admin");
+    if (await refuseIfMember(user.id)) {
+      return { message: MEMBER_REFUSAL };
+    }
     await withUserDb({ sub: user.id }, (userDb) =>
       revokeInvite(userDb, orgId, inviteId),
     );
@@ -101,6 +121,9 @@ export async function removeMemberAction(
   }
   try {
     const { user } = await requireOrgRole(orgId, "admin");
+    if (await refuseIfMember(user.id)) {
+      return { message: MEMBER_REFUSAL };
+    }
     await withUserDb({ sub: user.id }, (userDb) =>
       removeMember(userDb, orgId, userId),
     );

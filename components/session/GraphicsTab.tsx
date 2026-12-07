@@ -68,7 +68,7 @@ export function GraphicsTab({
               standings={standings}
               matchCount={confirmedCount}
               isFinal={isFinal}
-            />
+              />
           ) : (
             <div className="rounded-dash bg-dash-bg px-5 py-8 text-center">
               <p className="text-sm font-bold text-dash-ink">
@@ -94,7 +94,7 @@ export function GraphicsTab({
               subtitle={MVP_SUBTITLE}
               organizer={null}
               entries={toMvpDisplay(mvp.entries, teams)}
-            />
+              />
           ) : (
             <div className="flex flex-col gap-4 rounded-dash bg-dash-bg p-5 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-start gap-3">

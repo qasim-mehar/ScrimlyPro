@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { OverallStandingsGraphic } from "@/components/graphics/OverallStandingsGraphic";
 import { getTemplate, splitRowsAt, type TemplateConfig } from "@/lib/graphics";
+import { TALL_FONTS } from "@/lib/graphics/fonts";
 import type { StandingRow } from "@/lib/scoring";
 
 const CONFIG: TemplateConfig = getTemplate("challengers-red");
@@ -45,21 +46,21 @@ describe("challengers-red standings config (measured 24-slot art)", () => {
   const standings = CONFIG.standings;
   const [left, right] = standings.columns;
 
-  it("points standings at the replaced overall.png, which exists on disk", () => {
+  it("points standings at the replaced overall.webp, which exists on disk", () => {
     expect(CONFIG.backgrounds.standings).toEqual({
       type: "image",
-      src: "/templates/challengers-red/overall.png",
+      src: "/templates/challengers-red/overall.webp",
     });
-    expect(() => readFileSync("public/templates/challengers-red/overall.png")).not.toThrow();
+    expect(() => readFileSync("design-sources/templates/challengers-red/overall.png")).not.toThrow();
     // Still the mvp.png file for the MVP variant (never mvp.jpeg).
     expect(CONFIG.backgrounds.mvp).toEqual({
       type: "image",
-      src: "/templates/challengers-red/mvp.png",
+      src: "/templates/challengers-red/mvp.webp",
     });
   });
 
   it("ships the 4096×6144 JPEG payload the measurements were taken from", () => {
-    const bytes = readFileSync("public/templates/challengers-red/overall.png");
+    const bytes = readFileSync("design-sources/templates/challengers-red/overall.png");
     expect(bytes[0]).toBe(0xff);
     expect(bytes[1]).toBe(0xd8);
     let pos = 2;
@@ -158,10 +159,8 @@ describe("challengers-red standings config (measured 24-slot art)", () => {
   it("drops the match number into the open cyan slot right of the baked #", () => {
     // "MATCH #" ink ends x964.3; chip ends x1012.3. Digits fill that 48px slot.
     const sub = CONFIG.variantHeaders?.standings?.subtitle;
-    expect(sub).toEqual({ x: 964, y: 224, w: 48, align: "center" });
-    expect(CONFIG.variantHeaders?.standings?.subtitleFont).toBe(
-      '800 48px "Exo 2", "Rajdhani", "Noto Sans Symbols 2", sans-serif',
-    );
+    expect(sub).toEqual({ x: 964, y: 201, w: 48, align: "center" });
+    expect(CONFIG.variantHeaders?.standings?.subtitleFont).toBe(`400 72px ${TALL_FONTS}`);
     expect(CONFIG.variantHeaders?.standings?.subtitleColor).toBe("#061014");
   });
 
@@ -222,7 +221,7 @@ describe("challengers-red standings render (SSR)", () => {
   it("renders the match number in the cyan chip and tabular stats", () => {
     const html = render(24);
     expect(html).toContain("left:964px");
-    expect(html).toContain("font:800 48px");
+    expect(html).toContain("font:400 72px");
     expect(html).toContain("color:#061014");
     expect(html).toContain(">6<");
     expect(html).toContain("font-variant-numeric:tabular-nums");

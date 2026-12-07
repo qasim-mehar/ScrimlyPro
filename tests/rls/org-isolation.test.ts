@@ -387,7 +387,7 @@ describe("M2 RLS org isolation", () => {
     const quota = await db.execute(
       sql`select max_sessions from org_quotas where org_id = ${ORG_A}`,
     );
-    expect(rowsOf<{ max_sessions: number }>(quota)[0]?.max_sessions).toBe(100);
+    expect(rowsOf<{ max_sessions: number }>(quota)[0]?.max_sessions).toBe(200);
   });
 
   it("quota rows are platform-owned: no principal can raise or mint one (B-1)", async () => {
@@ -417,7 +417,7 @@ describe("M2 RLS org isolation", () => {
       sql`select max_sessions, monthly_ocr_calls from org_quotas where org_id = ${ORG_A}`,
     );
     expect(rowsOf<{ max_sessions: number; monthly_ocr_calls: number }>(quota)[0]).toEqual({
-      max_sessions: 100,
+      max_sessions: 200,
       monthly_ocr_calls: 300,
     });
   });
