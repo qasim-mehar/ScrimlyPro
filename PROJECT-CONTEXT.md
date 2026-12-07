@@ -94,6 +94,25 @@ hashed share links, a member dashboard, a super-admin panel (audit log, kill
 switch, impersonation, feature flags), OCR usage metering, and a marketing
 landing page at `/`.
 
+### Gemini free-tier limits (as read from AI Studio on 2026-11-28)
+
+The production OCR chain is **`gemini-3.1-flash-lite` (primary) →
+`gemini-3.5-flash-lite` (fallback)**. Free-tier limits, per project (not per API
+key), with the daily quota resetting at midnight Pacific:
+
+| Model | RPM | TPM | RPD |
+|---|---:|---:|---:|
+| `gemini-3.5-flash-lite` | 15 | 250K | 500 |
+| `gemini-3.1-flash-lite` | 15 | 250K | 500 |
+| `gemini-2.5-flash-lite` | 10 | 250K | 20 (restricted to previously-used accounts) |
+| `gemini-2.0-flash-lite` | 0 | 0 | 0 (shut down June 1, 2026) |
+
+These numbers can change — **recheck <https://aistudio.google.com/rate-limit>
+before planning**. `gemini-2.0-flash-lite` is dead, and
+`gemini-2.5-flash-lite` at 20 RPD is **not a usable fallback**. The OCR queue's
+own per-model 12 RPM / 500 RPD caps are separate app-side controls; they already
+match the 3.5/3.1 chain.
+
 ### Current product reality (do not overstate)
 
 - The implementation is substantial and works locally.
