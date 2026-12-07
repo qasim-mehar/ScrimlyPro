@@ -102,6 +102,26 @@ describe("describeOcrFailure — plain language for every code", () => {
     expect(inner.detail).not.toContain("my-custom-model");
   });
 
+  it("strips unknown-code prefixes and survives unspaced/unterminated brackets and spaced model names", () => {
+    const unknown = describeOcrFailure(
+      "SOME_NEW_CODE",
+      "SOME_NEW_CODE: something broke [my-custom-model: 503 down]",
+    );
+    expect(unknown.detail).toBe("something broke");
+
+    const unspaced = describeOcrFailure(
+      "MODEL_FAILED",
+      "MODEL_FAILED: all models unavailable[my-custom-model: 429 quota]",
+    );
+    expect(unspaced.detail).toBe("all models unavailable");
+
+    const spacedModel = describeOcrFailure(
+      "PARSE_FAILED",
+      "PARSE_FAILED: model my custom model: response was not valid JSON (bad)",
+    );
+    expect(spacedModel.detail).toBe("response was not valid JSON (bad)");
+  });
+
   it("falls back to the default detail when the message is blank", () => {
     expect(describeOcrFailure("NETWORK", "  ").detail).toContain("lost contact");
   });

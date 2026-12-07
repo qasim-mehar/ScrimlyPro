@@ -149,36 +149,25 @@ const FAILURE_COPY: Record<
 function sanitizeServerDetail(message: string): string {
   let detail = message.trim();
   // Strip EVERY leading raw-code prefix: GeminiError messages are
-  // `${code}: ${detail}`, and VALIDATION_FAILED nests a second code
-  // (`VALIDATION_FAILED: BAD_PLACEMENTS: duplicate placement 3`).
-  const codePrefixes = [
-    ...Object.keys(FAILURE_COPY),
-    "BAD_PLACEMENTS",
-    "BAD_KILLS",
-  ];
-  let stripped = true;
-  while (stripped) {
-    stripped = false;
-    for (const known of codePrefixes) {
-      if (detail.startsWith(`${known}:`)) {
-        detail = detail.slice(known.length + 1).trim();
-        stripped = true;
-        break;
-      }
-    }
+  // `${code}: ${detail}`, VALIDATION_FAILED nests a second code
+  // (`VALIDATION_FAILED: BAD_PLACEMENTS: duplicate placement 3`), and a
+  // future/unknown code must not survive either — any leading ALL-CAPS
+  // code-shaped token goes, repeatedly.
+  for (;;) {
+    const prefix = detail.match(/^[A-Z][A-Z0-9_]{2,}:\s*/);
+    if (!prefix) break;
+    detail = detail.slice(prefix[0].length).trim();
   }
   // Producer details end in a bracketed provider segment in several shapes
   // (`[model status 429]`, `[model: 429 RESOURCE_EXHAUSTED …]`), and the
-  // 120-char provider slice may itself contain brackets — so when the
-  // message ends with `]`, cut from the first ` [` segment opener to the
-  // end rather than trying to match one bracket pair.
-  if (detail.endsWith("]")) {
-    const open = detail.indexOf(" [");
-    if (open !== -1) detail = detail.slice(0, open).trim();
-  }
+  // 120-char provider slice may itself contain brackets — a `[` in these
+  // machine details always opens that trailing segment, so cut from the
+  // first `[` to the end (no bracket pair matching to defeat).
+  const bracketOpen = detail.indexOf("[");
+  if (bracketOpen !== -1) detail = detail.slice(0, bracketOpen).trim();
   // `model <name>: response was not valid JSON (…)` (PARSE_FAILED) names the
   // internal model mid-sentence — drop that segment, keep the human reason.
-  detail = detail.replace(/^model\s+\S+:\s*/i, "");
+  detail = detail.replace(/^model\s+.+?:\s+/i, "");
   detail = detail.replace(/\bgemini-[\w.-]+/gi, "the reader");
   return detail.trim();
 }
