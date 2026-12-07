@@ -124,6 +124,11 @@ export const matches = pgTable(
       .notNull()
       .default("draft"),
     rawSquadData: jsonb("raw_squad_data").$type<RawSquad[]>(),
+    // Teams the organizer marked "did not play" for this match (review
+    // escape hatch). Absent teams get NO match_results row; the list is
+    // written at confirm time (validated against the session roster) and
+    // survives unlock so a reopened draft does not need re-marking.
+    absentTeamIds: jsonb("absent_team_ids").$type<string[]>().notNull().default([]),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
       .notNull()
       .defaultNow(),

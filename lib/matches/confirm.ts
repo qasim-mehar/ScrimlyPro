@@ -41,6 +41,15 @@ export type ConfirmMatchInput = {
    * smuggle in new conflicts that were never shown.
    */
   duplicatePlayerKey?: string;
+  /**
+   * Teams marked "did not play" for this match. Re-validated server-side
+   * against the session roster re-derived below (coverage, both-mapped,
+   * foreign-id and at-least-one-row rules live in validateMapping) and
+   * persisted on the match. Absent teams get no match_results row.
+   * Omitted means the pre-existing full-lobby behaviour (and clears any
+   * previously stored list on re-confirm).
+   */
+  absentTeamIds?: readonly string[];
 };
 
 export type ConfirmMatchResult = { ok: true } | { ok: false; message: string };
@@ -118,8 +127,10 @@ export async function confirmMatch(
   // these exact rows just above, so a hand-crafted payload without a
   // matching acknowledgement is refused here even if a client UI let it
   // through.
+  const absentTeamIds = input.absentTeamIds ?? [];
   const issues = validateMapping(rows, teamNames.size, teamNames, {
     acknowledgeDuplicatePlayers,
+    absentTeamIds,
   });
   const blockingIssues = issues.filter((issue) => !issue.acknowledged);
   if (blockingIssues.length > 0) {
@@ -184,9 +195,14 @@ export async function confirmMatch(
       }
     }
 
+    // Persist the absent list with the confirm (cleared/updated on
+    // re-confirm). It survives unlockMatch untouched — that path only
+    // replaces status/confirmedAt — so a reopened draft reloads the
+    // organizer's marks instead of requiring them again. Absent teams
+    // have no rows above, hence no match_results rows here.
     await tx
       .update(matches)
-      .set({ status: "confirmed", confirmedAt })
+      .set({ status: "confirmed", confirmedAt, absentTeamIds: [...absentTeamIds] })
       .where(eq(matches.id, matchId));
   });
 

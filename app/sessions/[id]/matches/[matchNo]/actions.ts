@@ -29,7 +29,22 @@ export async function confirmMatchAction(
   // Exact conflict-set key the organizer acknowledged; confirmMatch
   // re-derives it from the submitted rows and refuses on any mismatch.
   duplicatePlayerKey?: string,
+  // Teams marked "did not play" for this match. Shape-checked here
+  // (a string array); semantics — coverage, session membership, never
+  // both mapped and absent — are re-validated in confirmMatch against
+  // the roster re-derived server-side, never trusted from the client.
+  absentTeamIds?: string[],
 ): Promise<ConfirmMatchResult> {
+  if (
+    absentTeamIds !== undefined &&
+    (!Array.isArray(absentTeamIds) ||
+      absentTeamIds.some((id) => typeof id !== "string"))
+  ) {
+    return {
+      ok: false,
+      message: "Cannot confirm: the absent-teams list is invalid.",
+    };
+  }
   const { user } = await requireSessionAccess(sessionId);
   const result = await withUserDb({ sub: user.id }, async (userDb) => {
     const matchRow =
@@ -57,6 +72,7 @@ export async function confirmMatchAction(
       acknowledgeDuplicatePlayers: acknowledgeDuplicatePlayers === true,
       duplicatePlayerKey:
         typeof duplicatePlayerKey === "string" ? duplicatePlayerKey : undefined,
+      absentTeamIds,
     });
   });
   if (result.ok) revalidatePath(`/sessions/${sessionId}`);
@@ -201,9 +217,11 @@ export async function reparseAction(
     if (!matchRow) {
       return { ok: false, message: "Match not found in this session." } as const;
     }
+    // Discarding the read also discards its "did not play" marks — they
+    // described the unlocked read, not whatever gets uploaded next.
     await userDb
       .update(matches)
-      .set({ rawSquadData: null })
+      .set({ rawSquadData: null, absentTeamIds: [] })
       .where(eq(matches.id, matchRow.id));
     return { ok: true } as const;
   });

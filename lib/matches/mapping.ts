@@ -21,7 +21,10 @@ export type MappingIssueCode =
   | "DUPLICATE_TEAM"
   | "DUPLICATE_PLAYER"
   | "BAD_PLACEMENTS"
-  | "BAD_SQUAD_SIZE";
+  | "BAD_SQUAD_SIZE"
+  | "ABSENT_CONFLICT"
+  | "UNKNOWN_TEAM"
+  | "NO_ROWS";
 
 export type MappingIssue = {
   code: MappingIssueCode;
@@ -42,7 +45,36 @@ export type ValidateMappingOptions = {
    * re-enforced server-side in confirmMatch — never trusted blindly).
    */
   acknowledgeDuplicatePlayers?: boolean;
+  /**
+   * Teams marked "did not play" for this match. Coverage rule: every
+   * registered team is either mapped to exactly one row or marked absent
+   * (`rows.length + absentTeamIds.length === teamCount`), a team is never
+   * both, absent ids belong to this session, and at least one row must
+   * remain. Omitted/empty is the pre-existing behaviour (full-lobby rows
+   * only). Session membership of absent (and mapped) ids is enforced
+   * whenever the caller supplies the session's team roster via
+   * `teamNames` — the form and confirmMatch both do.
+   */
+  absentTeamIds?: readonly string[];
 };
+
+/** Mark a team absent ("did not play"). Pure; de-duplicates. */
+export function markTeamAbsent(
+  absentTeamIds: readonly string[],
+  teamId: string,
+): string[] {
+  return absentTeamIds.includes(teamId)
+    ? [...absentTeamIds]
+    : [...absentTeamIds, teamId];
+}
+
+/** Undo a "did not play" mark. Pure. */
+export function unmarkTeamAbsent(
+  absentTeamIds: readonly string[],
+  teamId: string,
+): string[] {
+  return absentTeamIds.filter((id) => id !== teamId);
+}
 
 export type DuplicatePlayerConflict = {
   /** Normalized name (lib/matching/normalizeName). */
@@ -173,6 +205,12 @@ export function sanitizeSquads(squads: RawSquad[]): CleanSquad[] {
  * shape — the read outran the setup — and the message says so instead of
  * telling the organizer to add squads that are already there.
  *
+ * Absent coverage (`options.absentTeamIds`, "did not play"): rows plus
+ * absent teams must cover the lobby exactly, a team is never both mapped
+ * and absent, absent ids (and mapped ids, when the roster is supplied)
+ * must belong to this session, and at least one row must remain. Absent
+ * teams are NOT squads: placements still run 1..rows.length.
+ *
  * teamNames is optional (spec signature is rows + teamCount); duplicate
  * messages fall back to the raw teamId when a name is unavailable.
  *
@@ -204,16 +242,85 @@ export function validateMapping(
   // more rows with all-distinct teams is impossible (only teamCount teams).
   // The gate is identical in strength; only the more-rows copy changed (it
   // previously told organizers to add squads that were already present).
-  if (rows.length < teamCount) {
+  // Absent teams ("did not play") count toward coverage alongside rows;
+  // with no absent list the copy and behaviour are exactly as before.
+  const absentTeamIds = options?.absentTeamIds ?? [];
+  const coveredCount = rows.length + absentTeamIds.length;
+  if (coveredCount < teamCount) {
     issues.push({
       code: "MISSING_ROWS",
-      message: `Match covers ${rows.length} of ${teamCount} teams — add the missing squads (add-row) before confirming.`,
+      message:
+        absentTeamIds.length > 0
+          ? `Match covers ${rows.length} squads + ${absentTeamIds.length} absent teams = ${coveredCount} of ${teamCount} teams — add the missing squads or mark the remaining teams absent ("did not play") before confirming.`
+          : `Match covers ${rows.length} of ${teamCount} teams — add the missing squads (add-row) before confirming.`,
     });
-  } else if (rows.length > teamCount) {
+  } else if (coveredCount > teamCount) {
     issues.push({
       code: "MISSING_ROWS",
-      message: `Match has ${rows.length} squads for ${teamCount} teams — there are more squads than registered teams. Fix the session team count or remove the extra rows before confirming.`,
+      message:
+        absentTeamIds.length > 0
+          ? `Match has ${rows.length} squads and ${absentTeamIds.length} absent teams for ${teamCount} teams — together they exceed the registered teams. Remove the extra rows or un-mark absent teams before confirming.`
+          : `Match has ${rows.length} squads for ${teamCount} teams — there are more squads than registered teams. Fix the session team count or remove the extra rows before confirming.`,
     });
+  }
+
+  if (rows.length === 0) {
+    issues.push({
+      code: "NO_ROWS",
+      message:
+        "At least one squad row must remain — a match cannot be confirmed with every team absent.",
+    });
+  }
+
+  // Absent integrity: no id twice, never both mapped and absent, and —
+  // when the session roster is supplied — every absent (and mapped) id
+  // belongs to this session. confirmMatch always supplies the roster
+  // re-derived from the DB, so a hand-crafted foreign id cannot pass.
+  const absentCounts = new Map<string, number>();
+  for (const teamId of absentTeamIds) {
+    absentCounts.set(teamId, (absentCounts.get(teamId) ?? 0) + 1);
+  }
+  const mappedTeamIds = new Set<string>();
+  for (const row of rows) {
+    if (row.teamId !== null) mappedTeamIds.add(row.teamId);
+  }
+  for (const [teamId, count] of absentCounts) {
+    const name = teamNames?.get(teamId) ?? teamId;
+    if (count > 1) {
+      issues.push({
+        code: "ABSENT_CONFLICT",
+        message: `Team "${name}" is marked absent ("did not play") more than once.`,
+      });
+    }
+    if (mappedTeamIds.has(teamId)) {
+      issues.push({
+        code: "ABSENT_CONFLICT",
+        message: `Team "${name}" is both mapped to a squad and marked absent ("did not play") — a team cannot be both.`,
+      });
+    }
+    if (teamId === "" || (teamNames !== undefined && !teamNames.has(teamId))) {
+      issues.push({
+        code: "UNKNOWN_TEAM",
+        message: `Absent team "${teamId}" is not a team in this session.`,
+      });
+    }
+  }
+  if (teamNames !== undefined) {
+    const placementsByUnknownTeam = new Map<string, number[]>();
+    for (const row of rows) {
+      if (row.teamId !== null && !teamNames.has(row.teamId)) {
+        const list = placementsByUnknownTeam.get(row.teamId);
+        if (list) list.push(row.placement);
+        else placementsByUnknownTeam.set(row.teamId, [row.placement]);
+      }
+    }
+    for (const [teamId, placements] of placementsByUnknownTeam) {
+      const sorted = [...placements].sort((a, b) => a - b);
+      issues.push({
+        code: "UNKNOWN_TEAM",
+        message: `Placement ${sorted.join(" and ")}: team "${teamId}" is not a team in this session.`,
+      });
+    }
   }
 
   const placementsByTeam = new Map<string, number[]>();

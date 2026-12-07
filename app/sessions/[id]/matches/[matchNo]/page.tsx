@@ -57,6 +57,7 @@ export default async function MatchPage({
             id: matches.id,
             status: matches.status,
             rawSquadData: matches.rawSquadData,
+            absentTeamIds: matches.absentTeamIds,
           })
           .from(matches)
           .where(and(eq(matches.sessionId, sessionId), eq(matches.matchNo, matchNo)))
@@ -97,6 +98,10 @@ export default async function MatchPage({
       squads,
       teamRows,
       rosterRows,
+      // Stored "did not play" marks from a previous confirm + unlock —
+      // reopened drafts reload them instead of re-marking. Defensive
+      // `?? []`: rows predating migration 0044 read back the default.
+      absentTeamIds: match?.absentTeamIds ?? [],
     };
   });
 
@@ -144,6 +149,7 @@ export default async function MatchPage({
             squads={data.squads}
             teams={data.teamRows}
             rosters={data.rosterRows}
+            absentTeamIds={data.absentTeamIds}
           />
         ) : (
           <UploadPanel
@@ -165,6 +171,7 @@ function MatchReview({
   squads,
   teams: teamRows,
   rosters: rosterRows,
+  absentTeamIds,
 }: {
   sessionId: string;
   matchNo: number;
@@ -172,6 +179,7 @@ function MatchReview({
   squads: RawSquad[];
   teams: Array<{ id: string; name: string }>;
   rosters: Array<{ teamId: string; playerNorm: string; displayName: string }>;
+  absentTeamIds: string[];
 }) {
   const ordered = sanitizeSquads(squads);
   const suggestions: ReviewSuggestion[] = suggestMappings(
@@ -191,6 +199,7 @@ function MatchReview({
       teams={teamRows}
       initialSquads={ordered}
       suggestions={suggestions}
+      initialAbsentTeamIds={absentTeamIds}
     />
   );
 }
