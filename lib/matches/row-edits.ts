@@ -30,6 +30,12 @@
  *     row never shows another row's suggestion as its own.
  *   - Merge squadTag is the first non-empty tag in placement order
  *     (lower-placement row first; whitespace-only counts as empty).
+ *   - Merge never crosses the guest boundary: rows whose `isGuest` flags
+ *     differ (only literal `true` counts) return the input UNCHANGED. The
+ *     flag is row-level — a merged row cannot mark some players guest and
+ *     others competitive, so inheriting either row's flag would silently
+ *     score guest players or exclude competitive ones. Unticking guest on
+ *     one row first is the explicit escape hatch.
  *   - Merge teamId is the single mapped team when exactly one DISTINCT
  *     team is mapped across the two rows (one mapped, or both mapped to
  *     the same team); two different mapped teams merge to null — the
@@ -115,8 +121,8 @@ function unionPlayers<P extends { name: string; kills: number }>(
 /**
  * Merge the rows `aKey`/`bKey` into one (see the file header for the
  * pinned rules), then renumber 1..N. Invalid selections — same key,
- * either key missing, or fewer than two rows — return the input
- * unchanged (same reference).
+ * either key missing, fewer than two rows, or one guest + one
+ * competitive row — return the input unchanged (same reference).
  */
 export function mergeRows<T extends RowEditRow>(
   rows: readonly T[],
@@ -130,6 +136,9 @@ export function mergeRows<T extends RowEditRow>(
 
   const a = rows[aIndex]!;
   const b = rows[bIndex]!;
+  // Guest boundary (see header): mixed guest/competitive merges have no
+  // lossless outcome — refuse like every other invalid selection.
+  if ((a.isGuest === true) !== (b.isGuest === true)) return rows as T[];
   // Lower placement wins position/tag/player order; a placement tie
   // breaks toward the earlier row in INPUT order (never argument order,
   // so mergeRows(rows,a,b) === mergeRows(rows,b,a) even then).

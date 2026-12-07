@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 
 import type { Db } from "@/lib/db/client";
 import { matches, sessions, teams } from "@/lib/db/schema";
+import { findDuplicateSquads } from "@/lib/matches/duplicate-squads";
 import { normalizeName } from "@/lib/matching/normalize";
 import { orgMemberPredicate } from "@/lib/orgs/orgs";
 
@@ -73,8 +74,9 @@ function failure(code: AddTeamsErrorCode, message: string): AddTeamsResult {
  *
  * Server-side re-validation mirrors the diagnosis's structural rules
  * (validate-before-trust, like confirmMatch): placements must run exactly
- * 1..draft-length and no normalized player may appear in two squads, or
- * the action refuses — growing a session from a structurally broken draft
+ * 1..draft-length, no normalized player may appear in two squads, and no
+ * pair may carry duplicate-squad evidence (lib/matches/duplicate-squads),
+ * or the action refuses — growing a session from a structurally broken draft
  * is never offered by the UI and must not become possible by invoking the
  * action directly. The suggestion-evidence threshold stays advisory (the
  * card's primary recommendation): an organizer who has SEEN the pictures
@@ -207,6 +209,19 @@ export async function addTeamsToSession(
       return failure(
         "INVALID_DRAFT",
         "This saved read has the same player in more than one squad. Fix the rows or replace the pictures before adding teams.",
+      );
+    }
+    // Same detector the diagnosis card uses (lib/matches/team-count-
+    // diagnosis.ts: duplicateSquads > 0 → fix-read, never fix-session):
+    // an all-drift re-read shares NO exact normalized player, so the check
+    // above passes it — invoking this action directly must not grow the
+    // session from a draft the UI would block. No suggestions are passed:
+    // the server has none at this layer, and the same-team suggestion
+    // signal (+1) is unreachable from the one-to-one suggestion engine.
+    if (findDuplicateSquads(draftSquads).length > 0) {
+      return failure(
+        "INVALID_DRAFT",
+        "This saved read looks like the same squad was read twice. Fix the rows or replace the pictures before adding teams.",
       );
     }
 

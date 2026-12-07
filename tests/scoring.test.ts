@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import type { ScoringRules } from "@/lib/db/schema";
 import {
   SUPER_RULES,
@@ -224,7 +227,24 @@ describe("computeStandings", () => {
     );
     expect(standings[0]).toMatchObject({ wwcd: 1, pp: 16, kp: 3, total: 19 });
   });
+});
 
+describe("ops-script standings digests thread is_guest (source-pin)", () => {
+  // backup/restore/golden recompute standings to digest-compare restores;
+  // a guest placement-1 counted there (10pp + kills) would produce a digest
+  // differing from what the app shows (all-zero). Each pg-side query must select
+  // is_guest and map it onto computeStandings' ResultRow.isGuest.
+  it.each(["scripts/backup-db.mjs", "scripts/restore-test.mjs", "scripts/golden-check.ts"])(
+    "%s selects is_guest and maps it",
+    (file) => {
+      const src = readFileSync(join(process.cwd(), file), "utf8");
+      expect(src).toContain("r.is_guest");
+      expect(src).toContain("isGuest: r.is_guest === true");
+    },
+  );
+});
+
+describe("guest rows in unknown-team guard", () => {
   it("an unknown-team GUEST row still throws (guest skip never hides a broken query)", () => {
     expect(() =>
       computeStandings(

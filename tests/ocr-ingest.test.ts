@@ -119,6 +119,24 @@ describe("ingestMatchOcr", () => {
       expect(rows[0]?.rawSquadData).toEqual(SAMPLE_MATCHES[0]);
     });
 
+    it("sample mode + consensus → CONSENSUS_UNAVAILABLE recorded, never a silent empty outcome", async () => {
+      stubSampleMode();
+
+      const result = await ingestMatchOcr(db, {
+        sessionId: "s1",
+        matchNo: 1,
+        images: IMAGES,
+        consensus: true,
+      });
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.readWarnings).toEqual([{ code: "CONSENSUS_UNAVAILABLE" }]);
+
+      const rows = await db.select().from(matches);
+      expect(rows[0]?.readWarnings).toEqual([{ code: "CONSENSUS_UNAVAILABLE" }]);
+    });
+
     it("matchNo 4 → SAMPLE_UNAVAILABLE (fixtures cover 1–3)", async () => {
       stubSampleMode();
 

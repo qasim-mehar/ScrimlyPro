@@ -260,6 +260,12 @@ export function consensusUnavailableWarning(): ReadWarning {
  * summary, with `omitted` counting the rest — never image data, only the
  * compared strings/counts. Omitting the argument keeps the legacy
  * summary-only shape byte-identical for old callers.
+ *
+ * `diffs` is the source of truth for how many differences exist: kept
+ * details are capped at BOTH MAX_CONSENSUS_DIFFERENCES and diffs.length,
+ * and `omitted` is diffs.length − kept — so a caller handing mismatched
+ * arrays can never persist a summary/details pair that disagrees about
+ * the count (the sole prod caller passes the comparator's parallel pair).
  */
 export function consensusDisagreementWarning(
   diffs: readonly string[],
@@ -277,8 +283,10 @@ export function consensusDisagreementWarning(
   if (!differences || differences.length === 0) {
     return { code: "CONSENSUS_DISAGREEMENT", summary };
   }
-  const kept = differences.slice(0, MAX_CONSENSUS_DIFFERENCES);
-  const omitted = differences.length - kept.length;
+  const kept = differences
+    .slice(0, MAX_CONSENSUS_DIFFERENCES)
+    .slice(0, diffs.length);
+  const omitted = diffs.length - kept.length;
   return omitted > 0
     ? { code: "CONSENSUS_DISAGREEMENT", summary, differences: kept, omitted }
     : { code: "CONSENSUS_DISAGREEMENT", summary, differences: kept };

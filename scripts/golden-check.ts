@@ -66,7 +66,7 @@ for (const { id: sessionId } of sessionIds) {
   ).map((t) => ({ id: t.id, name: t.name, logoUrl: t.logo_url }));
   const pgResults = (
     await sql`
-      select r.team_id, r.placement, r.kills, r.placement_points
+      select r.team_id, r.placement, r.kills, r.placement_points, r.is_guest
       from match_results r join matches m on m.id = r.match_id
       where m.session_id = ${sessionId}`
   ).map((r) => ({
@@ -74,6 +74,9 @@ for (const { id: sessionId } of sessionIds) {
     placement: r.placement,
     kills: r.kills,
     placementPoints: r.placement_points,
+    // Guest rows (migration 0045) score zero in the app — the digest must
+    // agree. The legacy SQLite side predates the column, so it stays unset.
+    isGuest: r.is_guest === true,
   }));
 
   const pre = standingsFromRows(rules, legacyTeams, legacyResults);

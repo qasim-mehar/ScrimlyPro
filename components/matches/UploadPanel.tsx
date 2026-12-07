@@ -17,6 +17,7 @@ import { CameraIcon } from "@/components/dashboard/icons";
 import { startManualEntryAction } from "@/app/sessions/[id]/matches/[matchNo]/actions";
 import { MAX_IMAGES, MAX_IMAGE_BYTES, TOTAL_PAYLOAD_BYTES } from "@/lib/ocr/form";
 import {
+  canStartNewUpload,
   describeOcrFailure,
   ocrJobStorageKey,
   panelActions,
@@ -332,6 +333,7 @@ export function UploadPanel({
     if (error) failureHeadingRef.current?.focus();
   }, [error]);
 
+
   // 1s ticker so the waiting state can show elapsed time.
   useEffect(() => {
     if (!busy || scanStartedAt === null) return;
@@ -491,6 +493,18 @@ export function UploadPanel({
       return null;
     }
   }
+
+  /**
+   * True while a stored 202 ticket is resumable (STATUS_FAILED / NETWORK
+   * error + live ticket in storage): the main parse button stays disabled
+   * so no second upload can overwrite the ticket, orphan the running scan,
+   * and persist + meter a second job for the same screenshots — the
+   * panel's Retry resumes polling instead. Derived during render (the
+   * error state change re-renders with storage already holding the ticket);
+   * `error` only ever becomes non-null client-side, after the POST saved it.
+   */
+  const hasLiveTicket =
+    error !== null && !canStartNewUpload(error.code, readStoredJob() !== null);
 
   /**
    * Panel Retry. After STATUS_FAILED/NETWORK the stored 202 ticket was kept
@@ -704,6 +718,9 @@ export function UploadPanel({
     // The normal button relies on committed state; a PREP_FAILED retry passes
     // the freshly-prepared snapshot so it does not hit a stale `allPrepared`.
     if (frames === undefined && (preparing || !allPrepared)) return;
+    // A resumable 202 ticket owns this screenshot set: never POST a second
+    // job over it (the panel's Retry resumes polling instead).
+    if (frames === undefined && hasLiveTicket) return;
     const source = frames ?? queue;
     if (source.length === 0 || source.some((q) => q.prepared === null)) return;
     const plan = selectFrames(
@@ -1041,7 +1058,9 @@ export function UploadPanel({
 
       <button
         type="button"
-        disabled={busy || preparing || !allPrepared || activeFiles.length === 0}
+        disabled={
+          busy || preparing || !allPrepared || activeFiles.length === 0 || hasLiveTicket
+        }
         onClick={() => {
           void handleParse();
         }}

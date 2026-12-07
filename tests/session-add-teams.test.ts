@@ -404,6 +404,33 @@ describe("addTeamsToSession", () => {
     expect(await teamRows(db)).toHaveLength(16);
   });
 
+  it("structurally broken draft (all-drift duplicate squad, no shared exact player) → refused server-side, zero writes", async () => {
+    await seedSession(db, {
+      draftSquads: 19,
+      draftMutate: (squads) => {
+        // Placement 19 is an all-drift re-read of placement 2: same tag,
+        // every name drifted by one edit, zero shared normalized players —
+        // the exact-duplicate check passes, duplicate-squad evidence does not.
+        squads[1]!.squadTag = "XYZ";
+        squads[18]!.squadTag = "XYZ";
+        squads[18]!.players = [{ name: "Player2x", kills: 0 }];
+      },
+    });
+
+    const result = await addTeamsToSession(db, {
+      sessionId: "s1",
+      matchNo: 1,
+      names: ["A", "B", "C"],
+      userId: OWNER,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe("INVALID_DRAFT");
+    expect(await storedTeamCount(db)).toBe(16);
+    expect(await teamRows(db)).toHaveLength(16);
+  });
+
   it("concurrent fix attempts: exactly one succeeds, the other is a typed refusal (never a thrown unique violation)", async () => {
     await seedSession(db, { draftSquads: 19 });
 

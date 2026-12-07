@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  canStartNewUpload,
   describeOcrFailure,
   ocrJobStorageKey,
   panelActions,
@@ -57,6 +58,17 @@ describe("describeOcrFailure — plain language for every code", () => {
     const copy = describeOcrFailure("MODEL_FAILED", "model exploded on frame 3");
     expect(copy.detail).toBe("model exploded on frame 3");
     expect(copy.title).toBe("We couldn't read those screenshots");
+  });
+
+  it("strips the raw code prefix and bracketed provider segment from the detail", () => {
+    const copy = describeOcrFailure(
+      "MODEL_FAILED",
+      "MODEL_FAILED: all models unavailable [gemini-3.5-flash-lite status 429]",
+    );
+    expect(copy.detail).toBe("all models unavailable");
+    expect(copy.detail).not.toContain("MODEL_FAILED");
+    expect(copy.detail).not.toContain("gemini-");
+    expect(copy.detail).not.toContain("429");
   });
 
   it("falls back to the default detail when the message is blank", () => {
@@ -176,6 +188,15 @@ describe("failure-panel decisions (pure)", () => {
     }
     // No ticket → always the normal retry path.
     expect(panelRetryMode("STATUS_FAILED", false)).toBe("retry-files");
+  });
+
+  it("blocks a fresh upload only while a ticket is resumable (no duplicate charge)", () => {
+    expect(canStartNewUpload("STATUS_FAILED", true)).toBe(false);
+    expect(canStartNewUpload("NETWORK", true)).toBe(false);
+    expect(canStartNewUpload("STATUS_FAILED", false)).toBe(true);
+    expect(canStartNewUpload("MODEL_FAILED", true)).toBe(true);
+    expect(canStartNewUpload(null, true)).toBe(true);
+    expect(canStartNewUpload(null, false)).toBe(true);
   });
 
   it("marks a file unreadable only after a real decode failure", () => {

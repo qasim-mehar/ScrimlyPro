@@ -130,14 +130,14 @@ wins.**
   lint package, not the runtime version.
 - **Postgres** (Supabase-compatible; `postgres.js` driver) + **Drizzle ORM**
   (`drizzle-orm/pg-core`), migrations versioned in `db/migrations/`
-  (13 SQL migrations; see §5/§9).
+  (17 SQL migrations; see §5/§9).
 - **Supabase auth** (GoTrue) via `@supabase/ssr`; **FORCE RLS** on every table.
 - **`@google/genai` ^2.21.0** for OCR — the API key exists ONLY inside
   `app/api/ocr/route.ts` (server).
 - **`html-to-image`** for client-side PNG graphic export (1080×1620 exact).
-- **Vitest ^4.1.12** — currently **105 test files / ~1,748 `it()`/`test()`
-  declarations** (older revisions' "103 files / ~1,418", "82 files / ~1,050"
-  and "~600+" figures are stale): pure-logic tests +
+- **Vitest ^4.1.12** — currently **123 test files / ~1,880 `it()`/`test()`
+  declarations**:
+  pure-logic tests +
   DB/RLS/API integration tests on throwaway databases. `maxWorkers: 2`,
   `hookTimeout: 180s`, `testTimeout: 30_000` are deliberate reliability levers.
 - The OCR waiting room (`lib/gemini/queue.ts`) is hand-rolled with **zero new

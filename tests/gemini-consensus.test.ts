@@ -296,6 +296,35 @@ describe("consensus warning constructors", () => {
     expect(legacyOnly).not.toHaveProperty("omitted");
   });
 
+  it("mismatched diffs/details arrays cannot desync summary vs details (diffs is the count source of truth)", () => {
+    const diff = (placement: number) => ({
+      placement,
+      what: "kills" as const,
+      first: "1",
+      second: "2",
+    });
+    // More diffs than details: omitted counts the diffs not persisted.
+    const manyDiffs = consensusDisagreementWarning(
+      Array.from({ length: 26 }, (_, i) => `placement ${i + 1}: differs`),
+      [diff(1)],
+    );
+    expect(manyDiffs.code).toBe("CONSENSUS_DISAGREEMENT");
+    if (manyDiffs.code !== "CONSENSUS_DISAGREEMENT") return;
+    expect(manyDiffs.differences).toHaveLength(1);
+    expect(manyDiffs.omitted).toBe(25);
+
+    // More details than diffs: details are capped at the diff count and
+    // no phantom omitted count appears.
+    const manyDetails = consensusDisagreementWarning(
+      ["placement 1: differs", "placement 2: differs"],
+      Array.from({ length: 26 }, (_, i) => diff(i + 1)),
+    );
+    expect(manyDetails.code).toBe("CONSENSUS_DISAGREEMENT");
+    if (manyDetails.code !== "CONSENSUS_DISAGREEMENT") return;
+    expect(manyDetails.differences).toHaveLength(2);
+    expect(manyDetails).not.toHaveProperty("omitted");
+  });
+
   it("long diff lists are capped with a counted tail — never an unbounded summary", () => {
     const diffs = Array.from(
       { length: MAX_CONSENSUS_DIFF_SUMMARY + 3 },

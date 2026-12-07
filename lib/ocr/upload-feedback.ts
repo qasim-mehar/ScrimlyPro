@@ -4,7 +4,9 @@
  * Failure-visibility law: no OCR failure may headline a raw error code, render
  * blank, or leave the user without a next step. `describeOcrFailure` maps
  * every known code — and any unknown one — to plain language; a server
- * message, when present, is preserved verbatim as the detail. The storage
+ * message, when present, is preserved as the detail with its raw error-code
+ * prefix and any bracketed provider segment (model name + status) stripped.
+ * The storage
  * helpers let an in-flight scan resume polling after navigation/refresh
  * (sessionStorage is scoped per session+match and validated on read — a
  * stale, corrupt, or foreign stored job is ignored, never auto-resumed).
@@ -139,10 +141,29 @@ const FAILURE_COPY: Record<
 };
 
 /**
+ * Strip the machinery a server message can carry into user-visible copy:
+ * GeminiError's message is `${code}: ${detail}` and its detail can end in a
+ * bracketed provider segment (`[gemini-3.5-flash-lite status 429]`). The
+ * specific human reason stays; the raw code and internal model names go.
+ */
+function sanitizeServerDetail(message: string): string {
+  let detail = message.trim();
+  for (const known of Object.keys(FAILURE_COPY)) {
+    if (detail.startsWith(`${known}:`)) {
+      detail = detail.slice(known.length + 1).trim();
+      break;
+    }
+  }
+  detail = detail.replace(/\s*\[[^\]]*status[^\]]*\]\s*$/i, "").trim();
+  return detail;
+}
+
+/**
  * Plain-language copy for an OCR failure. Unknown codes (including empty or
  * undefined) get the honest fallback — never an empty or undefined result.
- * A non-empty server `message` is preserved as the detail so the specific
- * reason the server reported stays visible.
+ * A non-empty server `message` is preserved as the detail (sanitized of its
+ * raw code prefix / provider segment) so the specific reason the server
+ * reported stays visible in plain language.
  */
 export function describeOcrFailure(
   code: string | null | undefined,
@@ -150,7 +171,8 @@ export function describeOcrFailure(
 ): OcrFailureCopy {
   const key = typeof code === "string" && code.trim().length > 0 ? code.trim() : "UNKNOWN";
   const base = FAILURE_COPY[key] ?? FAILURE_COPY["UNKNOWN"]!;
-  const serverMessage = typeof message === "string" ? message.trim() : "";
+  const serverMessage =
+    typeof message === "string" ? sanitizeServerDetail(message) : "";
   // GEMINI_NO_KEY's server message names internal configuration — never show
   // it verbatim; the curated copy above carries the honest user version.
   const preserveServerMessage = key !== "GEMINI_NO_KEY";
@@ -217,6 +239,20 @@ export function panelRetryMode(
     (errorCode === "STATUS_FAILED" || errorCode === "NETWORK")
     ? "resume"
     : "retry-files";
+}
+
+/**
+ * The main "Read screenshots" button's mirror of `panelRetryMode`: while a
+ * stored 202 ticket is resumable (STATUS_FAILED / NETWORK with a live
+ * ticket), starting a NEW upload would orphan the running scan and can
+ * double-charge for one screenshot set — the panel's Retry (resume) is the
+ * only sanctioned path. Every other state may start a fresh upload.
+ */
+export function canStartNewUpload(
+  errorCode: string | null | undefined,
+  hasStoredJob: boolean,
+): boolean {
+  return panelRetryMode(errorCode, hasStoredJob) !== "resume";
 }
 
 export type QueueFileStatus = "ready" | "unreadable" | "preparing";

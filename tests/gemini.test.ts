@@ -184,6 +184,30 @@ describe("validateSquads", () => {
     }
   });
 
+  it("V3: squad omitting `players` → BAD_KILLS as a value, never a thrown TypeError", () => {
+    const squads = makeValidSquads();
+    delete (squads[0] as Partial<RawSquad>).players;
+    const result = validateSquads(squads, 16);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.failure.code).toBe("BAD_KILLS");
+  });
+
+  it("V3: null player entry → BAD_KILLS as a value, never a thrown TypeError", () => {
+    const squads = makeValidSquads();
+    (squads[0]!.players as unknown[])[0] = null;
+    const result = validateSquads(squads, 16);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.failure.code).toBe("BAD_KILLS");
+  });
+
+  it("V3: null squad entry → BAD_PLACEMENTS as a value, never a thrown TypeError", () => {
+    const squads = makeValidSquads() as unknown[];
+    squads[3] = null;
+    const result = validateSquads(squads as RawSquad[], 16);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.failure.code).toBe("BAD_PLACEMENTS");
+  });
+
   it("V3: kills 16 → ok (Rondo-inflated 16–19 are legit, bound is 0–20)", () => {
     const squads = makeValidSquads();
     squads[0].players[0] = player("P1-0", 16);
@@ -565,6 +589,24 @@ describe("parseMatchSquads", () => {
     const prompt = String(parts[parts.length - 1].text);
     expect(prompt).toContain(
       "Previous extraction failed: BAD_PLACEMENTS: duplicate placement 1",
+    );
+  });
+
+  it("malformed shape (squad without players) then valid → corrective retry, retried true", async () => {
+    stubModelEnv();
+    const malformed = makeValidSquads() as unknown as Array<Record<string, unknown>>;
+    delete malformed[0]!.players;
+    const callModel = vi.fn(async () => VALID_TEXT);
+    callModel.mockImplementationOnce(async () => JSON.stringify(malformed));
+
+    const result = await parseMatchSquads(IMAGES, 16, { callModel });
+
+    expect(result.retried).toBe(true);
+    expect(result.squads).toHaveLength(16);
+    expect(callModel).toHaveBeenCalledTimes(2);
+    const [, parts] = mockCalls(callModel)[1];
+    expect(String(parts[parts.length - 1].text)).toContain(
+      "Previous extraction failed: BAD_KILLS:",
     );
   });
 

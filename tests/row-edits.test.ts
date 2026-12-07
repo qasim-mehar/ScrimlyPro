@@ -16,6 +16,7 @@ function row(
     squadTag?: string;
     teamId?: string | null;
     players?: Array<{ name: string; kills: number }>;
+    isGuest?: boolean;
   } = {},
 ): RowEditRow {
   return {
@@ -24,6 +25,7 @@ function row(
     squadTag: opts.squadTag ?? "",
     teamId: opts.teamId ?? null,
     players: opts.players ?? [{ name: `P-${key}`, kills: 1 }],
+    ...(opts.isGuest !== undefined ? { isGuest: opts.isGuest } : {}),
   };
 }
 
@@ -273,6 +275,38 @@ describe("mergeRows — invalid selections", () => {
     expect(mergeRows(single, "a", "b")).toBe(single);
     const empty: RowEditRow[] = [];
     expect(mergeRows(empty, "a", "b")).toBe(empty);
+  });
+});
+
+describe("mergeRows — guest boundary", () => {
+  it("guest + competitive merge is refused unchanged, either argument order and either placement order", () => {
+    const guestFirst = [
+      row("a", 1, { isGuest: true }),
+      row("b", 2),
+      row("c", 3),
+    ];
+    expect(mergeRows(guestFirst, "a", "b")).toBe(guestFirst);
+    expect(mergeRows(guestFirst, "b", "a")).toBe(guestFirst);
+
+    const guestSecond = [
+      row("a", 1),
+      row("b", 2, { isGuest: true }),
+      row("c", 3),
+    ];
+    expect(mergeRows(guestSecond, "a", "b")).toBe(guestSecond);
+    expect(mergeRows(guestSecond, "b", "a")).toBe(guestSecond);
+  });
+
+  it("two guest rows merge and stay guest; two competitive rows merge and stay competitive", () => {
+    const guests = [row("a", 1, { isGuest: true }), row("b", 2, { isGuest: true })];
+    const mergedGuests = mergeRows(guests, "a", "b");
+    expect(mergedGuests).toHaveLength(1);
+    expect(mergedGuests[0]!.isGuest).toBe(true);
+
+    const competitive = [row("a", 1), row("b", 2, { isGuest: false })];
+    const mergedCompetitive = mergeRows(competitive, "a", "b");
+    expect(mergedCompetitive).toHaveLength(1);
+    expect(mergedCompetitive[0]!.isGuest).not.toBe(true);
   });
 });
 

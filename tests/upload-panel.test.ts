@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -53,6 +55,20 @@ describe("OcrFailurePanel (SSR initial states)", () => {
     });
     expect(html).toContain("Remove unreadable screenshots");
     expect(html).toContain("Retry with the same files");
+  });
+
+  it("main parse button is gated on a resumable ticket (source-pin: no duplicate upload)", () => {
+    const src = readFileSync(
+      join(process.cwd(), "components/matches/UploadPanel.tsx"),
+      "utf8",
+    );
+    // The button's disabled expression and handleParse's guard both key on
+    // the live-ticket state — a fresh POST must never orphan a running scan.
+    expect(src).toContain("hasLiveTicket");
+    expect(src).toContain("canStartNewUpload");
+    const buttonBlock = src.slice(src.indexOf("Read ${activeFiles.length"));
+    expect(buttonBlock.length).toBeGreaterThan(0);
+    expect(src).toMatch(/disabled=\{[^}]*hasLiveTicket/);
   });
 
   it("never headlines the raw error code", () => {

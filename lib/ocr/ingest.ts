@@ -199,8 +199,9 @@ export async function runSquadsExtraction(
         };
       }
       // Deep copy so callers can never mutate the module-level fixture.
-      // Fixture mode has no model to double-read, so consensus is a no-op
-      // here (readWarnings stays []) rather than a fabricated agreement.
+      // Fixture mode has no model to double-read: an opt-in consensus
+      // request records UNAVAILABLE (honest: no second read happened)
+      // rather than a fabricated agreement or a silent empty outcome.
       const squads = JSON.parse(JSON.stringify(fixture)) as RawSquad[];
       return {
         ok: true,
@@ -208,7 +209,8 @@ export async function runSquadsExtraction(
         model: "sample",
         retried: false,
         warnings: [],
-        readWarnings: [],
+        readWarnings:
+          opts?.consensus === true ? [consensusUnavailableWarning()] : [],
       };
     }
     return {

@@ -102,7 +102,20 @@ export function validateSquads(
 
   // V2: placements exactly 1..N (the EXTRACTED count), unique, no gaps
   const seen = new Set<number>();
-  for (const squad of squads) {
+  for (let index = 0; index < squads.length; index++) {
+    const squad = squads[index] as RawSquad | null | undefined;
+    // A null/non-object squad entry is structural garbage (the provider
+    // schema is a promise, not a proof) — fail as a value so the ONE
+    // corrective retry runs, never throw out of the validator.
+    if (squad === null || typeof squad !== "object") {
+      return {
+        ok: false,
+        failure: {
+          code: "BAD_PLACEMENTS",
+          detail: `squad at index ${index} is missing or not an object`,
+        },
+      };
+    }
     if (seen.has(squad.placement)) {
       return {
         ok: false,
@@ -129,6 +142,17 @@ export function validateSquads(
   // V3: squad size 1–4, name 1–30 chars (trimmed), kills 0–MAX_PLAYER_KILLS
   for (const squad of squads) {
     const label = `squad placement ${squad.placement}`;
+    // Missing/non-array `players` (provider schema drift) is a structural
+    // BAD_KILLS the corrective retry exists for — never a thrown TypeError.
+    if (!Array.isArray(squad.players)) {
+      return {
+        ok: false,
+        failure: {
+          code: "BAD_KILLS",
+          detail: `${label}: players missing (expected 1–${MAX_PLAYERS})`,
+        },
+      };
+    }
     if (squad.players.length < 1 || squad.players.length > MAX_PLAYERS) {
       return {
         ok: false,
@@ -139,6 +163,15 @@ export function validateSquads(
       };
     }
     for (const player of squad.players) {
+      if (player === null || typeof player !== "object" || typeof player.name !== "string") {
+        return {
+          ok: false,
+          failure: {
+            code: "BAD_KILLS",
+            detail: `${label}: a player entry is missing or malformed`,
+          },
+        };
+      }
       const name = player.name.trim();
       if (name.length < 1 || name.length > MAX_NAME_LENGTH) {
         return {
