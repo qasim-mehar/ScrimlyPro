@@ -20,17 +20,35 @@
  * Determinism: no DB/env/Date/randomness; every ordering is numeric or
  * codepoint — never localeCompare.
  */
-import type { RawSquad, ReadWarning } from "@/lib/db/schema";
+import type {
+  ConsensusDifference,
+  RawSquad,
+  ReadWarning,
+} from "@/lib/db/schema";
 import { normalizeName } from "@/lib/matching/normalize";
+
+export type { ConsensusDifference };
 
 export type ConsensusComparison = {
   agreed: boolean;
   /** Deterministic diff lines, placement-ascending. Empty iff agreed. */
   diffs: string[];
+  /**
+   * Structured parallel to `diffs` (same order, one entry per diff line)
+   * for the first-vs-second table. Empty iff agreed.
+   */
+  differences: ConsensusDifference[];
 };
 
 /** Cap on diff lines folded into the persisted summary (the rest is counted). */
 export const MAX_CONSENSUS_DIFF_SUMMARY = 5;
+
+/**
+ * Cap on structured differences persisted in the warning (the rest is
+ * counted in `omitted`). Bounds stored JSON while keeping the table
+ * useful for a normal disagreement.
+ */
+export const MAX_CONSENSUS_DIFFERENCES = 20;
 
 function byPlacement(squads: readonly RawSquad[]): Map<number, RawSquad> {
   // Validated reads have unique placements 1..N; first occurrence wins so a
@@ -89,9 +107,24 @@ function tagLabel(squadTag: string | undefined): string {
   return trimmed === "" ? "(no tag)" : trimmed;
 }
 
+/** Display list of a squad's raw player names, in read order. */
+function playerNamesLabel(squad: RawSquad): string {
+  if (squad.players.length === 0) return "(no players)";
+  return squad.players
+    .map((player) => {
+      const name = typeof player.name === "string" ? player.name.trim() : "";
+      return name === "" ? "(unnamed)" : name;
+    })
+    .join(", ");
+}
+
 /**
  * Compare two reads. `first` is the accepted read, `second` the double-check;
- * diff lines read "first vs second" (e.g. `placement 7 kills 8 vs 10`).
+ * diff lines read "first vs second" (e.g. `placement 7 kills 8 vs 10`), and
+ * each diff line has a parallel structured `differences` entry (same order)
+ * for the side-by-side table: placement, what differed, first value,
+ * second value. Ordering is deterministic: placement ascending, then
+ * players count → tag → player names / per-player kills → squad kill total.
  */
 export function compareSquads(
   first: readonly RawSquad[],
@@ -104,15 +137,28 @@ export function compareSquads(
   ].sort((a, b) => a - b);
 
   const diffs: string[] = [];
+  const differences: ConsensusDifference[] = [];
   for (const placement of placements) {
     const a = firstByPlacement.get(placement);
     const b = secondByPlacement.get(placement);
     if (!a) {
       diffs.push(`placement ${placement}: missing in first read`);
+      differences.push({
+        placement,
+        what: "missing squad",
+        first: "missing",
+        second: "present",
+      });
       continue;
     }
     if (!b) {
       diffs.push(`placement ${placement}: missing in second read`);
+      differences.push({
+        placement,
+        what: "missing squad",
+        first: "present",
+        second: "missing",
+      });
       continue;
     }
 
@@ -120,6 +166,12 @@ export function compareSquads(
       diffs.push(
         `placement ${placement}: ${a.players.length} vs ${b.players.length} players`,
       );
+      differences.push({
+        placement,
+        what: "players",
+        first: String(a.players.length),
+        second: String(b.players.length),
+      });
     }
 
     const aTag = normalizeName(typeof a.squadTag === "string" ? a.squadTag : "");
@@ -128,10 +180,22 @@ export function compareSquads(
       diffs.push(
         `placement ${placement}: tag "${tagLabel(a.squadTag)}" vs "${tagLabel(b.squadTag)}"`,
       );
+      differences.push({
+        placement,
+        what: "tag",
+        first: tagLabel(a.squadTag),
+        second: tagLabel(b.squadTag),
+      });
     }
 
     if (!sameStrings(normalizedPlayers(a), normalizedPlayers(b))) {
       diffs.push(`placement ${placement}: player names differ`);
+      differences.push({
+        placement,
+        what: "player names",
+        first: playerNamesLabel(a),
+        second: playerNamesLabel(b),
+      });
     } else {
       // Same names on both sides: per-player kills are directly comparable.
       const aKills = killsByNormalizedName(a);
@@ -141,9 +205,16 @@ export function compareSquads(
         const bv = bKills.get(key) ?? 0;
         if (av !== bv) {
           const display = key.startsWith(" raw:") ? key.slice(5) : key;
+          const label = display === "" ? "(unnamed)" : display;
           diffs.push(
-            `placement ${placement}: ${display === "" ? "(unnamed)" : display} kills ${av} vs ${bv}`,
+            `placement ${placement}: ${label} kills ${av} vs ${bv}`,
           );
+          differences.push({
+            placement,
+            what: `${label} kills`,
+            first: String(av),
+            second: String(bv),
+          });
         }
       }
     }
@@ -152,10 +223,16 @@ export function compareSquads(
     const bTotal = squadKills(b);
     if (aTotal !== bTotal) {
       diffs.push(`placement ${placement} kills ${aTotal} vs ${bTotal}`);
+      differences.push({
+        placement,
+        what: "squad kill total",
+        first: String(aTotal),
+        second: String(bTotal),
+      });
     }
   }
 
-  return { agreed: diffs.length === 0, diffs };
+  return { agreed: diffs.length === 0, diffs, differences };
 }
 
 /* ------------------------------------------------------------------ */
@@ -177,8 +254,17 @@ export function consensusUnavailableWarning(): ReadWarning {
  * agreement (the caller records CONSENSUS_AGREED instead); if this
  * constructor is ever handed one anyway, the summary still says the reads
  * differ rather than persisting an empty, meaningless warning.
+ *
+ * When structured `differences` are supplied (the comparator's parallel
+ * entries), up to MAX_CONSENSUS_DIFFERENCES are persisted alongside the
+ * summary, with `omitted` counting the rest — never image data, only the
+ * compared strings/counts. Omitting the argument keeps the legacy
+ * summary-only shape byte-identical for old callers.
  */
-export function consensusDisagreementWarning(diffs: readonly string[]): ReadWarning {
+export function consensusDisagreementWarning(
+  diffs: readonly string[],
+  differences?: readonly ConsensusDifference[],
+): ReadWarning {
   if (diffs.length === 0) {
     return { code: "CONSENSUS_DISAGREEMENT", summary: "the two reads differ" };
   }
@@ -188,5 +274,12 @@ export function consensusDisagreementWarning(diffs: readonly string[]): ReadWarn
     extra > 0
       ? `${shown.join("; ")}; +${extra} more difference${extra === 1 ? "" : "s"}`
       : shown.join("; ");
-  return { code: "CONSENSUS_DISAGREEMENT", summary };
+  if (!differences || differences.length === 0) {
+    return { code: "CONSENSUS_DISAGREEMENT", summary };
+  }
+  const kept = differences.slice(0, MAX_CONSENSUS_DIFFERENCES);
+  const omitted = differences.length - kept.length;
+  return omitted > 0
+    ? { code: "CONSENSUS_DISAGREEMENT", summary, differences: kept, omitted }
+    : { code: "CONSENSUS_DISAGREEMENT", summary, differences: kept };
 }

@@ -486,23 +486,78 @@ describe("POST /api/ocr — Phase C result cache", () => {
   });
 });
 
-describe("POST /api/ocr — result cache attribution strip", () => {
-  it("a cache hit persists NO screenshot attribution (indices are upload-order positions; the cache key is order-insensitive)", async () => {
+describe("POST /api/ocr — result cache attribution", () => {
+  it("a cache hit for the same ordered upload KEEPS its screenshot attribution (the key is order-sensitive)", async () => {
     await completedOcrRequest(SESSION, 1, 0); // live read: attribution [1] persisted
     const live = (
       await state.db!.select().from(schema.matches).where(sql`match_no = 1`)
     )[0]!;
     expect(live.rawSquadData![0]).toHaveProperty("sourceScreenshots", [1]);
 
-    const res = await ocrRequest(SESSION, 2, 0); // same images → cache hit
+    const res = await ocrRequest(SESSION, 2, 0); // same images, same order → cache hit
     expect(res.status).toBe(200);
+    const body = (await res.json()) as { model: string };
+    expect(body.model).toBe("cache");
     const hit = (
       await state.db!.select().from(schema.matches).where(sql`match_no = 2`)
     )[0]!;
     expect(hit.rawSquadData).toHaveLength(4);
     for (const squad of hit.rawSquadData!) {
-      expect(squad).not.toHaveProperty("sourceScreenshots");
+      expect(squad).toHaveProperty("sourceScreenshots", [1]);
     }
+    // Still a cache hit: no second model call, no new usage row.
+    expect(state.modelCalls).toBe(1);
+    expect(await state.db!.select().from(schema.usageEvents)).toHaveLength(1);
+  });
+
+  it("a REORDERED re-upload misses the cache (202 live job) instead of inheriting wrong attribution", async () => {
+    // Two distinct screenshots uploaded as [A, B]…
+    const ordered = new FormData();
+    ordered.set("sessionId", SESSION);
+    ordered.set("matchNo", "1");
+    ordered.append(
+      "images",
+      new File([Buffer.from(PNG_B64, "base64")], "a.png", { type: "image/png" }),
+    );
+    ordered.append(
+      "images",
+      new File([PNG_ALT_BYTES], "b.png", { type: "image/png" }),
+    );
+    const first = await POST(
+      new Request("http://localhost:3054/api/ocr", {
+        method: "POST",
+        headers: { "x-scrimly-no-origin-test": "1" },
+        body: ordered,
+      }),
+    );
+    expect(first.status).toBe(202);
+    const firstTicket = (await first.json()) as { jobId: string };
+    expect((await waitForJob(firstTicket.jobId)).state).toBe("done");
+    expect(state.modelCalls).toBe(1);
+
+    // …then the SAME two screenshots in REVERSED order must miss.
+    const reversed = new FormData();
+    reversed.set("sessionId", SESSION);
+    reversed.set("matchNo", "2");
+    reversed.append(
+      "images",
+      new File([PNG_ALT_BYTES], "b.png", { type: "image/png" }),
+    );
+    reversed.append(
+      "images",
+      new File([Buffer.from(PNG_B64, "base64")], "a.png", { type: "image/png" }),
+    );
+    const second = await POST(
+      new Request("http://localhost:3054/api/ocr", {
+        method: "POST",
+        headers: { "x-scrimly-no-origin-test": "1" },
+        body: reversed,
+      }),
+    );
+    expect(second.status).toBe(202); // live job — NOT a 200 cache hit
+    const secondTicket = (await second.json()) as { jobId: string };
+    expect((await waitForJob(secondTicket.jobId)).state).toBe("done");
+    expect(state.modelCalls).toBe(2);
   });
 });
 

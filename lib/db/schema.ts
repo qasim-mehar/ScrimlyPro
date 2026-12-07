@@ -47,15 +47,37 @@ export type RawSquad = {
 };
 
 /**
+ * One structured consensus difference: what differed at a placement, shown
+ * side-by-side as first read vs second read. Display-only strings (player
+ * names/tags/kill counts as read — never image data). Constructors and the
+ * comparator live in lib/gemini/consensus.ts.
+ */
+export type ConsensusDifference = {
+  placement: number;
+  what: string;
+  first: string;
+  second: string;
+};
+
+/**
  * Persisted outcome of the opt-in consensus double-read (Phase 2 remainder).
  * Stored on `matches.read_warnings` so the warning survives a refresh; the
  * first read is always the one persisted as the draft — these only report
  * what the second read found (or that it could not run). Constructors and
  * the comparator live in lib/gemini/consensus.ts.
+ *
+ * `differences`/`omitted` are optional so rows persisted before the
+ * structured details existed still render (summary-only fallback);
+ * `omitted` counts differences beyond the persisted cap.
  */
 export type ReadWarning =
   | { code: "CONSENSUS_AGREED" }
-  | { code: "CONSENSUS_DISAGREEMENT"; summary: string }
+  | {
+      code: "CONSENSUS_DISAGREEMENT";
+      summary: string;
+      differences?: ConsensusDifference[];
+      omitted?: number;
+    }
   | { code: "CONSENSUS_UNAVAILABLE" };
 
 export type MvpEntry = {

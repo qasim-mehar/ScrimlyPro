@@ -99,7 +99,7 @@ On confirm of match N: upsert every mapped squad's player names (normalized per 
 ## 5. Iron rules
 
 - No aggregate columns anywhere. Standings, MVP totals, WWCD counts are always derived. Fixing/deleting any match is therefore always safe.
-- `mvp_lists.entries` is written once on Lock and is the ONLY source for the MVP graphic afterward.
+- `mvp_lists.entries` is written once on Lock and is the ONLY source for the MVP graphic afterward. (Explicit, confirmed **Rebuild from current results** is the one exception path: it clears `entries` + unlocks in one transaction so the editor re-opens from the fresh aggregate draft; plain Unlock retains entries. A locked list is flagged stale — never auto-rebuilt — when a confirmed match's `confirmed_at` is after `locked_at`.)
 - Unlock = delete that match's `match_results` + `status→draft` + rosters rebuild (order matters; do it in one transaction).
 - Re-confirm of a draft replaces its results idempotently.
 - `rosters` is invisible plumbing — never shown in any UI.

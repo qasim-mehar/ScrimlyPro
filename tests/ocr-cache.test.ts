@@ -7,7 +7,6 @@ import {
   imageContentHash,
   ocrCacheKey,
   warningsForTeamCount,
-  withoutSourceScreenshots,
   type CachedExtraction,
 } from "@/lib/ocr/cache";
 import { OCR_PROMPT_VERSION } from "@/lib/gemini/client";
@@ -78,18 +77,23 @@ describe("createOcrCache — hit / miss / immutability", () => {
   // dimension — and is pinned end-to-end in
   // tests/api/ocr-entitlement.test.ts, not by a key-equality tautology here.)
 
-  it("withoutSourceScreenshots strips attribution for the order-insensitive cache boundary and never mutates its input", () => {
-    const squads = extraction().squads;
-    squads[0]!.sourceScreenshots = [2, 3];
-    const stripped = withoutSourceScreenshots(squads);
-    expect(stripped[0]).not.toHaveProperty("sourceScreenshots");
-    expect(stripped[0]?.players).toEqual(squads[0]?.players);
-    // Input untouched (the live read keeps its attribution for its draft).
-    expect(squads[0]?.sourceScreenshots).toEqual([2, 3]);
-    // Squads without attribution pass through deep-equal.
-    expect(withoutSourceScreenshots(extraction().squads)).toEqual(
-      extraction().squads,
-    );
+  it("same ordered upload hits WITH its attribution; the stored payload still carries no image bytes", () => {
+    const cache = createOcrCache();
+    const a = image("YQ==");
+    const b = image("Yg==");
+    const value = extraction();
+    value.squads[0]!.sourceScreenshots = [2, 3];
+    cache.set(ocrCacheKey([a, b]), value);
+
+    // Same order → same key → hit carrying the original attribution.
+    const got = cache.get(ocrCacheKey([a, b]))!;
+    expect(got.squads[0]?.sourceScreenshots).toEqual([2, 3]);
+    // Only JSON squads/warnings are ever retained — no image bytes/base64.
+    expect(Object.keys(got).sort()).toEqual(["squads", "warnings"]);
+    expect(JSON.stringify(got)).not.toContain("YQ==");
+    expect(JSON.stringify(got)).not.toContain("Yg==");
+    // Reversed order → different key → miss (never relabelled attribution).
+    expect(cache.get(ocrCacheKey([b, a]))).toBeNull();
   });
 });
 
@@ -134,14 +138,16 @@ describe("createOcrCache — LRU", () => {
   });
 });
 
-describe("ocrCacheKey — content hashes + prompt version (team count NOT in the key)", () => {
-  it("identical buffers in a different order produce the same key", () => {
+describe("ocrCacheKey — content hashes in upload order + prompt version (team count NOT in the key)", () => {
+  it("identical buffers in a DIFFERENT order produce a different key (reordered re-uploads miss instead of mislabelling attribution)", () => {
     const a = image("YQ==");
     const b = image("Yg==");
-    expect(ocrCacheKey([a, b])).toBe(ocrCacheKey([b, a]));
-    expect(ocrCacheKey([a, b], OCR_PROMPT_VERSION)).toBe(
+    expect(ocrCacheKey([a, b])).not.toBe(ocrCacheKey([b, a]));
+    expect(ocrCacheKey([a, b], OCR_PROMPT_VERSION)).not.toBe(
       ocrCacheKey([b, a], OCR_PROMPT_VERSION),
     );
+    // Same order is still a deterministic hit.
+    expect(ocrCacheKey([a, b])).toBe(ocrCacheKey([a, b]));
   });
 
   it("the key carries no team count: the default key is the current prompt-version key, so fixing the setup after a read still hits", () => {

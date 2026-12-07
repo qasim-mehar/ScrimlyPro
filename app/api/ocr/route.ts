@@ -17,7 +17,6 @@ import {
   ocrCache,
   ocrCacheKey,
   warningsForTeamCount,
-  withoutSourceScreenshots,
 } from "@/lib/ocr/cache";
 import { parseOcrFormData } from "@/lib/ocr/form";
 import {
@@ -191,10 +190,12 @@ async function executeOcrJob(ctx: ExecContext): Promise<JobExecution> {
     // result — see the bypass in POST below). The cache key has no consensus
     // dimension, so bypassing both directions is the only sound option.
     if (!consensus) {
+      // The cache key is order-SENSITIVE (see cache.ts), so a later hit
+      // is the same upload in the same order — its `sourceScreenshots`
+      // attribution stays honest and is stored/served verbatim. No image
+      // bytes are retained here, only the parsed squads + warnings.
       ocrCache.set(cacheKey, {
-        // Attribution indices are upload-order positions; the cache key is
-        // order-insensitive, so cached reads carry none (see cache.ts).
-        squads: withoutSourceScreenshots(extraction.squads),
+        squads: extraction.squads,
         warnings: extraction.warnings,
       });
     }
@@ -380,8 +381,10 @@ export const POST = withTenantRoute(async (request, { user }) => {
     // can never reach the cache, let alone a remembered extraction. A hit
     // returns 200 with the ingest payload directly: no job, no queue wait,
     // no provider call, and NO usage row.
-    // Keyed on image content + prompt version only — never the session team
-    // count, so fixing a 16→19 setup after a read still hits this cache.
+    // Keyed on image content IN UPLOAD ORDER + prompt version only —
+    // never the session team count, so fixing a 16→19 setup after a read
+    // still hits this cache, while a reordered re-upload misses (honest)
+    // rather than inheriting attribution for the wrong screenshots.
     // Consensus rule (Phase 2 remainder): the opt-in double-read BYPASSES
     // this cache entirely — a single-read entry must never satisfy a
     // consensus request (the caller asked for two reads and a recorded
@@ -421,10 +424,9 @@ export const POST = withTenantRoute(async (request, { user }) => {
         if (!fresh.ok) return { ok: false as const, error: fresh.error };
         return persistDraftMatch(userDb, fresh, {
           ok: true,
-          // Belt-and-suspenders strip on serve too (entries stored before
-          // the strip existed, in the same process): attribution is
-          // order-dependent, this request's order is unknowable here.
-          squads: withoutSourceScreenshots(cached.squads),
+          // The order-sensitive key matched THIS request's upload order,
+          // so the cached attribution indices refer to these screenshots.
+          squads: cached.squads,
           // The key excludes team count, so a cached TEAM_COUNT_MISMATCH
           // names the session it was minted for — restate it against THIS
           // session's count instead of serving the stale expected value.

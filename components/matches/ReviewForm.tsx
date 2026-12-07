@@ -744,11 +744,61 @@ export function ReviewForm({
                 <p className="text-[13px] leading-5 font-semibold text-dash-amber-ink">
                   Double-check: the second AI read disagreed with this one.
                 </p>
-                <p className="mt-1 text-[13px] leading-5 text-dash-amber-ink/90">
-                  {warning.summary} This draft is the first read — nothing
-                  was merged. Check these spots against the screenshots
-                  before confirming.
-                </p>
+                {warning.differences && warning.differences.length > 0 ? (
+                  <>
+                    <div className="mt-2 overflow-x-auto">
+                      <table className="w-full border-collapse text-left text-[13px] leading-5 text-dash-amber-ink">
+                        <thead>
+                          <tr>
+                            <th scope="col" className="px-2 py-1 font-semibold">
+                              Placement
+                            </th>
+                            <th scope="col" className="px-2 py-1 font-semibold">
+                              What
+                            </th>
+                            <th scope="col" className="px-2 py-1 font-semibold">
+                              First read
+                            </th>
+                            <th scope="col" className="px-2 py-1 font-semibold">
+                              Second read
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {warning.differences.map((difference, j) => (
+                            <tr
+                              key={`${difference.placement}-${difference.what}-${j}`}
+                              className="border-t border-dash-amber/25"
+                            >
+                              <td className="px-2 py-1 tabular-nums">
+                                {difference.placement}
+                              </td>
+                              <td className="px-2 py-1">{difference.what}</td>
+                              <td className="px-2 py-1">{difference.first}</td>
+                              <td className="px-2 py-1">{difference.second}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {warning.omitted && warning.omitted > 0 ? (
+                      <p className="mt-1 text-[13px] leading-5 text-dash-amber-ink/90">
+                        +{warning.omitted} more differences
+                      </p>
+                    ) : null}
+                    <p className="mt-1 text-[13px] leading-5 text-dash-amber-ink/90">
+                      This draft is the first read — nothing was merged.
+                      Check these spots against the screenshots before
+                      confirming.
+                    </p>
+                  </>
+                ) : (
+                  <p className="mt-1 text-[13px] leading-5 text-dash-amber-ink/90">
+                    {warning.summary} This draft is the first read — nothing
+                    was merged. Check these spots against the screenshots
+                    before confirming.
+                  </p>
+                )}
               </div>
             ) : (
               <p

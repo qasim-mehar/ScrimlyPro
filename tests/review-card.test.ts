@@ -11,6 +11,7 @@ vi.mock("next/cache", () => ({
 
 import { confirmMatchAction } from "@/app/sessions/[id]/matches/[matchNo]/actions";
 import { ReviewForm, type ReviewSquad } from "@/components/matches/ReviewForm";
+import type { ReadWarning } from "@/lib/db/schema";
 import {
   buildReviewCard,
   initialReviewCardState,
@@ -437,11 +438,7 @@ describe("ReviewForm SSR initial states", () => {
     squads: ReviewSquad[];
     suggestions: Array<{ teamId: string | null; tier: "strong" | "weak" | "none" }>;
     initialAbsentTeamIds?: string[];
-    initialReadWarnings?: Array<
-      | { code: "CONSENSUS_AGREED" }
-      | { code: "CONSENSUS_DISAGREEMENT"; summary: string }
-      | { code: "CONSENSUS_UNAVAILABLE" }
-    >;
+    initialReadWarnings?: ReadWarning[];
     initialGuestPlacements?: number[];
   }): string {
     return renderToStaticMarkup(
@@ -625,6 +622,36 @@ describe("ReviewForm SSR initial states", () => {
     expect(html).toContain("placement 7 kills 8 vs 10");
     expect(html).toContain("nothing");
     expect(html).toContain("was merged");
+  });
+
+  it("structured consensus details render a compact first-vs-second table with the omitted count (legacy summary paragraph replaced)", () => {
+    const html = renderCard({
+      squads: cleanSquads(4),
+      suggestions: suggestionsFor(4, 4),
+      initialReadWarnings: [
+        {
+          code: "CONSENSUS_DISAGREEMENT",
+          summary: "placement 4: 3 vs 4 players; placement 7 kills 8 vs 10",
+          differences: [
+            { placement: 4, what: "players", first: "3", second: "4" },
+            { placement: 7, what: "squad kill total", first: "8", second: "10" },
+          ],
+          omitted: 2,
+        },
+      ],
+    });
+    expect(html).toContain("Double-check: the second AI read disagreed");
+    expect(html).toContain("<table");
+    expect(html).toContain("Placement");
+    expect(html).toContain("What");
+    expect(html).toContain("First read");
+    expect(html).toContain("Second read");
+    expect(html).toContain("squad kill total");
+    expect(html).toContain(">8<");
+    expect(html).toContain(">10<");
+    expect(html).toContain("+2 more differences");
+    // The guidance sentence survives alongside the table.
+    expect(html).toContain("nothing was merged");
   });
 
   it("stored guest placements reload ticked after unlock-reopen (placement 2 checked, others not)", () => {

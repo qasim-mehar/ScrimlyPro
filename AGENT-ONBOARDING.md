@@ -507,7 +507,11 @@ browser
    (rename/adjust/add/remove/reorder/merge/variants expander) → **Lock**
    (`lib/mvp/lock.ts`, re-validates server-side; client gating is never
    trusted) writes `mvp_lists` → MVP graphic renders only from locked
-   entries. Unlock retains entries (organizer's manual work is preserved).
+   entries. Unlock retains entries (organizer's manual work is preserved);
+   a locked list whose results changed after the lock (latest
+   `confirmed_at > locked_at`) shows a stale warning, and the explicit
+   two-step **Rebuild from current results** is the only path that clears
+   entries (editor re-opens from the fresh aggregate draft).
 9. **Share** — `SharePanel` mints a `share_links` token (raw shown once);
    the public **`/share/[token]`** page renders only the public standings
    projection (`lib/share/public-reader.ts`), no auth, no tenant data,
@@ -586,7 +590,9 @@ contract (§10; Phase D tooling below).
   compares normalized structure (`lib/gemini/consensus.ts` — placements,
   normalized tags, player names, kills; never merged), persists the FIRST
   read plus a `matches.read_warnings` outcome (AGREED / DISAGREEMENT+diff
-  summary / UNAVAILABLE when the second read fails), and still meters
+  summary + structured differences capped at 20 with an `omitted` count,
+  rendered as a first-vs-second table — legacy summary-only rows fall back
+  to the paragraph / UNAVAILABLE when the second read fails), and still meters
   exactly ONE usage event. Consensus requests bypass the result cache in
   both directions (never served from, never stored to, the single-read cache).
 - Every **successful** ingest appends a `usage_events` row (the meter); failures
@@ -611,7 +617,7 @@ anchor. `lib/ocr/form.ts` sets `MAX_IMAGE_EDGE = 4000` and decodes only the
 PNG/JPEG byte header with zero dependencies: either edge over 4000px is
 rejected before any bytes enter the queue (no huge-image decompression in the
 worker). `lib/ocr/cache.ts` is a 200-entry (`DEFAULT_MAX_ENTRIES = 200`) LRU
-keyed by SHA-256 of the sorted per-image content hashes plus the OCR prompt version (never the team count — fixing a setup after a read still hits);
+keyed by SHA-256 of the per-image content hashes IN UPLOAD ORDER plus the OCR prompt version (never the team count — fixing a setup after a read still hits; a reordered re-upload misses instead of inheriting attribution for the wrong screenshots);
 entries expire at the next Pacific midnight via Phase B's `pacificDayKey`.
 A hit skips the queue and the model call entirely: `/api/ocr` returns **200**
 with `model: "cache"` and **no `usage_events` row** (zero metering). Raw image

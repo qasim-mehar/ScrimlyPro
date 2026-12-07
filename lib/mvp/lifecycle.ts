@@ -11,6 +11,9 @@ import { validateMvpEntries, type MvpValidationEntry } from "@/lib/mvp/lock";
  * Design decision (recorded in README): unlock preserves the locked
  * entries — it only flips `locked` back to false (clearing lockedAt)
  * so the editor re-opens pre-filled with the organizer's manual work.
+ * `rebuildMvp` is the only destructive sibling: it ALSO clears entries
+ * (in the same transaction) so the editor re-opens from the fresh
+ * aggregate draft instead. Plain unlock never clears.
  */
 
 export type LockMvpResult =
@@ -58,4 +61,21 @@ export async function unlockMvp(db: Db, sessionId: string): Promise<void> {
     .update(mvpLists)
     .set({ locked: false, lockedAt: null })
     .where(eq(mvpLists.sessionId, sessionId));
+}
+
+/**
+ * Explicit rebuild (the destructive path, gated by a two-step confirm in
+ * the UI): unlock AND clear entries in ONE transaction, so the editor
+ * re-opens from the fresh aggregate draft built from current confirmed
+ * results. Manual edits to the locked list are discarded — that is the
+ * point of this action, and why plain Unlock (above) must stay separate.
+ * A missing row updates nothing (no row is created).
+ */
+export async function rebuildMvp(db: Db, sessionId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx
+      .update(mvpLists)
+      .set({ locked: false, lockedAt: null, entries: [] })
+      .where(eq(mvpLists.sessionId, sessionId));
+  });
 }

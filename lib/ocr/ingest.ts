@@ -258,7 +258,10 @@ export async function runSquadsExtraction(
       readWarnings.push(
         comparison.agreed
           ? consensusAgreedWarning()
-          : consensusDisagreementWarning(comparison.diffs),
+          : consensusDisagreementWarning(
+              comparison.diffs,
+              comparison.differences,
+            ),
       );
     } catch {
       readWarnings.push(consensusUnavailableWarning());

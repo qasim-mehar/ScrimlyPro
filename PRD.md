@@ -76,7 +76,7 @@ Wizard: (a) basics — name, planned matches 1–6, team count 4–25, aesthetic
 
 - Collect per-player kills from all confirmed matches (team-joined).
 - Merge name variants within a team only, never across teams: exact normalized match, OR Levenshtein ≤2 with normalized length ≥4.
-- Draft list → editor (rename, adjust kills, add via search, remove, reorder, merge two entries (kills sum, variants union, canonical = organizer-picked name, flagged manual-merge), variants expander) → Lock. MVP graphic renders ONLY from the locked list. Unlock allowed.
+- Draft list → editor (rename, adjust kills, add via search, remove, reorder, merge two entries (kills sum, variants union, canonical = organizer-picked name, flagged manual-merge), variants expander) → Lock. MVP graphic renders ONLY from the locked list. Unlock allowed (preserves entries). If results changed after the lock, the locked page warns it may be stale; "Rebuild from current results" (two-step confirm) is the explicit path that discards manual edits and reopens the editor from the fresh draft — never automatic.
 
 ### F6 — Graphics
 

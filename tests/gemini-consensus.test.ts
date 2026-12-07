@@ -6,6 +6,7 @@ import {
   consensusAgreedWarning,
   consensusDisagreementWarning,
   consensusUnavailableWarning,
+  MAX_CONSENSUS_DIFFERENCES,
   MAX_CONSENSUS_DIFF_SUMMARY,
 } from "@/lib/gemini/consensus";
 
@@ -37,10 +38,11 @@ function baseRead(): RawSquad[] {
 }
 
 describe("compareSquads — agreement", () => {
-  it("identical reads agree with no diffs", () => {
+  it("identical reads agree with no diffs and no structured differences", () => {
     expect(compareSquads(baseRead(), baseRead())).toEqual({
       agreed: true,
       diffs: [],
+      differences: [],
     });
   });
 
@@ -139,6 +141,82 @@ describe("compareSquads — disagreement diff lines", () => {
       Number(/placement (\d+)/.exec(d)![1]),
     );
     expect(placements).toEqual([...placements].sort((a, b) => a - b));
+    // Structured differences follow the SAME deterministic order.
+    expect(result.differences.map((d) => d.placement)).toEqual(placements);
+    expect(result.differences).toHaveLength(result.diffs.length);
+  });
+
+  it("structured details mirror every diff kind (players/tag/names/kills/total/missing), one entry per diff line", () => {
+    // players count + names (placement 2 gains a player)
+    const second = baseRead();
+    second[1]!.players.push({ name: "Extra", kills: 0 });
+    // tag (placement 1)
+    second[0]!.squadTag = "BRV";
+    // per-player kills + squad total (placement 1 Alpha 3 -> 5)
+    second[0]!.players[0] = { name: "Alpha", kills: 5 };
+    // renamed player (placement 3 Echo -> Foxtrot)
+    second[2]!.players[1] = { name: "Foxtrot", kills: 4 };
+    const result = compareSquads(baseRead(), second);
+    expect(result.agreed).toBe(false);
+    expect(result.differences).toHaveLength(result.diffs.length);
+    expect(result.differences).toContainEqual({
+      placement: 2,
+      what: "players",
+      first: "1",
+      second: "2",
+    });
+    expect(result.differences).toContainEqual({
+      placement: 1,
+      what: "tag",
+      first: "ALP",
+      second: "BRV",
+    });
+    expect(result.differences).toContainEqual({
+      placement: 3,
+      what: "player names",
+      first: "Delta, Echo",
+      second: "Delta, Foxtrot",
+    });
+    expect(result.differences).toContainEqual({
+      placement: 1,
+      what: "alpha kills",
+      first: "3",
+      second: "5",
+    });
+    expect(result.differences).toContainEqual({
+      placement: 1,
+      what: "squad kill total",
+      first: "5",
+      second: "7",
+    });
+
+    // missing squad, both directions
+    const short = baseRead().slice(0, 2);
+    expect(compareSquads(baseRead(), short).differences).toContainEqual({
+      placement: 3,
+      what: "missing squad",
+      first: "present",
+      second: "missing",
+    });
+    expect(compareSquads(short, baseRead()).differences).toContainEqual({
+      placement: 3,
+      what: "missing squad",
+      first: "missing",
+      second: "present",
+    });
+  });
+
+  it("emoji-only comparator is unchanged and encodes the RAW name in per-player kills details", () => {
+    const first = [squad(1, [["🔥", 3], ["💧", 2]])];
+    const swapped = compareSquads(first, [squad(1, [["💧", 3], ["🔥", 2]])]);
+    expect(swapped.agreed).toBe(false);
+    expect(swapped.diffs).toContain("placement 1: 🔥 kills 3 vs 2");
+    expect(swapped.differences).toContainEqual({
+      placement: 1,
+      what: "🔥 kills",
+      first: "3",
+      second: "2",
+    });
   });
 });
 
@@ -167,6 +245,55 @@ describe("consensus warning constructors", () => {
       code: "CONSENSUS_DISAGREEMENT",
       summary: "the two reads differ",
     });
+  });
+
+  it("structured differences persist alongside the summary, capped at a LITERAL 20 with an omitted count", () => {
+    // Literal pins (not derived from the constant): raising the cap must
+    // fail here, so stored JSON stays bounded by design, not by accident.
+    expect(MAX_CONSENSUS_DIFFERENCES).toBe(20);
+    const differences = Array.from({ length: 23 }, (_, i) => ({
+      placement: i + 1,
+      what: "players",
+      first: "1",
+      second: "2",
+    }));
+    const diffs = differences.map(
+      (d) => `placement ${d.placement}: 1 vs 2 players`,
+    );
+    const warning = consensusDisagreementWarning(diffs, differences);
+    expect(warning.code).toBe("CONSENSUS_DISAGREEMENT");
+    if (warning.code !== "CONSENSUS_DISAGREEMENT") return;
+    expect(warning.differences).toHaveLength(20);
+    expect(warning.differences?.[0]).toEqual(differences[0]);
+    expect(warning.differences?.[19]).toEqual(differences[19]);
+    expect(warning.omitted).toBe(3);
+    // Summary stays byte-compatible with the diffs-only constructor.
+    const legacy = consensusDisagreementWarning(diffs);
+    expect(warning.summary).toBe(
+      legacy.code === "CONSENSUS_DISAGREEMENT" ? legacy.summary : "",
+    );
+  });
+
+  it("structured differences under the cap persist WITHOUT an omitted field, and diffs-only calls stay summary-only (legacy shape)", () => {
+    const under = consensusDisagreementWarning(
+      ["placement 2: 1 vs 2 players"],
+      [{ placement: 2, what: "players", first: "1", second: "2" }],
+    );
+    expect(under).toEqual({
+      code: "CONSENSUS_DISAGREEMENT",
+      summary: "placement 2: 1 vs 2 players",
+      differences: [{ placement: 2, what: "players", first: "1", second: "2" }],
+    });
+
+    const legacyOnly = consensusDisagreementWarning([
+      "placement 4: 3 vs 4 players",
+    ]);
+    expect(legacyOnly).toEqual({
+      code: "CONSENSUS_DISAGREEMENT",
+      summary: "placement 4: 3 vs 4 players",
+    });
+    expect(legacyOnly).not.toHaveProperty("differences");
+    expect(legacyOnly).not.toHaveProperty("omitted");
   });
 
   it("long diff lists are capped with a counted tail — never an unbounded summary", () => {
