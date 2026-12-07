@@ -122,6 +122,35 @@ describe("describeOcrFailure — plain language for every code", () => {
     expect(spacedModel.detail).toBe("response was not valid JSON (bad)");
   });
 
+  it("preserves benign mid-sentence brackets (file names, quoted player names, JSON snippets)", () => {
+    const fileDetail = describeOcrFailure(
+      "BAD_REQUEST",
+      'BAD_REQUEST: image 1 ("Screenshot [2].png"): file is empty.',
+    );
+    expect(fileDetail.detail).toBe('image 1 ("Screenshot [2].png"): file is empty.');
+
+    const playerDetail = describeOcrFailure(
+      "VALIDATION_FAILED",
+      'VALIDATION_FAILED: squad placement 1, player "[Foo]Bar": kills 99 (expected 0–20)',
+    );
+    expect(playerDetail.detail).toBe(
+      'squad placement 1, player "[Foo]Bar": kills 99 (expected 0–20)',
+    );
+
+    const snippet = describeOcrFailure(
+      "PARSE_FAILED",
+      'PARSE_FAILED: model gemini-3.1-flash-lite: response was not valid JSON ("[}" is not valid JSON)',
+    );
+    expect(snippet.detail).toBe('response was not valid JSON ("[}" is not valid JSON)');
+
+    // Unterminated trailing provider slice (model token + colon) still cuts.
+    const unterminated = describeOcrFailure(
+      "MODEL_FAILED",
+      "MODEL_FAILED: all models unavailable [gemini-3.1-flash-lite: 429 quota exceeded",
+    );
+    expect(unterminated.detail).toBe("all models unavailable");
+  });
+
   it("falls back to the default detail when the message is blank", () => {
     expect(describeOcrFailure("NETWORK", "  ").detail).toContain("lost contact");
   });

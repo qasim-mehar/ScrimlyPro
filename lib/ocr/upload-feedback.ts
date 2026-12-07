@@ -160,11 +160,25 @@ function sanitizeServerDetail(message: string): string {
   }
   // Producer details end in a bracketed provider segment in several shapes
   // (`[model status 429]`, `[model: 429 RESOURCE_EXHAUSTED …]`), and the
-  // 120-char provider slice may itself contain brackets — a `[` in these
-  // machine details always opens that trailing segment, so cut from the
-  // first `[` to the end (no bracket pair matching to defeat).
-  const bracketOpen = detail.indexOf("[");
-  if (bracketOpen !== -1) detail = detail.slice(0, bracketOpen).trim();
+  // 120-char provider slice may itself contain brackets — so cut a
+  // TERMINATED trailing segment from the first `[`. A mid-sentence `[` in
+  // an otherwise human detail (file name `Screenshot [2].png`, quoted
+  // player name `"[Foo]Bar"`, a JSON snippet `"[}" is not valid JSON`)
+  // must survive: those never end the detail with the segment. The one
+  // unterminated shape worth cutting is a trailing ` [<model-token>...`
+  // provider slice (model token, then `:`/space) with no closing bracket.
+  if (detail.endsWith("]")) {
+    const bracketOpen = detail.indexOf("[");
+    if (bracketOpen !== -1) detail = detail.slice(0, bracketOpen).trim();
+  } else {
+    const bracketOpen = detail.lastIndexOf(" [");
+    if (
+      bracketOpen !== -1 &&
+      /^\[[\w.-]+\s*[:\s]/.test(detail.slice(bracketOpen + 1))
+    ) {
+      detail = detail.slice(0, bracketOpen).trim();
+    }
+  }
   // `model <name>: response was not valid JSON (…)` (PARSE_FAILED) names the
   // internal model mid-sentence — drop that segment, keep the human reason.
   detail = detail.replace(/^model\s+.+?:\s+/i, "");
