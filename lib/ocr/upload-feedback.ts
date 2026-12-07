@@ -171,20 +171,17 @@ function sanitizeServerDetail(message: string): string {
     const bracketOpen = detail.indexOf("[");
     if (bracketOpen !== -1) detail = detail.slice(0, bracketOpen).trim();
   } else {
-    // Unterminated trailing slice: a `[` with NO `]` anywhere after it,
-    // whose content opens with a model token (`[` + token + `:`/space/EOL).
-    // A CLOSED bracket anywhere after the `[` means human copy (file name,
-    // quoted player name) — leave the detail intact.
-    for (
-      let open = detail.indexOf("[");
-      open !== -1;
-      open = detail.indexOf("[", open + 1)
-    ) {
-      const rest = detail.slice(open);
-      if (rest.includes("]")) continue;
-      if (/^\[[\w./-]+\s*(?::|\s|$)/.test(rest)) {
-        detail = detail.slice(0, open).trim();
-        break;
+    // Unterminated trailing slice: the FIRST `[` opens a provider segment
+    // when its token looks like a model id (contains a hyphen or digit —
+    // `gemini-3.1-flash-lite`, `my-custom-model`) followed by `:`/space/
+    // EOL. Benign unclosed brackets in human copy (a player literally
+    // named `[Foo Bar`, a file `Screenshot [final version.png`) open with
+    // plain-alpha tokens and must survive intact.
+    const bracketOpen = detail.indexOf("[");
+    if (bracketOpen !== -1) {
+      const rest = detail.slice(bracketOpen);
+      if (/^\[[\w./-]*[-0-9][\w./-]*\s*(?::|\s|$)/.test(rest)) {
+        detail = detail.slice(0, bracketOpen).trim();
       }
     }
   }

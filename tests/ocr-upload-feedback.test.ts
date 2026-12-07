@@ -187,6 +187,32 @@ describe("describeOcrFailure — plain language for every code", () => {
     expect(playerDetail.detail).toBe(
       'squad placement 1, player "Team [Foo Bar]": kills 99 (expected 0–20)',
     );
+
+    // UNCLOSED benign brackets (OCR player names / file names keep `[`
+    // verbatim) open with plain-alpha tokens — no hyphen/digit model
+    // signature — so the human reason suffix must survive.
+    const unclosedPlayer = describeOcrFailure(
+      "VALIDATION_FAILED",
+      'VALIDATION_FAILED: squad placement 1, player "[Foo Bar": kills 99 (expected 0–20)',
+    );
+    expect(unclosedPlayer.detail).toBe(
+      'squad placement 1, player "[Foo Bar": kills 99 (expected 0–20)',
+    );
+    const unclosedFile = describeOcrFailure(
+      "BAD_REQUEST",
+      'BAD_REQUEST: image 1 ("Screenshot [final version.png"): file is empty.',
+    );
+    expect(unclosedFile.detail).toBe(
+      'image 1 ("Screenshot [final version.png"): file is empty.',
+    );
+
+    // Unterminated provider slice with an inner closed bracket still cuts
+    // (first `[` carries the hyphenated model-token signature).
+    const innerUnterminated = describeOcrFailure(
+      "MODEL_FAILED",
+      "MODEL_FAILED: all models unavailable [gemini-3.1-flash-lite: 429 quota [x] exceeded",
+    );
+    expect(innerUnterminated.detail).toBe("all models unavailable");
   });
 
   it("falls back to the default detail when the message is blank", () => {
