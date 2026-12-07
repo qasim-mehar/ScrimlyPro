@@ -5,7 +5,9 @@
  */
 
 import type { RawSquad } from "@/lib/db/schema";
+import { cleanSourceScreenshots } from "@/lib/gemini/validate";
 import { normalizeName } from "@/lib/matching/normalize";
+import { MAX_IMAGES } from "@/lib/ocr/form";
 
 export type SquadRowDraft = {
   placement: number;
@@ -13,6 +15,14 @@ export type SquadRowDraft = {
   /** Dropdown selection — null until the organizer picks a team. */
   teamId: string | null;
   players: Array<{ name: string; kills: number }>;
+  /**
+   * Guest squad (Phase 2 remainder): the row still needs a team, a unique
+   * placement and squad size like every row, and it produces a
+   * `match_results` row for history — but with `is_guest = true`, so it
+   * contributes nothing to standings, MVP or roster learning. Only the
+   * literal `true` counts; anything else is a normal competitive row.
+   */
+  isGuest?: boolean;
 };
 
 export type MappingIssueCode =
@@ -88,8 +98,10 @@ export type DuplicatePlayerConflict = {
 /**
  * The same normalized player mapped to two DIFFERENT teams. Same-team
  * repeats and unmapped occurrences don't count (the player may still map
- * to one of those teams). Deterministic: conflicts sorted by playerNorm,
- * placements ascending.
+ * to one of those teams). Guest rows are excluded: a guest appearance is
+ * not competitive evidence, so it can neither block a real confirm as a
+ * "duplicate" nor strip roster learning from the real squad below.
+ * Deterministic: conflicts sorted by playerNorm, placements ascending.
  */
 export function findDuplicatePlayerConflicts(
   rows: ReadonlyArray<SquadRowDraft>,
@@ -100,6 +112,7 @@ export function findDuplicatePlayerConflicts(
   >();
   for (const row of rows) {
     if (row.teamId === null) continue;
+    if (row.isGuest === true) continue;
     for (const player of row.players) {
       const norm = normalizeName(player.name);
       if (norm === "") continue;
@@ -171,6 +184,11 @@ export type CleanSquad = {
   squadTag: string;
   confidence: "high" | "low";
   players: Array<{ name: string; kills: number; confidence?: "high" | "low" }>;
+  /**
+   * Best-effort screenshot attribution carried through for display in the
+   * review form. Never blocks confirm and never feeds suggestions.
+   */
+  sourceScreenshots?: number[];
 };
 
 /**
@@ -181,18 +199,30 @@ export type CleanSquad = {
 export function sanitizeSquads(squads: RawSquad[]): CleanSquad[] {
   return [...squads]
     .sort((a, b) => a.placement - b.placement)
-    .map((squad) => ({
-      placement: squad.placement,
-      squadTag: typeof squad.squadTag === "string" ? squad.squadTag : "",
-      confidence: squad.confidence === "low" ? "low" : "high",
-      players: squad.players.map((player) => ({
-        name: player.name,
-        kills: player.kills,
-        ...(player.confidence === "low"
-          ? { confidence: "low" as const }
-          : {}),
-      })),
-    }));
+    .map((squad) => {
+      // Attribution pass-through (WS2): validateSquads already bounded the
+      // indices at ingest against the actual upload; this re-clean bounds
+      // by MAX_IMAGES (no upload can carry more screenshots than the form
+      // cap), so a legacy or hand-edited draft can never render an
+      // impossible "From screenshot 99" either.
+      const sourceScreenshots = cleanSourceScreenshots(
+        squad.sourceScreenshots,
+        MAX_IMAGES,
+      );
+      return {
+        placement: squad.placement,
+        squadTag: typeof squad.squadTag === "string" ? squad.squadTag : "",
+        confidence: squad.confidence === "low" ? "low" : "high",
+        players: squad.players.map((player) => ({
+          name: player.name,
+          kills: player.kills,
+          ...(player.confidence === "low"
+            ? { confidence: "low" as const }
+            : {}),
+        })),
+        ...(sourceScreenshots === undefined ? {} : { sourceScreenshots }),
+      };
+    });
 }
 
 /**
@@ -284,6 +314,21 @@ export function validateMapping(
   for (const row of rows) {
     if (row.teamId !== null) mappedTeamIds.add(row.teamId);
   }
+  // Guest/absent exclusion (Phase 2 remainder): a squad cannot be both a
+  // guest row (played, but doesn't count) and an absent team (did not play).
+  // Reported with its own message here; the generic both-mapped-and-absent
+  // branch below skips these teams so the organizer sees one clear reason.
+  const guestAbsentTeamIds = new Set<string>();
+  for (const row of rows) {
+    if (row.isGuest !== true || row.teamId === null) continue;
+    if (!absentCounts.has(row.teamId)) continue;
+    guestAbsentTeamIds.add(row.teamId);
+    const name = teamNames?.get(row.teamId) ?? row.teamId;
+    issues.push({
+      code: "ABSENT_CONFLICT",
+      message: `Team "${name}" is both a guest squad (placement ${row.placement}) and marked absent ("did not play") — a guest squad played, so undo the absent mark or untick Guest squad.`,
+    });
+  }
   for (const [teamId, count] of absentCounts) {
     const name = teamNames?.get(teamId) ?? teamId;
     if (count > 1) {
@@ -292,7 +337,7 @@ export function validateMapping(
         message: `Team "${name}" is marked absent ("did not play") more than once.`,
       });
     }
-    if (mappedTeamIds.has(teamId)) {
+    if (mappedTeamIds.has(teamId) && !guestAbsentTeamIds.has(teamId)) {
       issues.push({
         code: "ABSENT_CONFLICT",
         message: `Team "${name}" is both mapped to a squad and marked absent ("did not play") — a team cannot be both.`,

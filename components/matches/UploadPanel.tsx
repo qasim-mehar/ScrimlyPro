@@ -218,6 +218,12 @@ export function UploadPanel({
   /** Explicit "Include anyway" frame indices (upload-order indices). */
   const [overridden, setOverridden] = useState<ReadonlySet<number>>(new Set());
   const [queuePosition, setQueuePosition] = useState<number | null>(null);
+  /**
+   * Opt-in consensus double-read (default OFF): when on, the server reads
+   * the screenshots twice and records whether the reads agreed. The first
+   * read is still the draft either way — see lib/gemini/consensus.ts.
+   */
+  const [consensus, setConsensus] = useState(false);
   // Resume handle read once at mount (state initializer, not an effect):
   // a stored 202 ticket for this exact session+match means a scan may still
   // be running server-side. Corrupt/foreign values parse to null.
@@ -722,6 +728,7 @@ export function UploadPanel({
       const form = new FormData();
       form.set("sessionId", sessionId);
       form.set("matchNo", String(matchNo));
+      if (consensus) form.set("consensus", "1");
       for (let j = 0; j < uploadFiles.length; j++) {
         const queued = uploadFiles[j]!;
         const prepared = queued.prepared;
@@ -1012,6 +1019,25 @@ export function UploadPanel({
           </p>
         </div>
       )}
+
+      <label className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-dash bg-dash-surface p-3.5 text-[13px] leading-5 text-dash-ink2">
+        <input
+          type="checkbox"
+          checked={consensus}
+          disabled={busy || preparing}
+          onChange={(e) => setConsensus(e.target.checked)}
+          className="mt-0.5 size-5 shrink-0 accent-dash-ink"
+        />
+        <span className="min-w-0">
+          <span className="block font-semibold text-dash-ink">
+            Double-check this read with AI
+          </span>
+          <span className="block text-dash-ink3">
+            Reads the screenshots twice and warns you if the two reads
+            disagree. Still one scan on your plan.
+          </span>
+        </span>
+      </label>
 
       <button
         type="button"

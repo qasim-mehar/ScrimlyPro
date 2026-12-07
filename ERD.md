@@ -43,6 +43,8 @@ erDiagram
         text status "draft | confirmed"
         text raw_squad_data "JSON, nullable — OCR draft"
         text absent_team_ids "JSON string[], default [] — teams marked did-not-play"
+        text read_warnings "JSON ReadWarning[], default [] — opt-in consensus double-read outcome"
+        text guest_placements "JSON number[], default [] — placements ticked guest at confirm (survives unlock)"
         text created_at
         text confirmed_at "nullable"
     }
@@ -53,6 +55,7 @@ erDiagram
         int placement "1..25"
         int kills "team total this match"
         int placement_points
+        boolean is_guest "default false — guest squad: kept in history, excluded from standings/MVP/rosters"
         text players "JSON [{name,kills}] raw OCR names"
     }
     mvp_lists {
@@ -73,7 +76,7 @@ Implemented via Drizzle + better-sqlite3 at `./data/scrimly.db` (gitignored; fol
 
 ## 3. Standings derivation (THE cumulative computation)
 
-Never stored. Single implementation in `lib/scoring` used by both the HTML standings table and the graphic (one source, two consumers).
+Never stored. Single implementation in `lib/scoring` used by both the HTML standings table and the graphic (one source, two consumers). Guest results (`match_results.is_guest = true`) are excluded entirely — no pp/kp/wwcd; the team still appears as a registered row (all-zero if it has only guest results).
 
 ```sql
 -- documentation sketch; the TS function is authoritative
@@ -91,7 +94,7 @@ ORDER BY total DESC, wwcd DESC, kp DESC, pp DESC, t.name ASC;
 
 ## 4. Roster learning (suggestion data — never rendered)
 
-On confirm of match N: upsert every mapped squad's player names (normalized per `lib/matching/normalize`) under the mapped team; `display_name` = first-seen raw spelling. On unlock of a match: rebuild rosters from remaining confirmed matches only.
+On confirm of match N: upsert every mapped squad's player names (normalized per `lib/matching/normalize`) under the mapped team; `display_name` = first-seen raw spelling. Guest squads are skipped (not roster evidence). On unlock of a match: rebuild rosters from remaining confirmed matches only (guest rows skipped there too).
 
 ## 5. Iron rules
 

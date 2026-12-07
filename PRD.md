@@ -39,7 +39,8 @@ Wizard: (a) basics — name, planned matches 1–6, team count 4–25, aesthetic
 ### F2 — Screenshot ingest (OCR)
 
 - Upload 1–14 screenshots (≈10 for a 16-team lobby; more for larger); client-side downscale to ≤1600px longest edge, JPEG q0.85 (strips EXIF), each ≤4MB after downscale.
-- ONE Gemini request with ALL images (cost ≈ $0.004/match).
+- ONE Gemini request with ALL images (cost ≈ $0.004/match). Opt-in exception: the upload's "Double-check this read with AI" toggle runs a second independent read inside the same scan; the first read is always the draft, a disagreement is persisted as a warning (`matches.read_warnings`) for review — never auto-merged — and the scan is still metered exactly once.
+- Squads may carry best-effort per-screenshot attribution (`sourceScreenshots`, 1-based upload indices the model reported; validated to the actual upload, missing when unsure) — display-only debugging evidence in review ("From screenshot 2, 3"), never a gate.
 - Model: env `GEMINI_MODEL` (default `gemini-3.1-flash-lite`) with 404-fallback chain. 60s timeout. Key only in `/api/ocr` route.
 - Validation before the form ever renders:
   - V1 squad count vs session team_count → mismatch is a soft warning `TEAM_COUNT_MISMATCH` `{extracted,expected}` (never a failure, never retried — the count is evidence for review, not a target the reader must hit)
@@ -61,12 +62,13 @@ Wizard: (a) basics — name, planned matches 1–6, team count 4–25, aesthetic
 - Probable duplicate squads (same squad read twice across overlapping screenshots — shared players, or drift-tolerant evidence: same tag + player count + kills multiset) are flagged with evidence in the decision card; detection never merges/deletes automatically, and two different teams merely sharing a tag are never flagged on the tag alone.
 - The organizer can repair a read by hand: deleting a row renumbers placements 1..N, and merging exactly two rows unions their players by normalized name keeping the higher kills (never summed), the lower placement, the first non-empty tag, and a single mapped team or none (organizer maps it). Detection still never merges/deletes automatically — both edits are explicit organizer actions.
 - A team that genuinely did not play can be marked absent ("did not play", with Undo) instead of inventing a fake row: coverage requires rows + absent teams = team count, a team is never both mapped and absent, absent ids must belong to the session, and at least one row must remain. Absent teams get no result row (so standings/MVP/graphics ignore them); the list persists on the match across unlock/reopen and is updated on reconfirm.
+- A squad can be marked **guest** (per-row toggle): it still needs a team/placement and persists a `match_results` row (`is_guest = true`) for history, but contributes nothing to standings, MVP or roster learning, and cannot also be absent. A persisted consensus outcome (agreed / disagreement-with-diff / unavailable) renders at the top of review.
 - Confirm disabled until every squad maps to a distinct team (or its team is covered by an absent mark). The same normalized player mapped to two different teams additionally blocks confirm (`DUPLICATE_PLAYER`) unless the organizer explicitly acknowledges it via the checkbox listing the conflicts — enforced again server-side in confirm (scoped to the exact conflicts shown); acknowledged duplicate names are skipped by roster learning at confirm time. Every absent rule is likewise re-enforced server-side in confirm against the session roster re-derived there.
 - The engine only SUGGESTS; a human confirms every mapping, every match (tags and rosters are hints, not truth — substitutes and tag-less teams are normal).
 
 ### F4 — Cumulative standings
 
-- Computed from `match_results` (confirmed matches only) — never stored (see ERD §5). Per team: WWCD count, PP, KP, TOTAL.
+- Computed from `match_results` (confirmed matches only, guest rows excluded entirely) — never stored (see ERD §5). Per team: WWCD count, PP, KP, TOTAL.
 - Tie-break order (authoritative): `total DESC → wwcd DESC → kp DESC → pp DESC → team name ASC`.
 - Graphic available after every confirm, labeled "AFTER MATCH N"; becomes "FINAL RESULTS" when session is completed.
 
@@ -127,7 +129,7 @@ Sanity bounds: kills 0–20/player (≥8 flagged "verify" in UI; 16–19 are leg
 - **R7** Deterministic tie-breakers → stable, reproducible graphics.
 - **R8** Every failure path has a manual fallback (never a dead-end).
 - **R9** Mobile-first: ≥44px targets, zero horizontal overflow at 375px, all async states have loading/error UI.
-- **R10** One Gemini call per match; client downscale before upload.
+- **R10** One Gemini call per match (plus at most one opt-in double-check read inside the same metered scan when the organizer toggles it on); client downscale before upload.
 
 ## 9. v1-CORE acceptance (all must be true)
 

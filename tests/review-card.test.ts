@@ -437,6 +437,12 @@ describe("ReviewForm SSR initial states", () => {
     squads: ReviewSquad[];
     suggestions: Array<{ teamId: string | null; tier: "strong" | "weak" | "none" }>;
     initialAbsentTeamIds?: string[];
+    initialReadWarnings?: Array<
+      | { code: "CONSENSUS_AGREED" }
+      | { code: "CONSENSUS_DISAGREEMENT"; summary: string }
+      | { code: "CONSENSUS_UNAVAILABLE" }
+    >;
+    initialGuestPlacements?: number[];
   }): string {
     return renderToStaticMarkup(
       h(ReviewForm, {
@@ -447,6 +453,8 @@ describe("ReviewForm SSR initial states", () => {
         initialSquads: opts.squads,
         suggestions: opts.suggestions,
         initialAbsentTeamIds: opts.initialAbsentTeamIds ?? [],
+        initialReadWarnings: opts.initialReadWarnings ?? [],
+        initialGuestPlacements: opts.initialGuestPlacements ?? [],
       }),
     );
   }
@@ -578,6 +586,125 @@ describe("ReviewForm SSR initial states", () => {
     const html = renderCard({ squads: [], suggestions: [] });
     expect(html).not.toContain("team-count-diagnosis-title");
     expect(html).toContain("Add squad row");
+  });
+
+  it("attribution: a squad read from screenshots 2 and 3 shows 'From screenshot 2, 3'; unattributed squads show nothing", () => {
+    const squads = cleanSquads(4);
+    squads[1]!.sourceScreenshots = [2, 3];
+    const html = renderCard({ squads, suggestions: suggestionsFor(4, 4) });
+    expect(html).toContain("From screenshot 2, 3");
+    // Exactly one attribution line (placement 2's row only).
+    expect(html.split("From screenshot").length - 1).toBe(1);
+  });
+
+  it("guest toggle renders per row with its visible standings label (unticked by default)", () => {
+    const html = renderCard({
+      squads: cleanSquads(4),
+      suggestions: suggestionsFor(4, 4),
+    });
+    expect(html.split("Guest squad — doesn").length - 1).toBe(4);
+    expect(html).toContain(
+      'aria-label="Guest squad for placement 1"',
+    );
+    expect(html).toContain('aria-label="Guest squad for placement 4"');
+  });
+
+  it("consensus disagreement renders the diff summary as a warning (survives via the persisted prop)", () => {
+    const html = renderCard({
+      squads: cleanSquads(4),
+      suggestions: suggestionsFor(4, 4),
+      initialReadWarnings: [
+        {
+          code: "CONSENSUS_DISAGREEMENT",
+          summary: "placement 4: 3 vs 4 players; placement 7 kills 8 vs 10",
+        },
+      ],
+    });
+    expect(html).toContain("Double-check: the second AI read disagreed");
+    expect(html).toContain("placement 4: 3 vs 4 players");
+    expect(html).toContain("placement 7 kills 8 vs 10");
+    expect(html).toContain("nothing");
+    expect(html).toContain("was merged");
+  });
+
+  it("stored guest placements reload ticked after unlock-reopen (placement 2 checked, others not)", () => {
+    const html = renderCard({
+      squads: cleanSquads(4),
+      suggestions: suggestionsFor(4, 4),
+      initialGuestPlacements: [2],
+    });
+    const idx2 = html.indexOf('aria-label="Guest squad for placement 2"');
+    const idx1 = html.indexOf('aria-label="Guest squad for placement 1"');
+    expect(idx2).toBeGreaterThan(-1);
+    expect(idx1).toBeGreaterThan(-1);
+    // React SSR renders checked="" right after the aria-label on the same
+    // input. Placement 1's segment runs up to placement 2's input, so a
+    // "checked" appearing there could only belong to placement 1's tick.
+    expect(html.slice(idx2, idx2 + 160)).toContain("checked");
+    expect(html.slice(idx1, idx2)).not.toContain("checked");
+  });
+
+  it("guest-shared player name: the card shows NO duplicate acknowledgment (server excludes guest rows from conflicts)", () => {
+    const squads = cleanSquads(4);
+    squads[0]!.players = [{ name: "SharedPlayer", kills: 1 }];
+    squads[1]!.players = [{ name: "SharedPlayer", kills: 2 }];
+    const model = buildReviewCard({
+      squads: squads.map((s, i) => ({
+        placement: s.placement,
+        squadTag: s.squadTag,
+        players: s.players,
+        teamId: `t${i + 1}`,
+        ...(i === 0 ? { isGuest: true } : {}),
+      })),
+      teams: TEAMS4,
+      suggestions: suggestionsFor(4, 4),
+      absentTeamIds: [],
+      state: baseState(),
+    });
+    expect(model.duplicatePlayerConflicts).toEqual([]);
+    expect(model.showDuplicatePlayerAcknowledge).toBe(false);
+
+    // And through the real form wiring (row.isGuest forwarded into the card):
+    // no acknowledgement section is rendered for the guest-shared name.
+    const html = renderCard({
+      squads,
+      suggestions: suggestionsFor(4, 4),
+      initialGuestPlacements: [1],
+    });
+    expect(html).not.toContain("appears on more than one team");
+
+    // Control: the identical shape WITHOUT the guest tick is a real conflict.
+    const competitive = buildReviewCard({
+      squads: squads.map((s, i) => ({
+        placement: s.placement,
+        squadTag: s.squadTag,
+        players: s.players,
+        teamId: `t${i + 1}`,
+      })),
+      teams: TEAMS4,
+      suggestions: suggestionsFor(4, 4),
+      absentTeamIds: [],
+      state: baseState(),
+    });
+    expect(competitive.duplicatePlayerConflicts).toHaveLength(1);
+    expect(competitive.showDuplicatePlayerAcknowledge).toBe(true);
+  });
+
+  it("consensus agreed renders as a calm confirmation, unavailable as a not-double-checked note", () => {
+    const agreed = renderCard({
+      squads: cleanSquads(4),
+      suggestions: suggestionsFor(4, 4),
+      initialReadWarnings: [{ code: "CONSENSUS_AGREED" }],
+    });
+    expect(agreed).toContain("second AI read agreed with this one");
+
+    const unavailable = renderCard({
+      squads: cleanSquads(4),
+      suggestions: suggestionsFor(4, 4),
+      initialReadWarnings: [{ code: "CONSENSUS_UNAVAILABLE" }],
+    });
+    expect(unavailable).toContain("wasn");
+    expect(unavailable).toContain("double-checked");
   });
 });
 

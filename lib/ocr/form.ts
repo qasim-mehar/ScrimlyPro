@@ -19,10 +19,16 @@ export type ParsedOcrForm = {
   sessionId: string;
   matchNo: number;
   images: ImageInput[];
+  /**
+   * Opt-in consensus double-read. Only an explicit truthy field value
+   * ("1" / "true" / "on") enables it — missing or anything else is OFF,
+   * exactly today's single-read behaviour.
+   */
+  consensus: boolean;
 };
 
 type ParseResult =
-  | { ok: true; sessionId: string; matchNo: number; images: ImageInput[] }
+  | { ok: true; sessionId: string; matchNo: number; images: ImageInput[]; consensus: boolean }
   | { ok: false; error: OcrFormError };
 
 function fail(message: string): ParseResult {
@@ -208,5 +214,9 @@ export async function parseOcrFormData(form: FormData): Promise<ParseResult> {
     });
   }
 
-  return { ok: true, sessionId, matchNo, images };
+  const consensusRaw = form.get("consensus");
+  const consensus =
+    consensusRaw === "1" || consensusRaw === "true" || consensusRaw === "on";
+
+  return { ok: true, sessionId, matchNo, images, consensus };
 }

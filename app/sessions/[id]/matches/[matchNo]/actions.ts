@@ -155,9 +155,11 @@ export async function startManualEntryAction(
       });
     } else if (existing.rawSquadData === null) {
       // Reopen after a reparse discard: [] is truthy → the page shows review.
+      // The discarded read's guest ticks go with it (reparse already clears
+      // them; this keeps the manual-reopen path consistent).
       await userDb
         .update(matches)
-        .set({ rawSquadData: [] })
+        .set({ rawSquadData: [], guestPlacements: [] })
         .where(eq(matches.id, existing.id));
     }
     return { ok: true } as const;
@@ -217,11 +219,17 @@ export async function reparseAction(
     if (!matchRow) {
       return { ok: false, message: "Match not found in this session." } as const;
     }
-    // Discarding the read also discards its "did not play" marks — they
-    // described the unlocked read, not whatever gets uploaded next.
+    // Discarding the read also discards its "did not play" marks, its guest
+    // ticks, and its consensus double-check outcome — they described the
+    // unlocked read, not whatever gets uploaded next.
     await userDb
       .update(matches)
-      .set({ rawSquadData: null, absentTeamIds: [] })
+      .set({
+        rawSquadData: null,
+        absentTeamIds: [],
+        guestPlacements: [],
+        readWarnings: [],
+      })
       .where(eq(matches.id, matchRow.id));
     return { ok: true } as const;
   });

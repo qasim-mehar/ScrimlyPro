@@ -66,6 +66,9 @@ export async function unlockMatch(
         teamId: matchResults.teamId,
         matchNo: matches.matchNo,
         players: matchResults.players,
+        // rebuildRosters skips guest rows — a rebuild must not relearn
+        // roster evidence from guest appearances (mechanical pass-through).
+        isGuest: matchResults.isGuest,
       })
       .from(matchResults)
       .innerJoin(matches, eq(matches.id, matchResults.matchId))
@@ -86,6 +89,7 @@ export async function unlockMatch(
         teamId: r.teamId,
         matchNo: r.matchNo,
         players: r.players,
+        isGuest: r.isGuest,
       })),
     );
     if (rebuilt.length > 0) {

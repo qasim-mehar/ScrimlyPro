@@ -638,4 +638,165 @@ describe("confirmMatch", () => {
       await db.select().from(matchResults).where(eq(matchResults.matchId, "m1")),
     ).toHaveLength(16);
   });
+
+  it("guest squad: persists is_guest=true (history kept), skips roster learning, contributes zero standings", async () => {
+    const { teamIds } = await seedSixteen(db);
+    const rows = mappedRows(teamIds);
+    // Placement 1 (t1) plays as guest; give it a big line that must count NOWHERE.
+    rows[0]!.isGuest = true;
+    rows[0]!.players = [
+      { name: "GuestStar", kills: 10 },
+      { name: "GuestTwo", kills: 8 },
+    ];
+
+    expect(await confirmMatch(db, { sessionId: "s1", matchId: "m1", rows })).toEqual({
+      ok: true,
+    });
+
+    const results = await db
+      .select()
+      .from(matchResults)
+      .where(eq(matchResults.matchId, "m1"));
+    expect(results).toHaveLength(16);
+    const guest = results.find((r) => r.teamId === "t1")!;
+    expect(guest.isGuest).toBe(true);
+    expect(guest.placement).toBe(1);
+    expect(guest.kills).toBe(18);
+    expect(guest.placementPoints).toBe(10); // stored for audit, ignored by standings
+    expect(results.every((r) => r.teamId === "t1" || r.isGuest === false)).toBe(true);
+
+    // Roster learning skipped the guest squad entirely.
+    expect(
+      await db.select().from(rosters).where(eq(rosters.teamId, "t1")),
+    ).toEqual([]);
+    // ...while a competitive neighbour still learned normally.
+    const t2Roster = await db
+      .select()
+      .from(rosters)
+      .where(eq(rosters.teamId, "t2"));
+    expect(t2Roster.length).toBeGreaterThan(0);
+
+    // Standings over the persisted rows: t1 is an all-zero registered team
+    // despite its guest placement-1, 18-kill line.
+    const teams16 = teamIds.map((id, i) => ({
+      id,
+      name: `Team ${i + 1}`,
+      logoUrl: null,
+    }));
+    const standings = computeStandings(
+      results.map((r) => ({
+        teamId: r.teamId,
+        placement: r.placement,
+        kills: r.kills,
+        placementPoints: r.placementPoints,
+        isGuest: r.isGuest,
+      })),
+      teams16,
+      SUPER_RULES,
+    );
+    expect(standings.find((s) => s.teamId === "t1")).toMatchObject({
+      wwcd: 0,
+      pp: 0,
+      kp: 0,
+      total: 0,
+    });
+
+    // Unlock: rosters rebuild from remaining confirmed (none) → empty, and
+    // the guest tick PERSISTS on the match (guestPlacements) like the absent
+    // marks — the reopened draft must reload it, never silently promote the
+    // guest squad back to competitive (hostile-review finding 1).
+    expect(await unlockMatch(db, "s1", "m1")).toEqual({ ok: true });
+    expect(await db.select().from(rosters)).toEqual([]);
+    const unlocked = (
+      await db.select().from(matches).where(eq(matches.id, "m1"))
+    )[0]!;
+    expect(unlocked.status).toBe("draft");
+    expect(unlocked.guestPlacements).toEqual([1]);
+
+    // Reconfirm the reopened draft exactly as the review form would rebuild
+    // it: guest ticks hydrated from the stored placements.
+    const reopenedRows = rows.map((row) => ({
+      ...row,
+      isGuest: unlocked.guestPlacements.includes(row.placement),
+    }));
+    expect(
+      await confirmMatch(db, { sessionId: "s1", matchId: "m1", rows: reopenedRows }),
+    ).toEqual({ ok: true });
+    const reconfirmed = await db
+      .select()
+      .from(matchResults)
+      .where(eq(matchResults.matchId, "m1"));
+    const guestAgain = reconfirmed.find((r) => r.teamId === "t1")!;
+    expect(guestAgain.isGuest).toBe(true);
+    expect(
+      await db.select().from(rosters).where(eq(rosters.teamId, "t1")),
+    ).toEqual([]);
+    const matchAgain = (
+      await db.select().from(matches).where(eq(matches.id, "m1"))
+    )[0]!;
+    expect(matchAgain.guestPlacements).toEqual([1]);
+  });
+
+  it("guest row sharing a player name with a real row: confirms without acknowledgement and the real roster still learns that name", async () => {
+    const { teamIds } = await seedSixteen(db);
+    const rows = mappedRows(teamIds);
+    const shared = rows[1]!.players[0]!.name; // t2's first player
+    rows[0]!.isGuest = true;
+    rows[0]!.players = [{ name: shared, kills: 1 }];
+
+    expect(await confirmMatch(db, { sessionId: "s1", matchId: "m1", rows })).toEqual({
+      ok: true,
+    });
+
+    const t2Roster = await db
+      .select()
+      .from(rosters)
+      .where(eq(rosters.teamId, "t2"));
+    expect(
+      t2Roster.some((r) => r.playerNorm === normalizeName(shared)),
+    ).toBe(true);
+    expect(
+      await db.select().from(rosters).where(eq(rosters.teamId, "t1")),
+    ).toEqual([]);
+  });
+
+  it("guest + absent for the same team is refused server-side, no write", async () => {
+    const { teamIds } = await seedSixteen(db);
+    // 15 rows (guest t1 among them) + absent [t1] keeps coverage at 16, so
+    // the guest/absent conflict is the ONLY blocking reason.
+    const rows = mappedRows(teamIds).slice(0, 15);
+    rows[0]!.isGuest = true;
+
+    const result = await confirmMatch(db, {
+      sessionId: "s1",
+      matchId: "m1",
+      rows,
+      absentTeamIds: ["t1"],
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain("guest");
+    expect(
+      await db.select().from(matchResults).where(eq(matchResults.matchId, "m1")),
+    ).toHaveLength(0);
+    const match = (await db.select().from(matches).where(eq(matches.id, "m1")))[0]!;
+    expect(match.status).toBe("draft");
+  });
+
+  it("guest row without a team is refused server-side, no write", async () => {
+    const { teamIds } = await seedSixteen(db);
+    const rows = mappedRows(teamIds);
+    rows[0]!.isGuest = true;
+    rows[0]!.teamId = null;
+
+    const result = await confirmMatch(db, { sessionId: "s1", matchId: "m1", rows });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toMatch(/no team selected/i);
+    expect(
+      await db.select().from(matchResults).where(eq(matchResults.matchId, "m1")),
+    ).toHaveLength(0);
+  });
 });

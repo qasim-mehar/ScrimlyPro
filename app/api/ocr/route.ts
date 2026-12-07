@@ -17,6 +17,7 @@ import {
   ocrCache,
   ocrCacheKey,
   warningsForTeamCount,
+  withoutSourceScreenshots,
 } from "@/lib/ocr/cache";
 import { parseOcrFormData } from "@/lib/ocr/form";
 import {
@@ -71,6 +72,8 @@ type OcrJobPayload = {
   entitlement: Entitlement;
   /** Phase C: populated on a cache miss so the worker can remember its result. */
   cacheKey: string;
+  /** Phase 2 remainder: opt-in consensus double-read for this job. */
+  consensus: boolean;
 };
 
 // Register the REAL seams once per module load. The queue owns pacing/deadline
@@ -89,11 +92,16 @@ setOcrQueueExecutor(executeOcrJob);
  */
 async function executeOcrJob(ctx: ExecContext): Promise<JobExecution> {
   const payload = ctx.payload as OcrJobPayload;
-  const { userId, matchNo, images, target, entitlement, cacheKey } = payload;
+  const { userId, matchNo, images, target, entitlement, cacheKey, consensus } =
+    payload;
 
-  // NO transaction here: the model call touches no DB (M1 review C1).
+  // NO transaction here: the model call touches no DB (M1 review C1). With
+  // the consensus opt-in this runs TWO paced reads (first + double-check)
+  // in this same no-tx piece; tx2 below still meters exactly ONE accepted
+  // read (one usage row), because exactly one read is persisted as squads.
   const extraction = await runSquadsExtraction(target.session, matchNo, images, {
     callModel: ctx.callModel,
+    consensus,
   });
   const retried = extraction.ok ? (extraction.retried ?? false) : false;
   if (!extraction.ok) {
@@ -178,10 +186,18 @@ async function executeOcrJob(ctx: ExecContext): Promise<JobExecution> {
     // Phase C: remember ONLY the parsed extraction (squads + warnings) for an
     // identical future upload. No image bytes, no base64, no usage row here —
     // metering already happened in tx2 above.
-    ocrCache.set(cacheKey, {
-      squads: extraction.squads,
-      warnings: extraction.warnings,
-    });
+    // Consensus rule: a double-checked read is NEVER stored in the single-read
+    // cache (and, symmetrically, a cache hit is never served as a consensus
+    // result — see the bypass in POST below). The cache key has no consensus
+    // dimension, so bypassing both directions is the only sound option.
+    if (!consensus) {
+      ocrCache.set(cacheKey, {
+        // Attribution indices are upload-order positions; the cache key is
+        // order-insensitive, so cached reads carry none (see cache.ts).
+        squads: withoutSourceScreenshots(extraction.squads),
+        warnings: extraction.warnings,
+      });
+    }
     return {
       state: "done",
       body: ingest,
@@ -366,8 +382,12 @@ export const POST = withTenantRoute(async (request, { user }) => {
     // no provider call, and NO usage row.
     // Keyed on image content + prompt version only — never the session team
     // count, so fixing a 16→19 setup after a read still hits this cache.
+    // Consensus rule (Phase 2 remainder): the opt-in double-read BYPASSES
+    // this cache entirely — a single-read entry must never satisfy a
+    // consensus request (the caller asked for two reads and a recorded
+    // outcome), and executeOcrJob never stores consensus reads either.
     const cacheKey = ocrCacheKey(parsed.images);
-    const cached = ocrCache.get(cacheKey);
+    const cached = parsed.consensus ? null : ocrCache.get(cacheKey);
     if (cached) {
       const hit = await withUserDb({ sub: user.id }, async (userDb) => {
         const stillMember =
@@ -400,7 +420,11 @@ export const POST = withTenantRoute(async (request, { user }) => {
         );
         if (!fresh.ok) return { ok: false as const, error: fresh.error };
         return persistDraftMatch(userDb, fresh, {
-          squads: cached.squads,
+          ok: true,
+          // Belt-and-suspenders strip on serve too (entries stored before
+          // the strip existed, in the same process): attribution is
+          // order-dependent, this request's order is unknowable here.
+          squads: withoutSourceScreenshots(cached.squads),
           // The key excludes team count, so a cached TEAM_COUNT_MISMATCH
           // names the session it was minted for — restate it against THIS
           // session's count instead of serving the stale expected value.
@@ -409,6 +433,9 @@ export const POST = withTenantRoute(async (request, { user }) => {
             cached.squads.length,
             fresh.session.teamCount,
           ),
+          // A cache hit is by construction a single read (consensus bypasses
+          // the cache above), so it carries no double-check outcome.
+          readWarnings: [],
           model: CACHE_MODEL,
           retried: false,
         });
@@ -429,6 +456,7 @@ export const POST = withTenantRoute(async (request, { user }) => {
           retried: false,
           squads: hit.squads,
           warnings: hit.warnings,
+          readWarnings: hit.readWarnings,
         },
         { status: 200 },
       );
@@ -453,6 +481,7 @@ export const POST = withTenantRoute(async (request, { user }) => {
           target: targetOk,
           entitlement: target.entitlement,
           cacheKey,
+          consensus: parsed.consensus,
         } satisfies OcrJobPayload,
       });
       return noStore({ ok: true, jobId, position }, { status: 202 });

@@ -113,6 +113,12 @@ export type ReviewCardSquad = {
   players: ReadonlyArray<{ name: string; kills?: number }>;
   /** Current dropdown selection (duplicate-player conflicts need it). */
   teamId?: string | null;
+  /**
+   * Guest tick (mechanical pass-through of the form's per-row flag):
+   * guest rows are excluded from duplicate-player conflicts, matching
+   * findDuplicatePlayerConflicts on the server.
+   */
+  isGuest?: boolean;
 };
 
 export type ReviewCardInput = {
@@ -207,6 +213,7 @@ export function buildReviewCard(input: ReviewCardInput): ReviewCardModel {
     placement: squad.placement,
     squadTag: squad.squadTag ?? "",
     teamId: squad.teamId ?? null,
+    ...(squad.isGuest === true ? { isGuest: true } : {}),
     players: squad.players.map((player) => ({
       name: player.name,
       kills: player.kills ?? 0,

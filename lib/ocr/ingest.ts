@@ -1,9 +1,18 @@
 import { and, eq } from "drizzle-orm";
 
 import type { Db } from "@/lib/db/client";
-import { matches, sessions, type RawSquad } from "@/lib/db/schema";
+import {
+  matches,
+  sessions,
+  type RawSquad,
+  type ReadWarning,
+} from "@/lib/db/schema";
 import { SAMPLE_MATCHES } from "@/lib/fixtures/sampleMatches";
 import {
+  compareSquads,
+  consensusAgreedWarning,
+  consensusDisagreementWarning,
+  consensusUnavailableWarning,
   GeminiError,
   parseMatchSquads,
   type CallModel,
@@ -16,6 +25,12 @@ export type IngestInput = {
   sessionId: string;
   matchNo: number;
   images: ImageInput[];
+  /**
+   * Opt-in consensus double-read (default off): after the first read, run a
+   * second independent read and record agreement/disagreement. Exactly one
+   * read is accepted and metered either way — see runSquadsExtraction.
+   */
+  consensus?: boolean;
 };
 
 export type IngestErrorCode =
@@ -43,11 +58,17 @@ export type IngestResult =
       model: string;
       retried: boolean;
       warnings: ValidationWarning[];
+      /** Consensus outcomes persisted on the match ([] for a single read). */
+      readWarnings: ReadWarning[];
       squads: RawSquad[];
     }
   | { ok: false; error: IngestError };
 
-export type IngestOpts = { callModel?: CallModel };
+export type IngestOpts = {
+  callModel?: CallModel;
+  /** Opt-in consensus double-read; see IngestInput.consensus. */
+  consensus?: boolean;
+};
 
 /**
  * Core OCR ingest: validate → model (or fixtures) → upsert draft match row.
@@ -147,15 +168,23 @@ export async function resolveIngestTarget(
  * OUTSIDE any DB transaction so the Gemini round trip (~15s on a real match)
  * never pins a pooled connection (M1 review C1). Pure input→output: no DB.
  */
+export type SquadsExtraction =
+  | {
+      ok: true;
+      squads: RawSquad[];
+      model: string;
+      retried: boolean;
+      warnings: ValidationWarning[];
+      readWarnings: ReadWarning[];
+    }
+  | { ok: false; error: IngestError };
+
 export async function runSquadsExtraction(
   session: { teamCount: number },
   matchNo: number,
   images: ImageInput[],
   opts?: IngestOpts,
-): Promise<
-  | { ok: true; squads: RawSquad[]; model: string; retried: boolean; warnings: ValidationWarning[] }
-  | { ok: false; error: IngestError }
-> {
+): Promise<SquadsExtraction> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     if (process.env.SAMPLE_OCR === "1") {
@@ -170,8 +199,17 @@ export async function runSquadsExtraction(
         };
       }
       // Deep copy so callers can never mutate the module-level fixture.
+      // Fixture mode has no model to double-read, so consensus is a no-op
+      // here (readWarnings stays []) rather than a fabricated agreement.
       const squads = JSON.parse(JSON.stringify(fixture)) as RawSquad[];
-      return { ok: true, squads, model: "sample", retried: false, warnings: [] };
+      return {
+        ok: true,
+        squads,
+        model: "sample",
+        retried: false,
+        warnings: [],
+        readWarnings: [],
+      };
     }
     return {
       ok: false,
@@ -182,17 +220,11 @@ export async function runSquadsExtraction(
       },
     };
   }
+  let first: Awaited<ReturnType<typeof parseMatchSquads>>;
   try {
-    const parsed = await parseMatchSquads(images, session.teamCount, {
+    first = await parseMatchSquads(images, session.teamCount, {
       callModel: opts?.callModel,
     });
-    return {
-      ok: true,
-      squads: parsed.squads,
-      model: parsed.model,
-      retried: parsed.retried,
-      warnings: parsed.warnings,
-    };
   } catch (err) {
     if (err instanceof GeminiError) {
       const error: IngestError = { code: err.code, message: err.message };
@@ -201,6 +233,46 @@ export async function runSquadsExtraction(
     }
     throw err;
   }
+
+  // Consensus double-read (opt-in): a SECOND independent read of the same
+  // images inside this same transaction-free piece, preferring a different
+  // model than the first read (its model stays the chain's last resort, and
+  // the second read's own corrective retry may also land back on it — the
+  // campaign spec explicitly allows that same-model fallback, so an
+  // agreement recorded here means "a fresh second read agreed", whether or
+  // not the provider served it from a different model).
+  // Cost rule: two model calls, but the route still appends exactly ONE
+  // usage row for the one accepted read — metering lives in tx2 on the
+  // persisted draft, which is always the first read. The second read is
+  // never merged in and never persisted as squads; only its comparison
+  // outcome (a ReadWarning) is. A failed second read degrades to
+  // CONSENSUS_UNAVAILABLE — it can never fail a scan the first read passed.
+  const readWarnings: ReadWarning[] = [];
+  if (opts?.consensus === true) {
+    try {
+      const second = await parseMatchSquads(images, session.teamCount, {
+        callModel: opts?.callModel,
+        skipModel: first.model,
+      });
+      const comparison = compareSquads(first.squads, second.squads);
+      readWarnings.push(
+        comparison.agreed
+          ? consensusAgreedWarning()
+          : consensusDisagreementWarning(comparison.diffs),
+      );
+    } catch {
+      readWarnings.push(consensusUnavailableWarning());
+    }
+  }
+
+  return {
+    ok: true,
+    squads: first.squads,
+    model: first.model,
+    retried: first.retried,
+    warnings: first.warnings,
+    readWarnings,
+  };
 }
 
 /**
@@ -211,22 +283,29 @@ export async function runSquadsExtraction(
 export async function persistDraftMatch(
   db: Db,
   target: IngestTarget,
-  extraction: { squads: RawSquad[]; model: string; retried: boolean; warnings: ValidationWarning[] },
+  extraction: SquadsExtraction & { ok: true },
 ): Promise<Extract<IngestResult, { ok: true }>> {
   const sessionId = target.session.id;
   const existing = target.existing;
   const resolvedMatchNo = existing?.matchNo ?? target.matchNo;
   const now = new Date().toISOString();
+  const readWarnings = extraction.readWarnings ?? [];
   let matchId: string;
   if (existing) {
     // Draft re-parse: replace the OCR snapshot, keep the row identity. The
     // new read is the evidence for this draft, so any did-not-play marks from
-    // the previous read are cleared (the organizer re-marks after reviewing).
+    // the previous read are cleared (the organizer re-marks after reviewing),
+    // and the consensus outcome is replaced with THIS read's (a fresh single
+    // read therefore clears a stale double-check warning).
     await db
       .update(matches)
       .set({
         rawSquadData: extraction.squads,
         absentTeamIds: [],
+        // A fresh read replaces the evidence: stale guest ticks from the
+        // previous draft are cleared with the absent marks.
+        guestPlacements: [],
+        readWarnings,
         status: "draft",
       })
       .where(eq(matches.id, existing.id));
@@ -239,6 +318,7 @@ export async function persistDraftMatch(
       matchNo: resolvedMatchNo,
       status: "draft",
       rawSquadData: extraction.squads,
+      readWarnings,
       createdAt: now,
     });
   }
@@ -248,6 +328,7 @@ export async function persistDraftMatch(
     model: extraction.model,
     retried: extraction.retried,
     warnings: extraction.warnings,
+    readWarnings,
     squads: extraction.squads,
   };
 }
@@ -277,7 +358,7 @@ export async function ingestMatchOcr(
     target.session,
     input.matchNo,
     input.images,
-    opts,
+    { ...opts, consensus: opts?.consensus ?? input.consensus ?? false },
   );
   if (!extraction.ok) return extraction;
   return persistDraftMatch(db, target, extraction);

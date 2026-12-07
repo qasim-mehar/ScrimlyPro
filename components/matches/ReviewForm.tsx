@@ -26,6 +26,7 @@ import {
   initialReviewCardState,
   reviewCardReducer,
 } from "@/lib/matches/review-card";
+import type { ReadWarning } from "@/lib/db/schema";
 import type { SuggestionTier } from "@/lib/matching";
 import { AlertIcon, PlusIcon } from "@/components/dashboard/icons";
 import { CheckIcon, ChevronUpIcon, XIcon } from "@/components/app/icons";
@@ -41,6 +42,8 @@ export type ReviewSquad = {
   squadTag: string;
   confidence: "high" | "low";
   players: Array<{ name: string; kills: number; confidence?: "high" | "low" }>;
+  /** Best-effort 1-based screenshot numbers this squad was read from. */
+  sourceScreenshots?: number[];
 };
 
 export type ReviewTeam = { id: string; name: string };
@@ -54,6 +57,10 @@ type RowState = {
   placement: number;
   squadTag: string;
   teamId: string | null;
+  /** Guest squad — doesn't count in standings (organizer's toggle). */
+  isGuest: boolean;
+  /** Best-effort screenshot attribution from the read (display-only). */
+  sourceScreenshots?: number[];
   players: PlayerDraft[];
   tier: SuggestionTier;
   /**
@@ -77,6 +84,9 @@ function toDraft(row: RowState): SquadRowDraft {
     placement: row.placement,
     squadTag: row.squadTag,
     teamId: row.teamId,
+    // Only a ticked guest box rides into the confirm payload; an unticked
+    // row is exactly the pre-guest draft shape.
+    ...(row.isGuest ? { isGuest: true } : {}),
     players: row.players.map((player) => ({
       name: player.name.trim(),
       kills: player.kills,
@@ -88,6 +98,7 @@ function buildRows(
   squads: ReviewSquad[],
   suggestions: ReviewSuggestion[],
   absentTeamIds: ReadonlySet<string> = new Set(),
+  guestPlacements: ReadonlySet<number> = new Set(),
 ): RowState[] {
   return [...squads]
     .sort((a, b) => a.placement - b.placement)
@@ -111,6 +122,11 @@ function buildRows(
         placement: squad.placement,
         squadTag: squad.squadTag,
         teamId: preselected,
+        // Stored guest ticks from a previous confirm+unlock reload by
+        // placement — an unticked reopen must never silently promote a
+        // guest squad back to competitive on reconfirm.
+        isGuest: guestPlacements.has(squad.placement),
+        sourceScreenshots: squad.sourceScreenshots,
         players: squad.players.map((player, j) => ({
           key: `sq-${i}-p-${j}`,
           name: player.name,
@@ -157,6 +173,8 @@ export function ReviewForm({
   initialSquads,
   suggestions,
   initialAbsentTeamIds = [],
+  initialReadWarnings = [],
+  initialGuestPlacements = [],
 }: {
   sessionId: string;
   matchNo: number;
@@ -166,6 +184,10 @@ export function ReviewForm({
   suggestions: ReviewSuggestion[];
   /** Stored "did not play" marks (previous confirm + unlock); optional. */
   initialAbsentTeamIds?: string[];
+  /** Persisted consensus double-check outcome(s) from ingest; optional. */
+  initialReadWarnings?: ReadWarning[];
+  /** Placements ticked guest at a previous confirm (survives unlock). */
+  initialGuestPlacements?: number[];
 }) {
   const router = useRouter();
   // Runtime-added keys live far above the `sq-*` initial namespace.
@@ -181,7 +203,12 @@ export function ReviewForm({
     return [...new Set(initialAbsentTeamIds)].filter((id) => known.has(id));
   });
   const [rows, setRows] = useState<RowState[]>(() =>
-    buildRows(initialSquads, suggestions, new Set(absentTeamIds)),
+    buildRows(
+      initialSquads,
+      suggestions,
+      new Set(absentTeamIds),
+      new Set(initialGuestPlacements),
+    ),
   );
   const [mergeMode, setMergeMode] = useState(false);
   const [mergeSelection, setMergeSelection] = useState<string[]>([]);
@@ -213,6 +240,10 @@ export function ReviewForm({
           squadTag: row.squadTag,
           players: row.players,
           teamId: row.teamId,
+          // Guest rows are excluded from duplicate-player conflicts on the
+          // server; the card must see the same flag or it demands an
+          // acknowledgement for a conflict the gate doesn't recognize.
+          isGuest: row.isGuest,
         })),
         teams,
         suggestions: rows.map((row) => ({
@@ -354,6 +385,7 @@ export function ReviewForm({
         placement: maxPlacement + 1,
         squadTag: "",
         teamId: null,
+        isGuest: false,
         players: [{ key: makeKey(), name: "", kills: 0, low: false }],
         tier: "none",
         suggestedTeamId: null,
@@ -690,6 +722,48 @@ export function ReviewForm({
         </section>
       ) : null}
 
+      {initialReadWarnings.length > 0 ? (
+        <section
+          aria-label="Double-check result"
+          className="flex flex-col gap-2"
+        >
+          {initialReadWarnings.map((warning, i) =>
+            warning.code === "CONSENSUS_AGREED" ? (
+              <p
+                key={i}
+                className="rounded-dash-sm bg-dash-lime/25 px-3 py-2.5 text-[13px] leading-5 text-dash-ink"
+              >
+                Double-check: the second AI read agreed with this one.
+              </p>
+            ) : warning.code === "CONSENSUS_DISAGREEMENT" ? (
+              <div
+                key={i}
+                role="alert"
+                className="rounded-dash border border-dash-amber/40 bg-dash-amber-bg/60 p-3.5"
+              >
+                <p className="text-[13px] leading-5 font-semibold text-dash-amber-ink">
+                  Double-check: the second AI read disagreed with this one.
+                </p>
+                <p className="mt-1 text-[13px] leading-5 text-dash-amber-ink/90">
+                  {warning.summary} This draft is the first read — nothing
+                  was merged. Check these spots against the screenshots
+                  before confirming.
+                </p>
+              </div>
+            ) : (
+              <p
+                key={i}
+                role="alert"
+                className="rounded-dash-sm bg-dash-amber-bg px-3 py-2.5 text-[13px] leading-5 text-dash-amber-ink"
+              >
+                Double-check: the second AI read couldn&apos;t be completed,
+                so this read wasn&apos;t double-checked.
+              </p>
+            ),
+          )}
+        </section>
+      ) : null}
+
       {/* Mapping summary + bulk actions */}
       <section className="rounded-dash bg-dash-surface p-4 sm:p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -969,6 +1043,12 @@ export function ReviewForm({
                 </button>
               </div>
 
+              {row.sourceScreenshots && row.sourceScreenshots.length > 0 ? (
+                <p className="mt-1.5 text-[12px] leading-5 text-dash-ink3">
+                  From screenshot {row.sourceScreenshots.join(", ")}
+                </p>
+              ) : null}
+
               <div className="mt-3 grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_128px]">
                 <label className="flex min-w-0 flex-col gap-1">
                   <span className="text-[11px] font-semibold tracking-wide text-dash-ink3 uppercase">
@@ -1012,6 +1092,22 @@ export function ReviewForm({
                   />
                 </label>
               </div>
+
+              <label className="mt-3 flex min-h-11 cursor-pointer items-center gap-2.5 text-[13px] font-semibold text-dash-ink2">
+                <input
+                  type="checkbox"
+                  checked={row.isGuest}
+                  onChange={(e) =>
+                    patchRow(row.key, (r) => ({
+                      ...r,
+                      isGuest: e.target.checked,
+                    }))
+                  }
+                  aria-label={`Guest squad for placement ${row.placement}`}
+                  className="size-5 shrink-0 accent-dash-ink"
+                />
+                Guest squad — doesn&apos;t count in standings
+              </label>
 
               <div id={playersPanelId}>
                 {row.open ? (

@@ -27,8 +27,16 @@ const STANDINGS_KILL_MULT: ScoringRules = {
   default_placement_points: 0,
 };
 
-function row(teamId: string, placement: number, kills: number, placementPoints: number): ResultRow {
-  return { teamId, placement, kills, placementPoints };
+function row(
+  teamId: string,
+  placement: number,
+  kills: number,
+  placementPoints: number,
+  isGuest?: boolean,
+): ResultRow {
+  return isGuest === undefined
+    ? { teamId, placement, kills, placementPoints }
+    : { teamId, placement, kills, placementPoints, isGuest };
 }
 
 function team(id: string, name: string): TeamRow {
@@ -178,6 +186,52 @@ describe("computeStandings", () => {
   it("T8: throws naming the unknown teamId", () => {
     expect(() =>
       computeStandings([row("ghost", 1, 0, 10)], [team("alpha", "Alpha")], SUPER_RULES),
+    ).toThrow(/ghost/);
+  });
+
+  it("guest results contribute no pp/kp/wwcd; the guest team still appears all-zero", () => {
+    const teams = [team("alpha", "Alpha"), team("bravo", "Bravo")];
+    const results: ResultRow[] = [
+      // Bravo's guest "win" must not count anywhere.
+      row("bravo", 1, 12, 10, true),
+      row("alpha", 2, 3, 6),
+      // ...and neither must Bravo's guest kills in a later match.
+      row("bravo", 3, 20, 5, true),
+      row("alpha", 1, 4, 10),
+    ];
+
+    expect(computeStandings(results, teams, SUPER_RULES)).toEqual([
+      { teamId: "alpha", teamName: "Alpha", logoUrl: null, wwcd: 1, pp: 16, kp: 7, total: 23 },
+      { teamId: "bravo", teamName: "Bravo", logoUrl: null, wwcd: 0, pp: 0, kp: 0, total: 0 },
+    ]);
+  });
+
+  it("a team whose ONLY results are guest still appears as an all-zero registered team", () => {
+    const standings = computeStandings(
+      [row("bravo", 1, 9, 10, true)],
+      [team("alpha", "Alpha"), team("bravo", "Bravo")],
+      SUPER_RULES,
+    );
+    expect(standings.map((s) => s.teamId)).toEqual(["alpha", "bravo"]);
+    expect(standings[1]).toMatchObject({ wwcd: 0, pp: 0, kp: 0, total: 0 });
+  });
+
+  it("isGuest:false and omitted flag both count (pre-guest rows unchanged)", () => {
+    const standings = computeStandings(
+      [row("alpha", 1, 2, 10, false), row("alpha", 2, 1, 6)],
+      [team("alpha", "Alpha")],
+      SUPER_RULES,
+    );
+    expect(standings[0]).toMatchObject({ wwcd: 1, pp: 16, kp: 3, total: 19 });
+  });
+
+  it("an unknown-team GUEST row still throws (guest skip never hides a broken query)", () => {
+    expect(() =>
+      computeStandings(
+        [row("ghost", 1, 0, 10, true)],
+        [team("alpha", "Alpha")],
+        SUPER_RULES,
+      ),
     ).toThrow(/ghost/);
   });
 });

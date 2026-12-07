@@ -74,7 +74,9 @@ describe("prompt: the expected count is a hint, never a target", () => {
   it("the expected count appears only as a hint, and a prompt version is exported for the cache key", () => {
     expect(prompt).toContain("expecting 16 squads");
     expect(prompt).not.toContain("The lobby has 16 squads");
-    expect(OCR_PROMPT_VERSION).toBe(2);
+    // v3: per-screenshot attribution added (Phase 2 remainder) — the bump
+    // keeps a pre-attribution cached read from being served as a v3 read.
+    expect(OCR_PROMPT_VERSION).toBe(3);
   });
 });
 

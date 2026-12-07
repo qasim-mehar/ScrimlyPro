@@ -344,6 +344,115 @@ describe("sanitizeSquads (untrusted OCR boundary)", () => {
       suggestMappings(clean, [{ id: "t1", name: "TF Squad" }], []),
     ).not.toThrow();
   });
+
+  it("attribution flows through cleaned (positive ints, sorted, deduped); absent when empty/garbage; suggestions unchanged by it", () => {
+    const withAttribution = JSON.parse(
+      '[{"placement":1,"squadTag":"TF","confidence":"high","sourceScreenshots":[3,1,3,0,-1,2.5,"2"],"players":[{"name":"A","kills":1}]},{"placement":2,"squadTag":"","confidence":"high","sourceScreenshots":[99,0],"players":[{"name":"B","kills":1}]}]',
+    ) as RawSquad[];
+
+    const clean = sanitizeSquads(withAttribution);
+
+    expect(clean[0]?.sourceScreenshots).toEqual([1, 3]);
+    // Bounded by the upload cap (MAX_IMAGES=14) at this boundary too: 99 is
+    // an impossible screenshot number, so the property is absent — a legacy
+    // or hand-edited draft can never render "From screenshot 99".
+    expect(clean[1]).not.toHaveProperty("sourceScreenshots");
+    expect(
+      suggestMappings(clean, [{ id: "t1", name: "TF Squad" }], []),
+    ).toEqual(
+      suggestMappings(
+        sanitizeSquads(
+          JSON.parse(
+            '[{"placement":1,"squadTag":"TF","confidence":"high","players":[{"name":"A","kills":1}]},{"placement":2,"squadTag":"","confidence":"high","players":[{"name":"B","kills":1}]}]',
+          ) as RawSquad[],
+        ),
+        [{ id: "t1", name: "TF Squad" }],
+        [],
+      ),
+    );
+  });
+
+  it("empty/garbage attribution sanitizes to an absent property, never []", () => {
+    const raw = JSON.parse(
+      '[{"placement":1,"squadTag":"","confidence":"high","sourceScreenshots":["x",0,null],"players":[{"name":"A","kills":1}]}]',
+    ) as RawSquad[];
+    const clean = sanitizeSquads(raw);
+    expect(clean[0]).not.toHaveProperty("sourceScreenshots");
+  });
+});
+
+describe("validateMapping — guest squads (Phase 2 remainder)", () => {
+  const NAMES = new Map([
+    ["t1", "Alpha"],
+    ["t2", "Beta"],
+    ["t3", "Gamma"],
+    ["t4", "Delta"],
+  ]);
+
+  function guestRow(placement: number, teamId: string | null): SquadRowDraft {
+    return { ...row(placement, teamId), isGuest: true };
+  }
+
+  it("a guest row still needs a team (UNMAPPED blocks exactly like a normal row)", () => {
+    const rows = [row(1, "t1"), guestRow(2, null), row(3, "t3"), row(4, "t4")];
+    const issues = validateMapping(rows, 4, NAMES);
+    expect(issues.some((i) => i.code === "UNMAPPED")).toBe(true);
+  });
+
+  it("a guest row counts toward coverage: guest + absent others can complete the lobby", () => {
+    const rows = [guestRow(1, "t1"), row(2, "t2")];
+    expect(
+      validateMapping(rows, 4, NAMES, { absentTeamIds: ["t3", "t4"] }),
+    ).toEqual([]);
+  });
+
+  it("guest + absent for the same team blocks with ONE guest-specific ABSENT_CONFLICT", () => {
+    const rows = [guestRow(1, "t1"), row(2, "t2")];
+    const issues = validateMapping(rows, 4, NAMES, {
+      absentTeamIds: ["t1", "t3"],
+    });
+    const conflicts = issues.filter((i) => i.code === "ABSENT_CONFLICT");
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]?.message).toContain("Alpha");
+    expect(conflicts[0]?.message).toContain("guest");
+    expect(issues.filter((i) => !i.acknowledged).length).toBeGreaterThan(0);
+  });
+
+  it("guest rows still count toward team uniqueness (duplicate team blocks)", () => {
+    const rows = [guestRow(1, "t1"), row(2, "t1"), row(3, "t3"), row(4, "t4")];
+    const issues = validateMapping(rows, 4, NAMES);
+    expect(issues.some((i) => i.code === "DUPLICATE_TEAM")).toBe(true);
+  });
+
+  it("guest rows still count toward placement continuity (a gap blocks)", () => {
+    const rows = [guestRow(1, "t1"), row(2, "t2"), row(4, "t4")];
+    const issues = validateMapping(rows, 4, NAMES, {
+      absentTeamIds: ["t3"],
+    });
+    expect(issues.some((i) => i.code === "BAD_PLACEMENTS")).toBe(true);
+  });
+
+  it("a player shared between a guest row and a real row is NOT a duplicate-player conflict", () => {
+    const rows = validRows();
+    rows[0] = guestRow(1, "t1");
+    rows[1]!.players[0] = { name: rows[0]!.players[0]!.name, kills: 1 };
+    const issues = validateMapping(rows, 4, NAMES);
+    expect(issues.some((i) => i.code === "DUPLICATE_PLAYER")).toBe(false);
+  });
+
+  it("isGuest only counts when literally true (truthy junk from the wire is a normal row)", () => {
+    const rows = validRows();
+    rows[0] = { ...rows[0]!, isGuest: "yes" as unknown as boolean };
+    expect(validateMapping(rows, 4, NAMES)).toEqual([]);
+    // ...including for the guest/absent rule: "yes" + absent is the plain
+    // both-mapped-and-absent conflict, not the guest message.
+    const issues = validateMapping(rows.slice(0, 2), 4, NAMES, {
+      absentTeamIds: ["t1", "t3"],
+    });
+    const conflict = issues.find((i) => i.code === "ABSENT_CONFLICT");
+    expect(conflict?.message).toContain("both mapped");
+    expect(conflict?.message).not.toContain("guest squad (placement");
+  });
 });
 
 describe("shouldResize (upload downscale gate)", () => {

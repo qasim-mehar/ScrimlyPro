@@ -66,6 +66,27 @@ export function warningsForTeamCount(
   ];
 }
 
+/**
+ * Strip per-screenshot attribution for the cache boundary (hostile-review
+ * finding 2). The cache key is deliberately ORDER-INSENSITIVE (sorted
+ * hashes), but `sourceScreenshots` indices are positions in ONE upload's
+ * order: serving a cached read for a reordered re-upload would attribute
+ * squads to the wrong screenshots. Cached payloads therefore carry no
+ * attribution at all — a cache hit simply shows no "From screenshot N"
+ * lines, which is honest where the alternative is wrong evidence. Live
+ * (non-cache) reads keep their attribution untouched.
+ */
+export function withoutSourceScreenshots(
+  squads: readonly RawSquad[],
+): RawSquad[] {
+  return squads.map((squad) => {
+    if (squad.sourceScreenshots === undefined) return squad;
+    const copy = { ...squad };
+    delete copy.sourceScreenshots;
+    return copy;
+  });
+}
+
 /** SHA-256 of the raw uploaded image bytes (hex). */
 export function imageContentHash(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");

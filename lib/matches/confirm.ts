@@ -172,6 +172,11 @@ export async function confirmMatch(
         placement: row.placement,
         kills,
         placementPoints,
+        // Guest rows are persisted for match history/audit exactly like
+        // competitive rows; every consumer that ranks (standings, MVP,
+        // rosters) skips `is_guest` — see standings.ts / aggregate.ts /
+        // suggest.ts rebuildRosters. Only the literal true counts.
+        isGuest: row.isGuest === true,
         players: row.players.map((player) => ({
           name: player.name,
           kills: player.kills,
@@ -187,11 +192,15 @@ export async function confirmMatch(
       // by tests/matches-confirm.test.ts. rebuildRosters applies the same
       // skip (a name under >1 team in one match is ambiguous there too),
       // so an unlock-triggered rebuild cannot relearn it either.
-      const learnablePlayers = row.players.filter(
-        (player) => !duplicateNorms.has(normalizeName(player.name)),
-      );
-      for (const entry of learnRosterDelta(row.teamId, learnablePlayers)) {
-        await tx.insert(rosters).values(entry).onConflictDoNothing();
+      // Guest rows teach NOTHING: a guest appearance is not evidence for
+      // the mapped team's roster (and rebuildRosters skips them too).
+      if (row.isGuest !== true) {
+        const learnablePlayers = row.players.filter(
+          (player) => !duplicateNorms.has(normalizeName(player.name)),
+        );
+        for (const entry of learnRosterDelta(row.teamId, learnablePlayers)) {
+          await tx.insert(rosters).values(entry).onConflictDoNothing();
+        }
       }
     }
 
@@ -200,9 +209,21 @@ export async function confirmMatch(
     // replaces status/confirmedAt — so a reopened draft reloads the
     // organizer's marks instead of requiring them again. Absent teams
     // have no rows above, hence no match_results rows here.
+    // Guest placements persist the same way (the placements ticked guest in
+    // THIS confirm, ascending): without them an unlock→reopen→reconfirm
+    // cycle would silently promote a guest squad back to competitive.
+    const guestPlacements = mapped
+      .filter((row) => row.isGuest === true)
+      .map((row) => row.placement)
+      .sort((a, b) => a - b);
     await tx
       .update(matches)
-      .set({ status: "confirmed", confirmedAt, absentTeamIds: [...absentTeamIds] })
+      .set({
+        status: "confirmed",
+        confirmedAt,
+        absentTeamIds: [...absentTeamIds],
+        guestPlacements,
+      })
       .where(eq(matches.id, matchId));
   });
 

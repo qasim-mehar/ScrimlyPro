@@ -293,6 +293,7 @@ export async function getDashboardData(
           placement: matchResults.placement,
           kills: matchResults.kills,
           placementPoints: matchResults.placementPoints,
+          isGuest: matchResults.isGuest,
         })
         .from(matchResults)
         .innerJoin(matches, eq(matches.id, matchResults.matchId))

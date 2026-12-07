@@ -36,7 +36,17 @@ function failureReason(failure: ValidationFailure): string {
 export async function parseMatchSquads(
   images: ImageInput[],
   teamCount: number,
-  opts?: { callModel?: CallModel },
+  opts?: {
+    callModel?: CallModel;
+    /**
+     * Consensus double-read: start the model chain past this model so the
+     * second read prefers a DIFFERENT model (the first read's model stays
+     * the last resort in the chain — see modelChain in client.ts). The
+     * corrective retry below still skips whichever model produced THIS
+     * read's structural failure, exactly as the single-read path does.
+     */
+    skipModel?: string;
+  },
 ): Promise<{
   squads: RawSquad[];
   model: string;
@@ -45,8 +55,11 @@ export async function parseMatchSquads(
 }> {
   const first = await generateSquads(images, teamCount, {
     callModel: opts?.callModel,
+    skipModel: opts?.skipModel,
   });
-  const firstResult = validateSquads(first.squads, teamCount);
+  // imageCount bounds the screenshot-attribution indices (WS2): the model
+  // may only name screenshots that were actually uploaded.
+  const firstResult = validateSquads(first.squads, teamCount, images.length);
   if (firstResult.ok) {
     return {
       squads: firstResult.squads,
@@ -61,7 +74,7 @@ export async function parseMatchSquads(
     skipModel: first.model, // re-read with the OTHER model, not the one that just failed
     extraInstructions: `Previous extraction failed: ${failureReason(firstResult.failure)}. Fix this.`,
   });
-  const secondResult = validateSquads(second.squads, teamCount);
+  const secondResult = validateSquads(second.squads, teamCount, images.length);
   if (secondResult.ok) {
     return {
       squads: secondResult.squads,

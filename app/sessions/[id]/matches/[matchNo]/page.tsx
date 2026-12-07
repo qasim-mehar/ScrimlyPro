@@ -4,7 +4,14 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { PageHeader, StatusChip } from "@/components/app/ui";
 import { requireUser } from "@/lib/auth/action-guard";
 import { withUserDb } from "@/lib/db/user";
-import { matches, rosters, sessions, teams, type RawSquad } from "@/lib/db/schema";
+import {
+  matches,
+  rosters,
+  sessions,
+  teams,
+  type RawSquad,
+  type ReadWarning,
+} from "@/lib/db/schema";
 import { orgMemberPredicate } from "@/lib/orgs/orgs";
 import { sanitizeSquads } from "@/lib/matches/mapping";
 import { suggestMappings } from "@/lib/matching";
@@ -58,6 +65,8 @@ export default async function MatchPage({
             status: matches.status,
             rawSquadData: matches.rawSquadData,
             absentTeamIds: matches.absentTeamIds,
+            readWarnings: matches.readWarnings,
+            guestPlacements: matches.guestPlacements,
           })
           .from(matches)
           .where(and(eq(matches.sessionId, sessionId), eq(matches.matchNo, matchNo)))
@@ -102,6 +111,13 @@ export default async function MatchPage({
       // reopened drafts reload them instead of re-marking. Defensive
       // `?? []`: rows predating migration 0044 read back the default.
       absentTeamIds: match?.absentTeamIds ?? [],
+      // Consensus double-check outcome, persisted at ingest so it survives
+      // refresh/unlock-reopen exactly like the absent marks above.
+      readWarnings: match?.readWarnings ?? [],
+      // Guest placements ticked at the previous confirm — survives unlock
+      // so a reopened draft reloads its guest ticks (never silently
+      // promotes a guest squad back to competitive on reconfirm).
+      guestPlacements: match?.guestPlacements ?? [],
     };
   });
 
@@ -150,6 +166,8 @@ export default async function MatchPage({
             teams={data.teamRows}
             rosters={data.rosterRows}
             absentTeamIds={data.absentTeamIds}
+            readWarnings={data.readWarnings}
+            guestPlacements={data.guestPlacements}
           />
         ) : (
           <UploadPanel
@@ -172,6 +190,8 @@ function MatchReview({
   teams: teamRows,
   rosters: rosterRows,
   absentTeamIds,
+  readWarnings,
+  guestPlacements,
 }: {
   sessionId: string;
   matchNo: number;
@@ -180,6 +200,8 @@ function MatchReview({
   teams: Array<{ id: string; name: string }>;
   rosters: Array<{ teamId: string; playerNorm: string; displayName: string }>;
   absentTeamIds: string[];
+  readWarnings: ReadWarning[];
+  guestPlacements: number[];
 }) {
   const ordered = sanitizeSquads(squads);
   const suggestions: ReviewSuggestion[] = suggestMappings(
@@ -200,6 +222,8 @@ function MatchReview({
       initialSquads={ordered}
       suggestions={suggestions}
       initialAbsentTeamIds={absentTeamIds}
+      initialReadWarnings={readWarnings}
+      initialGuestPlacements={guestPlacements}
     />
   );
 }

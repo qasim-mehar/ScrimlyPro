@@ -121,6 +121,9 @@ export async function getSessionPageData(
             placement: matchResults.placement,
             kills: matchResults.kills,
             placementPoints: matchResults.placementPoints,
+            // computeStandings skips guest rows; the flag must ride along
+            // or a guest result would silently count again here.
+            isGuest: matchResults.isGuest,
           })
           .from(matchResults)
           .where(inArray(matchResults.matchId, confirmedIds))
@@ -135,6 +138,8 @@ export async function getSessionPageData(
         and(
           inArray(matchResults.matchId, confirmedIds),
           eq(matchResults.placement, 1),
+          // A guest "win" is not a competitive win — no winner name.
+          eq(matchResults.isGuest, false),
         ),
       );
     for (const w of winners) {

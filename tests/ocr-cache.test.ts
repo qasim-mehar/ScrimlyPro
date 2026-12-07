@@ -7,6 +7,7 @@ import {
   imageContentHash,
   ocrCacheKey,
   warningsForTeamCount,
+  withoutSourceScreenshots,
   type CachedExtraction,
 } from "@/lib/ocr/cache";
 import { OCR_PROMPT_VERSION } from "@/lib/gemini/client";
@@ -57,6 +58,38 @@ describe("createOcrCache — hit / miss / immutability", () => {
     expect(again.warnings[0]).toEqual({ code: "LOBBY_KILLS_HIGH", total: 101 });
     // Only the extraction payload lives in the cache — never image bytes.
     expect(Object.keys(again).sort()).toEqual(["squads", "warnings"]);
+  });
+
+  it("screenshot attribution round-trips through the cache clone (indices only, still no image bytes)", () => {
+    const cache = createOcrCache();
+    const value = extraction();
+    value.squads[0]!.sourceScreenshots = [1, 3];
+    cache.set("k", value);
+
+    const got = cache.get("k")!;
+    expect(got.squads[0]?.sourceScreenshots).toEqual([1, 3]);
+    expect(Object.keys(got).sort()).toEqual(["squads", "warnings"]);
+    // Mutating the served copy cannot corrupt the cached attribution.
+    got.squads[0]!.sourceScreenshots!.push(99);
+    expect(cache.get("k")!.squads[0]?.sourceScreenshots).toEqual([1, 3]);
+  });
+
+  // (The consensus cache BYPASS is route-level — the key has no consensus
+  // dimension — and is pinned end-to-end in
+  // tests/api/ocr-entitlement.test.ts, not by a key-equality tautology here.)
+
+  it("withoutSourceScreenshots strips attribution for the order-insensitive cache boundary and never mutates its input", () => {
+    const squads = extraction().squads;
+    squads[0]!.sourceScreenshots = [2, 3];
+    const stripped = withoutSourceScreenshots(squads);
+    expect(stripped[0]).not.toHaveProperty("sourceScreenshots");
+    expect(stripped[0]?.players).toEqual(squads[0]?.players);
+    // Input untouched (the live read keeps its attribution for its draft).
+    expect(squads[0]?.sourceScreenshots).toEqual([2, 3]);
+    // Squads without attribution pass through deep-equal.
+    expect(withoutSourceScreenshots(extraction().squads)).toEqual(
+      extraction().squads,
+    );
   });
 });
 

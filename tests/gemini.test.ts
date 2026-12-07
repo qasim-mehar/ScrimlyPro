@@ -1,10 +1,12 @@
 import type { RawSquad } from "@/lib/db/schema";
 import { SAMPLE_MATCHES, SAMPLE_TEAM_NAMES } from "@/lib/fixtures/sampleMatches";
 import {
+  cleanSourceScreenshots,
   GeminiError,
   generateSquads,
   OCR_PROMPT_TEMPLATE,
   parseMatchSquads,
+  RESPONSE_SCHEMA,
   validateSquads,
 } from "@/lib/gemini";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -689,5 +691,82 @@ describe("sample fixtures", () => {
     expect(names(SAMPLE_MATCHES[1])).not.toContain("FAHEEM");
     expect(names(SAMPLE_MATCHES[2])).toContain("FAHEEM");
     expect(names(SAMPLE_MATCHES[2])).not.toContain("KALEEM");
+  });
+});
+
+describe("sourceScreenshots attribution (WS2)", () => {
+  it("cleanSourceScreenshots keeps 1..imageCount integers, deduped + sorted; drops floats/strings/out-of-range", () => {
+    expect(
+      cleanSourceScreenshots([3, 1, 3, 0, 4, 2.5, "2", -1, 99, null], 3),
+    ).toEqual([1, 3]);
+    expect(cleanSourceScreenshots([], 3)).toBeUndefined();
+    expect(cleanSourceScreenshots(undefined, 3)).toBeUndefined();
+    expect(cleanSourceScreenshots("2", 3)).toBeUndefined();
+    expect(cleanSourceScreenshots([0, -2, 1.5], 3)).toBeUndefined();
+    // No image count known: only the >=1 integer rule applies.
+    expect(cleanSourceScreenshots([5, 2, 2])).toEqual([2, 5]);
+  });
+
+  it("validateSquads cleans attribution against the image count and never fails the read over it", () => {
+    const squads = makeCleanSquads(4);
+    squads[0]!.sourceScreenshots = [2, 1, 2, 99, 0, 1.5] as unknown as number[];
+    squads[1]!.sourceScreenshots = [99] as unknown as number[];
+    squads[2]!.sourceScreenshots = [] as unknown as number[];
+
+    const result = validateSquads(squads, 4, 2);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.squads[0]?.sourceScreenshots).toEqual([1, 2]);
+    expect(result.squads[1]).not.toHaveProperty("sourceScreenshots");
+    expect(result.squads[2]).not.toHaveProperty("sourceScreenshots");
+    expect(result.squads[3]).not.toHaveProperty("sourceScreenshots");
+    // Raw caller output is never mutated by cleaning.
+    expect(squads[1]!.sourceScreenshots).toEqual([99]);
+  });
+
+  it("string indices from the wire are dropped, not coerced into attribution", () => {
+    const squads = makeCleanSquads(2);
+    squads[0]!.sourceScreenshots = ["1", "2"] as unknown as number[];
+    const result = validateSquads(squads, 2, 2);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.squads[0]).not.toHaveProperty("sourceScreenshots");
+  });
+
+  it("no indices at all (legacy read) → property absent, warnings unchanged", () => {
+    const result = validateSquads(makeCleanSquads(19), 16, 3);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.squads.every((s) => !("sourceScreenshots" in s))).toBe(true);
+    expect(result.warnings).toEqual([
+      { code: "TEAM_COUNT_MISMATCH", extracted: 19, expected: 16 },
+    ]);
+  });
+
+  it("prompt asks for attribution and forbids inventing numbers; schema offers it as OPTIONAL", () => {
+    expect(OCR_PROMPT_TEMPLATE).toContain("sourceScreenshots");
+    expect(OCR_PROMPT_TEMPLATE).toContain("Never invent a screenshot number");
+    expect(OCR_PROMPT_TEMPLATE).toContain(
+      "omit sourceScreenshots entirely when you are unsure",
+    );
+    const items = RESPONSE_SCHEMA.items.properties as Record<
+      string,
+      { type?: string }
+    >;
+    expect(items.sourceScreenshots?.type).toBe("ARRAY");
+    expect(RESPONSE_SCHEMA.items.required).not.toContain("sourceScreenshots");
+  });
+
+  it("parseMatchSquads bounds attribution by the ACTUAL upload (1 image → only [1] survives)", async () => {
+    stubModelEnv();
+    const squads = makeCleanSquads(4);
+    squads[1]!.sourceScreenshots = [1, 2, 3];
+    const callModel = vi.fn(async () => JSON.stringify(squads));
+
+    const result = await parseMatchSquads(IMAGES, 4, { callModel });
+
+    expect(result.squads[1]?.sourceScreenshots).toEqual([1]);
+    expect(result.squads[0]).not.toHaveProperty("sourceScreenshots");
   });
 });

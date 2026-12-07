@@ -237,11 +237,19 @@ export function rebuildRosters(
     teamId: string;
     matchNo: number;
     players: ReadonlyArray<{ name: string }>;
+    /**
+     * Guest result (match_results.is_guest): skipped entirely — a rebuild
+     * must never relearn roster evidence from a guest appearance, and a
+     * guest row must not make a competitive name "ambiguous" either.
+     * Optional (pre-guest callers); only literal `true` excludes.
+     */
+    isGuest?: boolean;
   }>,
 ): RosterEntry[] {
-  const ambiguousByMatch = ambiguousNormsByMatch(confirmed);
+  const competitive = confirmed.filter((match) => match.isGuest !== true);
+  const ambiguousByMatch = ambiguousNormsByMatch(competitive);
   const byTeam = new Map<string, Map<string, string>>();
-  const firstSeenFirst = [...confirmed].sort((a, b) => a.matchNo - b.matchNo);
+  const firstSeenFirst = [...competitive].sort((a, b) => a.matchNo - b.matchNo);
   for (const match of firstSeenFirst) {
     const ambiguous = ambiguousByMatch.get(match.matchNo);
     let teamRoster = byTeam.get(match.teamId);

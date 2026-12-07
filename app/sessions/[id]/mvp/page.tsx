@@ -91,6 +91,8 @@ export default async function MvpPage({
         teamId: matchResults.teamId,
         matchNo: matches.matchNo,
         players: matchResults.players,
+        // aggregatePlayers skips guest rows — guest kills never draft MVP.
+        isGuest: matchResults.isGuest,
       })
       .from(matchResults)
       .innerJoin(matches, eq(matchResults.matchId, matches.id))

@@ -292,7 +292,8 @@ idempotent · R5 unlock/edit always available · R6 drafts persist (no repeat
 OCR cost) · R7 deterministic tie-breakers · R8 every failure path has a manual
 fallback (never a dead-end) · R9 mobile-first (≥44px targets, zero horizontal
 overflow at 375px, loading/error UI for every async state) · R10 one Gemini
-call per match; client downscale before upload.
+call per match (plus at most one opt-in double-check read in the same
+metered scan); client downscale before upload.
 
 ---
 
@@ -306,7 +307,7 @@ per ERD §2 — deliberately not SQL CHECKs (the only SQL CHECKs are role-enum
 hardening on `org_members`/`org_invites` in `0014`). **Never change the schema
 without updating ERD.md first.**
 
-**Committed migrations (16 SQL files, journal idx 15, `version: 7`):**
+**Committed migrations (17 SQL files, journal idx 16, `version: 7`):**
 `0000_absurd_krista_starr`, `0001_sessions-user-id`, `0002_m1-rls-auth-shim`,
 `0003_sessions-user-id-not-null`, `0010_orgs-schema`, `0011_orgs-backfill`,
 `0012_sessions-org-id-not-null`, `0013_org-invite-preview`,
@@ -320,7 +321,11 @@ unique index `teams_session_slot_uq (session_id, slot_number) WHERE slot_number
 IS NOT NULL`. `0030–0039` remain RESERVED and UNUSED (§9). The drizzle `meta/`
 graph is forked (snapshots exist for `0004` but not `0003`/`0010`–`0014`), so
 follow the reconciliation procedure in LANES-README.md after generating.
-`0040_subscriptions` adds the S1 subscription table (below);
+`0045_phase2-guest-read-warnings` (idx 16) adds `match_results.is_guest`
+(default false), `matches.read_warnings` (default `[]`) and
+`matches.guest_placements` (default `[]`, guest ticks persisted across
+unlock like the absent marks) for the Phase 2 remainder (guest squads +
+opt-in consensus double-read); `0040_subscriptions` adds the S1 subscription table (below);
 `0041_session-quota-monthly` converts the session cap from a lifetime count to
 a calendar-month window and bumps the untouched default to 200;
 `0042_org-quota-trigger-200` mints `max_sessions=200` in the org bootstrap
@@ -349,9 +354,16 @@ trigger; `0043_subscriptions_s2` pivots `plan` to
   `raw_squad_data` jsonb = persisted OCR draft (reopening a draft loads it —
   no second Gemini call); `absent_team_ids` jsonb (default `[]`) = teams
   marked "did not play" at confirm (no `match_results` row for them;
-  survives unlock so a reopened draft reloads the marks); `confirmed_at`.
+  survives unlock so a reopened draft reloads the marks); `read_warnings`
+  jsonb (default `[]`, migration 0045) = persisted opt-in consensus outcome
+  (agreed / disagreement+summary / unavailable), replaced on re-read;
+  `guest_placements` jsonb (default `[]`, 0045) = placements ticked guest at
+  confirm (survives unlock like the absent marks; cleared on re-read);
+  `confirmed_at`.
 - `match_results` — one row per team per confirmed match: `placement`,
-  `kills` (team total), `placement_points`, `players` jsonb
+  `kills` (team total), `placement_points`, `is_guest` boolean (default
+  false, 0045 — guest rows persist for history but are skipped by
+  standings/MVP/roster learning), `players` jsonb
   (`[{name,kills}]` raw OCR spellings). **The single source of all standings.**
 - `mvp_lists` — PK `session_id`; `entries` jsonb
   (`[{rank,name,teamId,kills}]`), `locked` boolean, `locked_at`.
@@ -369,7 +381,8 @@ trigger; `0043_subscriptions_s2` pivots `plan` to
   is a platform-side SQL operation.
 - `share_links` — per session, hashed token, creator, expiry/revocation.
 - `usage_events` — append-only OCR meter, **one row per successful ingest
-  only**; failed attempts never consume quota (the route uses a short RLS tx →
+  only** (a consensus double-read is still one accepted read — one row);
+  failed attempts never consume quota (the route uses a short RLS tx →
   Gemini call with no DB → short RLS tx split). The admin dashboard's "failed
   AI reads" widgets therefore use honest fallbacks, not invented numbers.
   Quota math: the LIMIT is the org's `monthly_ocr_calls`; the COUNT is the
@@ -470,7 +483,12 @@ browser
    and ≥1 row must remain — all enforced by the one gate
    (`validateMapping`) in the form and again in `confirmMatch`, which
    persists the list on the match and writes no result row for absent
-   teams. Confirm disabled until every squad maps to a distinct team
+   teams. A per-row guest toggle ("Guest squad — doesn't count in
+   standings") persists `is_guest` rows that standings/MVP/roster learning
+   skip (guest rows are excluded from duplicate-player conflicts and cannot
+   also be absent); squads may show best-effort "From screenshot N"
+   attribution, and a persisted consensus outcome renders above the form.
+   Confirm disabled until every squad maps to a distinct team
    (or its team is covered absent) and no normalized player sits on two
    teams (or the organizer explicitly acknowledges that exact conflict
    set — re-enforced server-side incl. key scope; acknowledged names are
@@ -540,7 +558,8 @@ contract (§10; Phase D tooling below).
 - Fixture mode: `SAMPLE_OCR=1` and no key → deterministic fixtures for matches
   1–3 (`lib/fixtures/sampleMatches.ts`); also gated per-request.
 - `generateSquads(images, teamCount)` (`lib/gemini/client.ts`): **ONE** call with
-  all images; chain from `GEMINI_MODEL` (default `gemini-3.1-flash-lite`) through
+  all images per read (the opt-in consensus toggle runs a second independent
+  read in the same job — see below); chain from `GEMINI_MODEL` (default `gemini-3.1-flash-lite`) through
   `GEMINI_MODEL_FALLBACKS` (default `gemini-3.5-flash-lite`). Provider errors now
   **fall through the chain**, not just 404s; an invalid-key/bad-credential phrase
   fails fast instead of retrying. 60s SDK `httpOptions` timeout per call;
@@ -557,7 +576,19 @@ contract (§10; Phase D tooling below).
   chain. Every paced attempt (including the retry) gets RPM/odometer/deadline
   checks and an `ocr_call` log line.
 - Success → match row upserted as draft with `raw_squad_data` (R6: reopening a
-  draft never re-OCRs). Raw images are never persisted or logged.
+  draft never re-OCRs). Raw images are never persisted or logged. Squads may
+  carry `sourceScreenshots` (prompt v3; validated to `1..imageCount`,
+  deduped/sorted, best-effort display-only attribution in review).
+- **Consensus double-read (opt-in, Phase 2 remainder):** `UploadPanel`'s
+  "Double-check this read with AI" toggle (default OFF) threads
+  `consensus=1` through `/api/ocr` into the job; the worker runs a second
+  independent read (different model preferred, first model last resort),
+  compares normalized structure (`lib/gemini/consensus.ts` — placements,
+  normalized tags, player names, kills; never merged), persists the FIRST
+  read plus a `matches.read_warnings` outcome (AGREED / DISAGREEMENT+diff
+  summary / UNAVAILABLE when the second read fails), and still meters
+  exactly ONE usage event. Consensus requests bypass the result cache in
+  both directions (never served from, never stored to, the single-read cache).
 - Every **successful** ingest appends a `usage_events` row (the meter); failures
   and over-cap discards are not metered (§5).
 
@@ -584,7 +615,9 @@ keyed by SHA-256 of the sorted per-image content hashes plus the OCR prompt vers
 entries expire at the next Pacific midnight via Phase B's `pacificDayKey`.
 A hit skips the queue and the model call entirely: `/api/ocr` returns **200**
 with `model: "cache"` and **no `usage_events` row** (zero metering). Raw image
-bytes are hashed then dropped — never retained.
+bytes are hashed then dropped — never retained. Consensus (opt-in double-read)
+requests bypass this cache in both directions — a single-read entry never
+satisfies a double-check, and a double-checked read is never stored here.
 
 **OCR telemetry (Phase D — merged and deployed):**
 `lib/ocr/telemetry.ts` is a frozen-v1 pure parser/aggregator for the two JSONL
