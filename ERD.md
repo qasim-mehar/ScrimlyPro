@@ -222,7 +222,9 @@ CREATE INDEX subscriptions_active_expiry_idx
   override (D12 — unlimited AI, all graphics, no subscription row needed) →
   paid (row `active` AND `expires_at > now`, any plan: `monthly` / `weekly` /
   `trial-weekly`) → free (no AI at all — 403 `SUBSCRIPTION_REQUIRED` on
-  `/api/ocr`; graphics limited to `FREE_AESTHETIC_IDS`). There is NO global
+  `/api/ocr`; graphics limited to `FREE_AESTHETIC_IDS`). *(Superseded: all
+  graphics are now free for everyone; the paid difference is AI scanning.)*
+  There is NO global
   trial tier: a missing, expired, or revoked row lands in the free tier
   immediately (D4: "silence at expiry = cancel"; resume/renew restores
   access). Existing sessions with paid aesthetics keep rendering forever

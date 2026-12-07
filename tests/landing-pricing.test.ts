@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -176,5 +177,43 @@ describe("LP-2 Pricing section (render)", () => {
     expect(css).toContain("@media (prefers-reduced-motion: reduce)");
     expect(css).toContain(":focus-visible");
     expect(css).toContain("overflow-x: clip");
+  });
+});
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? sourceFiles(path) : [path];
+  });
+}
+
+describe("marketing copy sweep — graphics are free, AI scans are paid", () => {
+  it("no customer-facing surface claims graphics are paid or limited", () => {
+    const files = [
+      ...sourceFiles("components/landing"),
+      ...sourceFiles("lib/landing"),
+      "app/page.tsx",
+      "components/site-footer.tsx",
+    ];
+    const forbidden = [
+      /Starter styles/i,
+      /Pro aesthetic/i,
+      /PRO-badged/i,
+      /paid[^.]*graphic/i,
+      /graphics? (?:are|is) (?:a )?paid/i,
+      /unlock[^.]*graphic/i,
+    ];
+    for (const file of files) {
+      const text = readFileSync(file, "utf8");
+      for (const pattern of forbidden) {
+        expect(text, `${file} must not match ${pattern}`).not.toMatch(pattern);
+      }
+    }
+  });
+
+  it("the free plan advertises premium designs as included and free", () => {
+    const html = renderPricing();
+    expect(html).toContain("Premium ◆ designs included — free for everyone");
+    expect(html).toContain("AI scans are on paid plans");
   });
 });

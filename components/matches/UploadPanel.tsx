@@ -19,7 +19,11 @@ import { MAX_IMAGES, MAX_IMAGE_BYTES, TOTAL_PAYLOAD_BYTES } from "@/lib/ocr/form
 import {
   describeOcrFailure,
   ocrJobStorageKey,
+  panelActions,
+  panelQueueNote,
+  panelRetryMode,
   parseOcrJob,
+  queueFileStatus,
   serializeOcrJob,
   type StoredOcrJob,
 } from "@/lib/ocr/upload-feedback";
@@ -96,6 +100,96 @@ function validateQueue(files: File[]): string | null {
     return `Total upload ${formatMB(total)} exceeds ${formatMB(TOTAL_PAYLOAD_BYTES)} — remove some screenshots.`;
   }
   return null;
+}
+
+/**
+ * Presentational failure panel (exported for SSR tests). All recovery
+ * decisions come from the pure helpers in lib/ocr/upload-feedback.ts.
+ */
+export function OcrFailurePanel({
+  error,
+  queueLength,
+  hasUnreadable,
+  busy,
+  busyLabel,
+  preparing,
+  headingRef,
+  onRetry,
+  onRemoveUnreadable,
+  onBack,
+}: {
+  error: OcrError;
+  queueLength: number;
+  hasUnreadable: boolean;
+  busy: boolean;
+  busyLabel: string;
+  preparing: boolean;
+  headingRef?: { current: HTMLHeadingElement | null };
+  onRetry: () => void;
+  onRemoveUnreadable: () => void;
+  onBack: () => void;
+}) {
+  const failureCopy = describeOcrFailure(error.code, error.message);
+  const actions = panelActions(queueLength, hasUnreadable);
+  return (
+    <div
+      role="alert"
+      className="rounded-dash border border-dash-danger-bg bg-dash-surface p-5"
+    >
+      <StatusChip tone="danger">Read failed</StatusChip>
+      <h2
+        ref={headingRef}
+        tabIndex={-1}
+        className="mt-3 text-lg font-bold text-dash-ink outline-none"
+      >
+        {failureCopy.title}
+      </h2>
+      <p className="mt-1 text-sm leading-6 text-dash-ink2">
+        {failureCopy.detail}
+      </p>
+      <p className="mt-2 text-[13px] leading-5 text-dash-ink3">
+        <span className="font-semibold text-dash-ink2">What to do next: </span>
+        {failureCopy.nextStep}
+      </p>
+      <p className="mt-2 text-[13px] leading-5 text-dash-ink3">
+        {panelQueueNote(queueLength)}
+      </p>
+      <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+        {actions.showRetry ? (
+          <button
+            type="button"
+            disabled={busy || preparing}
+            onClick={onRetry}
+            className={buttonStyles.primary}
+          >
+            {busy && busyLabel
+              ? busyLabel
+              : preparing
+                ? "Reading screenshots…"
+                : "Retry with the same files"}
+          </button>
+        ) : null}
+        {actions.showRemoveUnreadable ? (
+          <button
+            type="button"
+            disabled={busy || preparing}
+            onClick={onRemoveUnreadable}
+            className={buttonStyles.secondary}
+          >
+            Remove unreadable screenshots
+          </button>
+        ) : null}
+        <button
+          type="button"
+          disabled={busy || preparing}
+          onClick={onBack}
+          className={buttonStyles.secondary}
+        >
+          Back to the queue
+        </button>
+      </div>
+    </div>
+  );
 }
 
 export function UploadPanel({
@@ -399,18 +493,16 @@ export function UploadPanel({
    * retry-with-same-files path.
    */
   function handlePanelRetry(): void {
-    if (
-      error &&
-      (error.code === "STATUS_FAILED" || error.code === "NETWORK")
-    ) {
-      const stored = readStoredJob();
-      if (stored) {
-        setError(null);
-        activeJobId.current = stored.jobId;
-        if (scanStartedAt === null) setScanStartedAt(stored.savedAt);
-        startPolling(stored.jobId);
-        return;
-      }
+    const stored =
+      error && panelRetryMode(error.code, true) === "resume"
+        ? readStoredJob()
+        : null;
+    if (stored) {
+      setError(null);
+      activeJobId.current = stored.jobId;
+      if (scanStartedAt === null) setScanStartedAt(stored.savedAt);
+      startPolling(stored.jobId);
+      return;
     }
     void retryWithSameFiles();
   }
@@ -685,77 +777,21 @@ export function UploadPanel({
     }
   }
 
-  const failureCopy = error
-    ? describeOcrFailure(error.code, error.message)
-    : null;
-
   return (
     <div className="flex flex-col gap-4">
-      {error && failureCopy ? (
-        <div
-          role="alert"
-          className="rounded-dash border border-dash-danger-bg bg-dash-surface p-5"
-        >
-          <StatusChip tone="danger">Read failed</StatusChip>
-          <h2
-            ref={failureHeadingRef}
-            tabIndex={-1}
-            className="mt-3 text-lg font-bold text-dash-ink outline-none"
-          >
-            {failureCopy.title}
-          </h2>
-          <p className="mt-1 text-sm leading-6 text-dash-ink2">
-            {failureCopy.detail}
-          </p>
-          <p className="mt-2 text-[13px] leading-5 text-dash-ink3">
-            <span className="font-semibold text-dash-ink2">What to do next: </span>
-            {failureCopy.nextStep}
-          </p>
-          {queue.length > 0 ? (
-            <p className="mt-2 text-[13px] leading-5 text-dash-ink3">
-              Your files are still in the queue below.
-            </p>
-          ) : (
-            <p className="mt-2 text-[13px] leading-5 text-dash-ink3">
-              Your screenshots aren&apos;t in the queue anymore (the page was
-              reloaded) — select them again below.
-            </p>
-          )}
-          <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-            {queue.length > 0 ? (
-            <button
-              type="button"
-              disabled={busy || preparing}
-              onClick={handlePanelRetry}
-              className={buttonStyles.primary}
-            >
-              {busy && busyLabel
-                ? busyLabel
-                : preparing
-                  ? "Reading screenshots…"
-                  : "Retry with the same files"}
-            </button>
-            ) : null}
-            {queue.some((q) => q.prepared === null) ? (
-              <button
-                type="button"
-                disabled={busy || preparing}
-                onClick={dropUnreadable}
-                className={buttonStyles.secondary}
-              >
-                Remove unreadable screenshots
-              </button>
-            ) : null}
-            <button
-              type="button"
-              disabled={busy || preparing}
-              onClick={() => setError(null)}
-              className={buttonStyles.secondary}
-            >
-              Back to the queue
-            </button>
-          </div>
-        </div>
+      {error ? (
+        <OcrFailurePanel
+          error={error}
+          queueLength={queue.length}
+          hasUnreadable={queue.some((q) => q.prepared === null)}
+          busy={busy}
+          busyLabel={busyLabel}
+          preparing={preparing}
+          headingRef={failureHeadingRef}
+          onRetry={handlePanelRetry}
+          onRemoveUnreadable={dropUnreadable}
+          onBack={() => setError(null)}
+        />
       ) : null}
       <div
         onDragOver={(event) => {
@@ -854,22 +890,28 @@ export function UploadPanel({
                     <p className="mt-0.5 pl-7 text-[11px] text-dash-ink3">
                       {formatMB(queued.file.size)}
                     </p>
-                    <p
-                      className={clsx(
-                        "mt-0.5 pl-7 text-[11px] font-medium",
-                        queued.prepared
-                          ? "text-dash-ink3"
-                          : error?.code === "PREP_FAILED"
-                            ? "text-dash-amber-ink"
-                            : "text-dash-ink3",
-                      )}
-                    >
-                      {queued.prepared
-                        ? "Ready"
-                        : error?.code === "PREP_FAILED"
-                          ? "Unreadable — couldn't be read"
-                          : "Preparing…"}
-                    </p>
+                    {(() => {
+                      const status = queueFileStatus(
+                        queued.prepared !== null,
+                        error?.code,
+                      );
+                      return (
+                        <p
+                          className={clsx(
+                            "mt-0.5 pl-7 text-[11px] font-medium",
+                            status === "unreadable"
+                              ? "text-dash-amber-ink"
+                              : "text-dash-ink3",
+                          )}
+                        >
+                          {status === "ready"
+                            ? "Ready"
+                            : status === "unreadable"
+                              ? "Unreadable — couldn't be read"
+                              : "Preparing…"}
+                        </p>
+                      );
+                    })()}
                     <div className="mt-1.5 flex items-center justify-end gap-0.5">
                       <button
                         type="button"

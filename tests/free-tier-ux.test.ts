@@ -383,7 +383,7 @@ describe("WhatsApp upgrade CTA", () => {
     ocrAllowance: null,
     ocrWindowStart: null,
     expiringAt: null,
-    allGraphics: false,
+    legacyAllGraphics: false,
   };
 
   it("renders a safe anchor to the canonical WhatsApp URL", () => {

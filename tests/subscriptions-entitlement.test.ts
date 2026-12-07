@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -40,7 +42,7 @@ describe("resolveEntitlement — tier matrix", () => {
     expect(admin.tier).toBe("admin");
     expect(admin.aiEnabled).toBe(true);
     expect(admin.ocrAllowance).toBeNull();
-    expect(admin.allGraphics).toBe(true);
+    expect(admin.legacyAllGraphics).toBe(true);
     expect(admin.expiringAt).toBeNull();
   });
 
@@ -52,7 +54,7 @@ describe("resolveEntitlement — tier matrix", () => {
     expect(ent.ocrAllowance).toBe(750);
     expect(ent.ocrWindowStart).toEqual(new Date(sub.periodStartedAt));
     expect(ent.expiringAt).toEqual(new Date(sub.expiresAt));
-    expect(ent.allGraphics).toBe(true);
+    expect(ent.legacyAllGraphics).toBe(true);
   });
 
   it("paid: inside the expiring window is STILL paid (expiring is derived, not a tier)", () => {
@@ -70,7 +72,7 @@ describe("resolveEntitlement — tier matrix", () => {
     const ent = resolveEntitlement({ sub, now: NOW, isPlatformAdmin: false });
     expect(ent.tier).toBe("free");
     expect(ent.aiEnabled).toBe(false);
-    expect(ent.allGraphics).toBe(false);
+    expect(ent.legacyAllGraphics).toBe(false);
     expect(ent.expiringAt).toBeNull();
   });
 
@@ -96,7 +98,7 @@ describe("resolveEntitlement — tier matrix", () => {
     expect(ent.aiEnabled).toBe(false);
     expect(ent.ocrAllowance).toBeNull();
     expect(ent.expiringAt).toBeNull();
-    expect(ent.allGraphics).toBe(false);
+    expect(ent.legacyAllGraphics).toBe(false);
   });
 
   it("any active plan is paid: weekly and trial-weekly carry the row's quota", () => {
@@ -106,7 +108,7 @@ describe("resolveEntitlement — tier matrix", () => {
       expect(ent.tier).toBe("paid");
       expect(ent.aiEnabled).toBe(true);
       expect(ent.ocrAllowance).toBe(150);
-      expect(ent.allGraphics).toBe(true);
+      expect(ent.legacyAllGraphics).toBe(true);
     }
   });
 
@@ -224,5 +226,29 @@ describe("S2 plan catalogue — quota + term defaults", () => {
     expect(defaultGrantDurationDays("monthly")).toBe(30);
     expect(defaultGrantDurationDays("weekly")).toBe(7);
     expect(defaultGrantDurationDays("trial-weekly")).toBe(7);
+  });
+});
+
+function productionFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? productionFiles(path) : [path];
+  });
+}
+
+describe("legacyAllGraphics is reporting-only", () => {
+  it("no production module outside the entitlement definition consults it", () => {
+    const files = [
+      ...productionFiles("lib"),
+      ...productionFiles("app"),
+      ...productionFiles("components"),
+    ].filter(
+      (file) =>
+        /\.(ts|tsx)$/.test(file) && file !== "lib/subscriptions/entitlement.ts",
+    );
+    const offenders = files.filter((file) =>
+      readFileSync(file, "utf8").includes("legacyAllGraphics"),
+    );
+    expect(offenders).toEqual([]);
   });
 });

@@ -201,6 +201,56 @@ function isWellFormedJobId(value: unknown): value is string {
  * null for anything corrupt, mismatched (different session or match), or
  * malformed — a stale or foreign job is ignored, never auto-resumed.
  */
+export type PanelRetryMode = "resume" | "retry-files";
+
+/**
+ * What the failure panel's Retry button should do. After STATUS_FAILED /
+ * NETWORK a stored 202 ticket means the scan may still be running: resume
+ * polling THAT job (no second upload, no second charge). Every other failure
+ * re-runs the normal retry-with-same-files path.
+ */
+export function panelRetryMode(
+  errorCode: string | null | undefined,
+  hasStoredJob: boolean,
+): PanelRetryMode {
+  return hasStoredJob &&
+    (errorCode === "STATUS_FAILED" || errorCode === "NETWORK")
+    ? "resume"
+    : "retry-files";
+}
+
+export type QueueFileStatus = "ready" | "unreadable" | "preparing";
+
+/** Per-file queue label. A file is only "unreadable" when the browser
+ *  actually failed to decode it (PREP_FAILED) and it has no prepared frame. */
+export function queueFileStatus(
+  prepared: boolean,
+  errorCode?: string | null,
+): QueueFileStatus {
+  if (prepared) return "ready";
+  return errorCode === "PREP_FAILED" ? "unreadable" : "preparing";
+}
+
+/** Honest queue note in the failure panel: never claim files are queued
+ *  when the queue is empty (e.g. after a reload). */
+export function panelQueueNote(queueLength: number): string {
+  return queueLength > 0
+    ? "Your files are still in the queue below."
+    : "Your screenshots aren't in the queue anymore (the page was reloaded) — select them again below.";
+}
+
+/** Which recovery actions the failure panel may offer. Retry needs queued
+ *  files; removing unreadable files needs at least one undecoded frame. */
+export function panelActions(
+  queueLength: number,
+  hasUnreadable: boolean,
+): { showRetry: boolean; showRemoveUnreadable: boolean } {
+  return {
+    showRetry: queueLength > 0,
+    showRemoveUnreadable: hasUnreadable,
+  };
+}
+
 export function parseOcrJob(
   raw: string | null,
   expected: { sessionId: string; matchNo: number },

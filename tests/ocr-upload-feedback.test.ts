@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   describeOcrFailure,
   ocrJobStorageKey,
+  panelActions,
+  panelQueueNote,
+  panelRetryMode,
   parseOcrJob,
+  queueFileStatus,
   serializeOcrJob,
 } from "@/lib/ocr/upload-feedback";
 
@@ -160,5 +164,45 @@ describe("OCR job storage helpers — scoped resume", () => {
     );
     expect(copy.detail).not.toContain("GEMINI_API_KEY");
     expect(copy.detail).toContain("isn't configured");
+  });
+});
+
+describe("failure-panel decisions (pure)", () => {
+  it("resumes a stored ticket only for STATUS_FAILED / NETWORK", () => {
+    expect(panelRetryMode("STATUS_FAILED", true)).toBe("resume");
+    expect(panelRetryMode("NETWORK", true)).toBe("resume");
+    for (const code of ["PREP_FAILED", "JOB_LOST", "MODEL_FAILED", null, undefined]) {
+      expect(panelRetryMode(code, true)).toBe("retry-files");
+    }
+    // No ticket → always the normal retry path.
+    expect(panelRetryMode("STATUS_FAILED", false)).toBe("retry-files");
+  });
+
+  it("marks a file unreadable only after a real decode failure", () => {
+    expect(queueFileStatus(true, "PREP_FAILED")).toBe("ready");
+    expect(queueFileStatus(false, "PREP_FAILED")).toBe("unreadable");
+    expect(queueFileStatus(false, "NETWORK")).toBe("preparing");
+    expect(queueFileStatus(false, null)).toBe("preparing");
+  });
+
+  it("never claims files are queued when the queue is empty", () => {
+    expect(panelQueueNote(2)).toContain("still in the queue");
+    expect(panelQueueNote(0)).toContain("aren't in the queue");
+    expect(panelQueueNote(0)).not.toContain("still in the queue");
+  });
+
+  it("offers Retry only with queued files, and remove only with unreadable ones", () => {
+    expect(panelActions(2, true)).toEqual({
+      showRetry: true,
+      showRemoveUnreadable: true,
+    });
+    expect(panelActions(0, false)).toEqual({
+      showRetry: false,
+      showRemoveUnreadable: false,
+    });
+    expect(panelActions(0, true)).toEqual({
+      showRetry: false,
+      showRemoveUnreadable: true,
+    });
   });
 });

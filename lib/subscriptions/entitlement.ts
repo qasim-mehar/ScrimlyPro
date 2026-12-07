@@ -57,11 +57,12 @@ export type Entitlement = {
   ocrWindowStart: Date | null;
   /** Subscription expiry — null for free/admin. */
   expiringAt: Date | null;
-  /** Retained for compatibility/reporting only — graphics are NO LONGER
-   *  gated on entitlement (owner decision superseding S1/D8: every graphic
-   *  is free for everyone, premium designs first). AI scans remain the paid
-   *  difference. This field gates nothing. */
-  allGraphics: boolean;
+  /** LEGACY reporting field, renamed from `allGraphics` for clarity —
+   *  graphics are NO LONGER gated on entitlement (owner decision
+   *  superseding S1/D8: every graphic is free for everyone, premium designs
+   *  first). AI scans remain the paid difference. Nothing may consult this
+   *  field to decide what a user can generate. */
+  legacyAllGraphics: boolean;
 };
 
 /** Whole-UTC-day constant for the day math below. */
@@ -103,7 +104,7 @@ export function resolveEntitlement(input: {
       ocrAllowance: null,
       ocrWindowStart: null,
       expiringAt: null,
-      allGraphics: true,
+      legacyAllGraphics: true,
     };
   }
 
@@ -114,7 +115,7 @@ export function resolveEntitlement(input: {
       ocrAllowance: sub.ocrQuota,
       ocrWindowStart: new Date(sub.periodStartedAt),
       expiringAt: new Date(sub.expiresAt),
-      allGraphics: true,
+      legacyAllGraphics: true,
     };
   }
 
@@ -124,7 +125,7 @@ export function resolveEntitlement(input: {
     ocrAllowance: null,
     ocrWindowStart: null,
     expiringAt: null,
-    allGraphics: false,
+    legacyAllGraphics: false,
   };
 }
 
