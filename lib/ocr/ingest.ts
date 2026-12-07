@@ -219,10 +219,16 @@ export async function persistDraftMatch(
   const now = new Date().toISOString();
   let matchId: string;
   if (existing) {
-    // Draft re-parse: replace the OCR snapshot, keep the row identity.
+    // Draft re-parse: replace the OCR snapshot, keep the row identity. The
+    // new read is the evidence for this draft, so any did-not-play marks from
+    // the previous read are cleared (the organizer re-marks after reviewing).
     await db
       .update(matches)
-      .set({ rawSquadData: extraction.squads, status: "draft" })
+      .set({
+        rawSquadData: extraction.squads,
+        absentTeamIds: [],
+        status: "draft",
+      })
       .where(eq(matches.id, existing.id));
     matchId = existing.id;
   } else {

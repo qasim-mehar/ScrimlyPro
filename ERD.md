@@ -42,6 +42,7 @@ erDiagram
         int match_no "UNIQUE(session_id, match_no)"
         text status "draft | confirmed"
         text raw_squad_data "JSON, nullable — OCR draft"
+        text absent_team_ids "JSON string[], default [] — teams marked did-not-play"
         text created_at
         text confirmed_at "nullable"
     }

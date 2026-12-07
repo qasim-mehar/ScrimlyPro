@@ -142,10 +142,14 @@ describe("ingestMatchOcr", () => {
       expect(first.ok).toBe(true);
       if (!first.ok) return;
 
-      // Corrupt the stored snapshot, then re-ingest: the draft is replaced.
+      // Corrupt the stored snapshot and leave a did-not-play mark, then
+      // re-ingest: the draft is replaced and the stale absent list cleared.
       await db
         .update(matches)
-        .set({ rawSquadData: [makeSquad(1, [0])] })
+        .set({
+          rawSquadData: [makeSquad(1, [0])],
+          absentTeamIds: ["stale-team-id"],
+        })
         .where(eq(matches.id, first.matchId));
 
       const second = await ingestMatchOcr(
@@ -161,6 +165,7 @@ describe("ingestMatchOcr", () => {
         await db.select().from(matches).where(eq(matches.id, first.matchId))
       )[0];
       expect(row?.rawSquadData).toEqual(SAMPLE_MATCHES[0]);
+      expect(row?.absentTeamIds).toEqual([]);
     });
   });
 
