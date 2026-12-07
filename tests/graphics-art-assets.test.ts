@@ -296,10 +296,14 @@ describe("A2 served template art", () => {
 });
 
 describe("A2 default-skin byte budgets (owner-approved)", () => {
-  // Measured: pmpl-light standings 73,080 B, pmpl-light announcement
-  // 87,086 B, challengers-red mvp 231,108 B — trio 391,274 B.
-  const PER_FILE_BUDGET = 300_000;
-  const TRIO_BUDGET = 500_000;
+  // Defaults are now the first premium-but-free skin per variant (owner
+  // decision: premium designs first). Measured: pmgc-crimson standings
+  // 308,978 B, esports-clash mvp 188,834 B, rundown-orange announcement
+  // 130,966 B — trio 628,778 B. Budgets re-pinned to those skins with modest
+  // headroom (previously pinned to pmpl-light/challengers-red registry
+  // defaults at 300,000 / 500,000 B).
+  const PER_FILE_BUDGET = 325_000;
+  const TRIO_BUDGET = 650_000;
 
   function defaultArtBytes(variant: GraphicVariant): number {
     const config = AESTHETICS[defaultAestheticId(variant)];

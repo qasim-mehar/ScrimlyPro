@@ -118,7 +118,6 @@ export type DashboardData = {
   };
   nav: {
     sessions: number;
-    matchesWeek: number;
     drafts: number;
     attention: number;
   };
@@ -544,14 +543,8 @@ export async function getDashboardData(
     .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
     .slice(0, 10);
 
-  // --- Nav badge counts. ---
-  const weekAgo = iso(new Date(now.getTime() - 7 * DAY_MS));
-  const matchesWeek = rowsOf<{ n: number }>(
-    await db.execute(sql`
-      select count(*)::int as n
-      from matches m join sessions s on s.id = m.session_id
-      where s.org_id = ${orgId}::uuid and m.created_at >= ${weekAgo}`),
-  )[0]?.n ?? 0;
+  // --- Nav badge counts (matchesWeek was removed with the sidebar slimming:
+  // nothing consumed it — dead query on the dashboard hot path). ---
 
   return {
     featured,
@@ -567,8 +560,9 @@ export async function getDashboardData(
       consumedRatio,
     },
     nav: {
-      sessions: activeSessions.length,
-      matchesWeek,
+      // Total sessions in the org (active + completed) — this is the
+      // sidebar Sessions badge and must match the /sessions list total.
+      sessions: orgSessions.length,
       drafts: currentDrafts,
       attention: attentionList.length,
     },

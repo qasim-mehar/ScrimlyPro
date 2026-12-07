@@ -45,9 +45,6 @@ type SessionViewProps = {
   mvp: SessionPageData["mvp"];
   nudge: SessionNudge;
   shareLinks: ShareLink[];
-  /** S1/D8: server-computed locked aesthetics for a free-tier viewer
-   *  (rendered dimmed with a PRO badge in the Graphics tab picker). */
-  lockedAestheticIds?: AestheticId[];
 };
 
 type TabId = "matches" | "standings" | "graphics";
@@ -124,7 +121,6 @@ export default function SessionView({
   mvp,
   nudge,
   shareLinks,
-  lockedAestheticIds,
 }: SessionViewProps) {
   const [tab, setTab] = useState<TabId>("matches");
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -417,7 +413,6 @@ export default function SessionView({
                 confirmedCount={confirmedCount}
                 isFinal={isCompleted}
                 mvp={mvp}
-                lockedAestheticIds={lockedAestheticIds}
               />
             ) : null}
           </div>
