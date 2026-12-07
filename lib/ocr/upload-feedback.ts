@@ -154,8 +154,15 @@ function sanitizeServerDetail(message: string): string {
       break;
     }
   }
-  detail = detail.replace(/\s*\[[^\]]*status[^\]]*\]\s*$/i, "").trim();
-  return detail;
+  // Producer details end in a bracketed provider segment in several shapes
+  // (`[model status 429]`, `[model: 429 RESOURCE_EXHAUSTED …]`) — a trailing
+  // bracketed annotation is never user copy, whatever it contains.
+  detail = detail.replace(/\s*\[[^\]]*\]\s*$/, "").trim();
+  // `model <name>: response was not valid JSON (…)` (PARSE_FAILED) names the
+  // internal model mid-sentence — drop that segment, keep the human reason.
+  detail = detail.replace(/^model\s+\S+:\s*/i, "");
+  detail = detail.replace(/\bgemini-[\w.-]+/gi, "the reader");
+  return detail.trim();
 }
 
 /**
@@ -241,19 +248,6 @@ export function panelRetryMode(
     : "retry-files";
 }
 
-/**
- * The main "Read screenshots" button's mirror of `panelRetryMode`: while a
- * stored 202 ticket is resumable (STATUS_FAILED / NETWORK with a live
- * ticket), starting a NEW upload would orphan the running scan and can
- * double-charge for one screenshot set — the panel's Retry (resume) is the
- * only sanctioned path. Every other state may start a fresh upload.
- */
-export function canStartNewUpload(
-  errorCode: string | null | undefined,
-  hasStoredJob: boolean,
-): boolean {
-  return panelRetryMode(errorCode, hasStoredJob) !== "resume";
-}
 
 export type QueueFileStatus = "ready" | "unreadable" | "preparing";
 

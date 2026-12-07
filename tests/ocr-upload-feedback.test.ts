@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  canStartNewUpload,
   describeOcrFailure,
   ocrJobStorageKey,
   panelActions,
@@ -69,6 +68,21 @@ describe("describeOcrFailure — plain language for every code", () => {
     expect(copy.detail).not.toContain("MODEL_FAILED");
     expect(copy.detail).not.toContain("gemini-");
     expect(copy.detail).not.toContain("429");
+  });
+
+  it("strips the real producer bracket shape (no literal 'status' word) and PARSE_FAILED model names", () => {
+    const exhausted = describeOcrFailure(
+      "MODEL_FAILED",
+      "MODEL_FAILED: all models unavailable [gemini-3.1-flash-lite: 429 429 RESOURCE_EXHAUSTED Quota exceeded]",
+    );
+    expect(exhausted.detail).toBe("all models unavailable");
+
+    const parse = describeOcrFailure(
+      "PARSE_FAILED",
+      "PARSE_FAILED: model gemini-3.1-flash-lite: response was not valid JSON (bad)",
+    );
+    expect(parse.detail).toBe("response was not valid JSON (bad)");
+    expect(parse.detail).not.toContain("gemini-");
   });
 
   it("falls back to the default detail when the message is blank", () => {
@@ -190,14 +204,6 @@ describe("failure-panel decisions (pure)", () => {
     expect(panelRetryMode("STATUS_FAILED", false)).toBe("retry-files");
   });
 
-  it("blocks a fresh upload only while a ticket is resumable (no duplicate charge)", () => {
-    expect(canStartNewUpload("STATUS_FAILED", true)).toBe(false);
-    expect(canStartNewUpload("NETWORK", true)).toBe(false);
-    expect(canStartNewUpload("STATUS_FAILED", false)).toBe(true);
-    expect(canStartNewUpload("MODEL_FAILED", true)).toBe(true);
-    expect(canStartNewUpload(null, true)).toBe(true);
-    expect(canStartNewUpload(null, false)).toBe(true);
-  });
 
   it("marks a file unreadable only after a real decode failure", () => {
     expect(queueFileStatus(true, "PREP_FAILED")).toBe("ready");

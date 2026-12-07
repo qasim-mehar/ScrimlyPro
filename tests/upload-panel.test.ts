@@ -64,8 +64,11 @@ describe("OcrFailurePanel (SSR initial states)", () => {
     );
     // The button's disabled expression and handleParse's guard both key on
     // the live-ticket state — a fresh POST must never orphan a running scan.
+    // The gate derives from the STORED TICKET (readStoredJob), not from the
+    // transient `error` state: "Back to the queue" / adding files clears the
+    // error but must not re-enable an upload over a live 202 ticket.
     expect(src).toContain("hasLiveTicket");
-    expect(src).toContain("canStartNewUpload");
+    expect(src).toContain("readStoredJob() !== null");
     const buttonBlock = src.slice(src.indexOf("Read ${activeFiles.length"));
     expect(buttonBlock.length).toBeGreaterThan(0);
     expect(src).toMatch(/disabled=\{[^}]*hasLiveTicket/);

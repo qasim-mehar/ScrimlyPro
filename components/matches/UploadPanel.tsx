@@ -17,7 +17,6 @@ import { CameraIcon } from "@/components/dashboard/icons";
 import { startManualEntryAction } from "@/app/sessions/[id]/matches/[matchNo]/actions";
 import { MAX_IMAGES, MAX_IMAGE_BYTES, TOTAL_PAYLOAD_BYTES } from "@/lib/ocr/form";
 import {
-  canStartNewUpload,
   describeOcrFailure,
   ocrJobStorageKey,
   panelActions,
@@ -495,16 +494,15 @@ export function UploadPanel({
   }
 
   /**
-   * True while a stored 202 ticket is resumable (STATUS_FAILED / NETWORK
-   * error + live ticket in storage): the main parse button stays disabled
-   * so no second upload can overwrite the ticket, orphan the running scan,
-   * and persist + meter a second job for the same screenshots — the
-   * panel's Retry resumes polling instead. Derived during render (the
-   * error state change re-renders with storage already holding the ticket);
-   * `error` only ever becomes non-null client-side, after the POST saved it.
+   * True while a valid 202 ticket sits in storage for this scope. The gate
+   * keys on the TICKET, not on `error`: dismissing the failure panel
+   * ("Back to the queue") or adding files clears `error` but must not
+   * re-enable a fresh upload over a scan that may still be running — the
+   * ticket is only cleared when the poll settles (done/failed/lost), and
+   * panel Retry (or a reload, which auto-resumes) is the sanctioned path.
+   * Derived during render; storage is written before any error can arise.
    */
-  const hasLiveTicket =
-    error !== null && !canStartNewUpload(error.code, readStoredJob() !== null);
+  const hasLiveTicket = readStoredJob() !== null;
 
   /**
    * Panel Retry. After STATUS_FAILED/NETWORK the stored 202 ticket was kept
@@ -1072,6 +1070,12 @@ export function UploadPanel({
             ? "Reading screenshots…"
             : `Read ${activeFiles.length || ""} screenshot${activeFiles.length === 1 ? "" : "s"} with AI`}
       </button>
+      {hasLiveTicket && !error && !busy ? (
+        <p role="status" className="text-[13px] leading-5 text-dash-ink2">
+          A scan is still running for these screenshots. Reload the page to
+          resume checking it — uploading again would charge you twice.
+        </p>
+      ) : null}
       {busy ? (
         <div
           role="status"

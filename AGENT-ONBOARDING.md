@@ -977,7 +977,7 @@ ScrimlyPro/
 │                           #   dev-auth-server.mjs, verify-*.sh, acceptance/,
 │                           #   eval-*.mjs, subscription-expiry-audit.mjs,
 │                           #   ocr-report.mjs (Phase D)
-├── tests/                  # 105 Vitest files (§9), tests/auth/, tests/api/,
+├── tests/                  # 123 Vitest files (§9), tests/auth/, tests/api/,
 │                           #   tests/rls/, tests/helpers/, global-setup.ts
 ├── styles/admin-theme.css  # M6 admin light theme
 ├── public/                 # icons, hero art, machine.jpeg, templates/<id>/
@@ -1038,9 +1038,8 @@ public, rate-limited). Keep additions in this ONE place — a temporary
 
 ## 9. Tests, scripts, and quality gates
 
-**Test suite** (`npm test` → Vitest, node env; **105 `*.test.ts` files,
-~1,748 `it()`/`test()` declarations** — the "103 / ~1,418", "82 / ~1,050" and
-"~600+" figures are stale).
+**Test suite** (`npm test` → Vitest, node env; **123 `*.test.ts` files,
+~1,880 `it()`/`test()` declarations**).
 Facts that matter:
 - DB-backed tests build throwaway `m*test_*` databases on the Postgres at
   `SUPABASE_DB_URL` (per-file creation + cleanup in `tests/helpers/pg.ts`);
