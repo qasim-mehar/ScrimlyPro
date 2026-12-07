@@ -210,7 +210,7 @@ SUPABASE_DB_URL=postgresql://postgres.<project-ref>:<DB-PASSWORD>@aws-0-<region>
 # --- Gemini OCR (server only) ---
 GEMINI_API_KEY=<key from aistudio.google.com>
 GEMINI_MODEL=gemini-3.1-flash-lite
-GEMINI_MODEL_FALLBACKS=gemini-2.5-flash-lite,gemini-2.0-flash-lite
+GEMINI_MODEL_FALLBACKS=gemini-3.5-flash-lite
 SAMPLE_OCR=0
 
 # --- Production identity ---
@@ -240,6 +240,7 @@ Var-by-var reasoning (matches your fail-closed design):
 
 ```bash
 npm ci
+node scripts/check-ocr-models.mjs   # exits 1 only if a configured Gemini model is retired (404); capacity errors warn
 npm run build
 npm run verify:secrets   # your own guard: confirms no secrets leaked into the client bundle
 ```

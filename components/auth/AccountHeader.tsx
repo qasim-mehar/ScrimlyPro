@@ -12,11 +12,13 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 /**
  * Light app header for the task surfaces (/sessions, /orgs).
  *
- * UI ONLY: the email comes from the browser session as a non-authoritative
- * display hint; every page/action re-checks auth on the server. The header
- * deliberately returns null outside the app surfaces so the landing page,
- * both dashboards, login and the public share/invite pages keep their own
- * chrome untouched.
+ * UI ONLY: the email is a display hint, primarily the server-verified
+ * `initialEmail` prop from the root layout (getAuthedUser); the browser
+ * session fetch below is only a fallback/refresh for when the server did
+ * not supply one, never the sole source. Every page/action re-checks auth
+ * on the server regardless. The header deliberately returns null outside
+ * the app surfaces so the landing page, both dashboards, login and the
+ * public share/invite pages keep their own chrome untouched.
  *
  * The one-user-one-org doctrine (S1/D10) makes /orgs/** a platform-admin-only
  * surface, so members get only Dashboard here. The routes stay for admins.
@@ -28,20 +30,54 @@ const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: GridIcon },
 ] as const;
 
-export function AccountHeader() {
+export function AccountHeader({
+  initialEmail = null,
+}: {
+  /** Server-known signed-in email (root layout); null when anonymous. */
+  initialEmail?: string | null;
+}) {
   const pathname = usePathname();
-  const [email, setEmail] = useState<string | null>(null);
+  // Client-side fallback email (browser session), used ONLY when the
+  // server supplied none. Server truth always wins (derived below).
+  const [fetchedEmail, setFetchedEmail] = useState<string | null>(null);
+  const [prevInitialEmail, setPrevInitialEmail] =
+    useState<string | null>(initialEmail);
+
+  // Follow server truth when the layout re-renders with a new identity
+  // (login, refresh, sign-out): render-phase adjustment (React's
+  // sanctioned pattern — re-renders before paint, so no stale frame)
+  // drops the client fallback whenever the server prop changes,
+  // including back to null, so a signed-out user never keeps a stale
+  // email from either source.
+  if (prevInitialEmail !== initialEmail) {
+    setPrevInitialEmail(initialEmail);
+    setFetchedEmail(null);
+  }
+
+  const email = initialEmail ?? fetchedEmail;
 
   const isAppRoute =
     pathname.startsWith("/sessions") || pathname.startsWith("/orgs");
 
+  // Fallback only: when the server supplied no email, refresh from the
+  // browser session if one exists. A server-known email is never cleared
+  // by a slow/empty client fetch.
   useEffect(() => {
-    if (!isAppRoute) return;
+    if (!isAppRoute || initialEmail || fetchedEmail) return;
+    let cancelled = false;
     const supabase = getSupabaseBrowserClient();
-    supabase.auth.getSession().then(({ data }) => {
-      setEmail(data.session?.user.email ?? null);
-    });
-  }, [isAppRoute]);
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!cancelled) setFetchedEmail(data.session?.user.email ?? null);
+      })
+      .catch(() => {
+        // Display hint only — a failed client fetch changes nothing.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAppRoute, initialEmail, fetchedEmail]);
 
   // App surfaces only — the landing page, both dashboards, the auth pages and
   // the public share/invite pages keep their own chrome untouched.

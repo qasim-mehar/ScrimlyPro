@@ -53,10 +53,30 @@ describe("describeOcrFailure — plain language for every code", () => {
     }
   });
 
+  it("UNKNOWN fallback does not blame the screenshots either", () => {
+    const copy = describeOcrFailure("SOME_NEW_CODE");
+    expect(copy.nextStep.toLowerCase()).not.toContain("full result table");
+    expect(copy.nextStep.toLowerCase()).not.toContain("make sure each screenshot");
+    expect(copy.nextStep).toContain("enter this match by hand");
+  });
+
   it("preserves the server message as the detail", () => {
     const copy = describeOcrFailure("MODEL_FAILED", "model exploded on frame 3");
     expect(copy.detail).toBe("model exploded on frame 3");
-    expect(copy.title).toBe("We couldn't read those screenshots");
+    expect(copy.title).toBe("The AI reader is temporarily busy");
+  });
+
+  it("MODEL_FAILED copy blames provider unavailability, never the user's screenshots", () => {
+    const copy = describeOcrFailure("MODEL_FAILED");
+    expect(copy.title).toContain("temporarily busy");
+    expect(copy.detail).toContain("temporarily unavailable");
+    expect(copy.detail).toContain("not because of your screenshots");
+    expect(copy.nextStep.toLowerCase()).toContain("retry");
+    expect(copy.nextStep).toContain("enter this match by hand");
+    // The old blame-the-screenshots instruction is gone.
+    expect(copy.nextStep.toLowerCase()).not.toContain("full result table");
+    expect(copy.nextStep.toLowerCase()).not.toContain("make sure each screenshot");
+    expect(copy.title.toLowerCase()).not.toContain("screenshot");
   });
 
   it("strips the raw code prefix and bracketed provider segment from the detail", () => {
@@ -162,7 +182,9 @@ describe("describeOcrFailure — plain language for every code", () => {
         "MODEL_FAILED",
         "MODEL_FAILED: [gemini-3.1-flash-lite: 429 quota",
       ).detail,
-    ).toBe("The reader failed before it could finish this match.");
+    ).toBe(
+      "The reader couldn't finish this match because the AI service is temporarily unavailable — not because of your screenshots.",
+    );
     expect(
       describeOcrFailure(
         "MODEL_FAILED",

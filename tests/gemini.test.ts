@@ -327,17 +327,21 @@ describe("generateSquads", () => {
     expect(callModel).toHaveBeenCalledTimes(3);
   });
 
-  it("all models 404 → MODEL_FAILED after exactly chain-length calls", async () => {
+  it("all models 404 → MODEL_FAILED after exactly 2× chain-length calls (two bounded passes)", async () => {
     stubModelEnv();
     const callModel = vi.fn(async () => {
       throw new Error("404 NOT_FOUND");
     });
 
-    await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
+    // retryDelayMs 0: the injected zero delay proves tests never wait on
+    // the real backoff clock while still exercising the second pass.
+    await expect(
+      generateSquads(IMAGES, 16, { callModel, retryDelayMs: 0 }),
+    ).rejects.toMatchObject({
       code: "MODEL_FAILED",
       detail: expect.stringContaining("model-c"),
     });
-    expect(callModel).toHaveBeenCalledTimes(3);
+    expect(callModel).toHaveBeenCalledTimes(6);
   });
 
   it("429 → falls through to model-b, called 2×", async () => {
@@ -535,16 +539,152 @@ describe("generateSquads", () => {
       throw new Error(messages[index]);
     });
 
-    await expect(generateSquads(IMAGES, 16, { callModel })).rejects.toMatchObject({
+    await expect(
+      generateSquads(IMAGES, 16, { callModel, retryDelayMs: 0 }),
+    ).rejects.toMatchObject({
       code: "MODEL_FAILED",
       // Phase A's "last tried" pin is replaced: chain-wide diagnosis needs
-      // EVERY model's status class, not just the final name.
+      // EVERY model's status class, not just the final name. Both bounded
+      // passes are reported, in attempt order.
       detail: expect.stringContaining(
-        "all models unavailable [model-a: 429 429 RESOURCE_EXHAUSTED; model-b: 403 403 Forbidden; model-c: 503 503 unhealthy]",
+        "all models unavailable [model-a: 429 429 RESOURCE_EXHAUSTED; model-b: 403 403 Forbidden; model-c: 503 503 unhealthy; model-a: 429 429 RESOURCE_EXHAUSTED; model-b: 403 403 Forbidden; model-c: 503 503 unhealthy]",
       ),
     });
-    expect(callModel).toHaveBeenCalledTimes(3);
+    expect(callModel).toHaveBeenCalledTimes(6);
     expect(mockCalls(callModel)[2][0]).toBe("model-c");
+    expect(mockCalls(callModel)[5][0]).toBe("model-c");
+  });
+
+  describe("bounded second pass with backoff", () => {
+    it("all-retryable first pass then success → succeeds on the second pass, exactly one injected sleep", async () => {
+      stubModelEnv();
+      let calls = 0;
+      const sleep = vi.fn(async () => {});
+      const callModel = vi.fn(async () => {
+        calls += 1;
+        if (calls <= 3) throw new Error("503 Service Unavailable");
+        return VALID_TEXT;
+      });
+
+      const result = await generateSquads(IMAGES, 16, {
+        callModel,
+        retryDelayMs: 1234,
+        sleep,
+      });
+
+      expect(result.model).toBe("model-a");
+      expect(callModel).toHaveBeenCalledTimes(4);
+      expect(sleep).toHaveBeenCalledTimes(1);
+      expect(sleep).toHaveBeenCalledWith(1234);
+    });
+
+    it("all-retryable on both passes → MODEL_FAILED after exactly 2 passes and one sleep", async () => {
+      stubModelEnv();
+      const sleep = vi.fn(async () => {});
+      const callModel = vi.fn(async () => {
+        throw new Error("429 RESOURCE_EXHAUSTED");
+      });
+
+      await expect(
+        generateSquads(IMAGES, 16, { callModel, retryDelayMs: 7, sleep }),
+      ).rejects.toMatchObject({ code: "MODEL_FAILED" });
+      expect(callModel).toHaveBeenCalledTimes(6);
+      expect(sleep).toHaveBeenCalledTimes(1);
+      expect(sleep).toHaveBeenCalledWith(7);
+    });
+
+    it("injectable zero delay still runs exactly one extra pass", async () => {
+      stubModelEnv();
+      const sleep = vi.fn(async () => {});
+      const callModel = vi.fn(async () => {
+        throw new Error("503 Service Unavailable");
+      });
+
+      await expect(
+        generateSquads(IMAGES, 16, { callModel, retryDelayMs: 0, sleep }),
+      ).rejects.toMatchObject({ code: "MODEL_FAILED" });
+      expect(callModel).toHaveBeenCalledTimes(6);
+      expect(sleep).toHaveBeenCalledTimes(1);
+      expect(sleep).toHaveBeenCalledWith(0);
+    });
+
+    it("no second pass after a non-retryable failure (bad key fails fast, sleep never runs)", async () => {
+      stubModelEnv();
+      const sleep = vi.fn(async () => {});
+      const callModel = vi.fn(async () => {
+        throw new Error("API key not valid. Please pass a valid API key.");
+      });
+
+      await expect(
+        generateSquads(IMAGES, 16, { callModel, retryDelayMs: 5, sleep }),
+      ).rejects.toMatchObject({ code: "MODEL_FAILED" });
+      expect(callModel).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+    });
+
+    it("no second pass after a first-pass success (sleep never runs)", async () => {
+      stubModelEnv();
+      const sleep = vi.fn(async () => {});
+      const callModel = vi.fn(async () => VALID_TEXT);
+
+      const result = await generateSquads(IMAGES, 16, {
+        callModel,
+        retryDelayMs: 5,
+        sleep,
+      });
+
+      expect(result.model).toBe("model-a");
+      expect(callModel).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+    });
+
+    it("non-retryable on pass 2 keeps pass-1 failures in the MODEL_FAILED summary", async () => {
+      stubModelEnv();
+      let calls = 0;
+      const callModel = vi.fn(async () => {
+        calls += 1;
+        if (calls <= 3) throw new Error("503 Service Unavailable");
+        throw new Error("401 Unauthorized");
+      });
+
+      await expect(
+        generateSquads(IMAGES, 16, { callModel, retryDelayMs: 0 }),
+      ).rejects.toMatchObject({
+        code: "MODEL_FAILED",
+        detail: expect.stringContaining(
+          "model-a: 503 503 Service Unavailable; model-b: 503 503 Service Unavailable; model-c: 503 503 Service Unavailable; model-a: 401",
+        ),
+      });
+      expect(callModel).toHaveBeenCalledTimes(4);
+    });
+
+    it("no second pass after a parse failure on a later model", async () => {
+      stubModelEnv();
+      const sleep = vi.fn(async () => {});
+      const callModel = vi.fn(async (model: string) => {
+        if (model === "model-a") throw new Error("429 quota exceeded");
+        return "not json at all";
+      });
+
+      await expect(
+        generateSquads(IMAGES, 16, { callModel, retryDelayMs: 5, sleep }),
+      ).rejects.toMatchObject({ code: "PARSE_FAILED" });
+      expect(callModel).toHaveBeenCalledTimes(2);
+      expect(sleep).not.toHaveBeenCalled();
+    });
+  });
+
+  it("blank GEMINI_MODEL uses the repo default primary (shared chain parser — check and runtime can't diverge)", async () => {
+    vi.stubEnv("GEMINI_MODEL", "");
+    vi.stubEnv("GEMINI_MODEL_FALLBACKS", " model-b ");
+    vi.stubEnv("GEMINI_API_KEY", "not-a-real-key");
+    const callModel = vi.fn(async () => VALID_TEXT);
+
+    const result = await generateSquads(IMAGES, 16, { callModel });
+
+    expect(result.model).toBe("gemini-3.1-flash-lite");
+    expect(mockCalls(callModel)[0][0]).toBe("gemini-3.1-flash-lite");
+    expect(callModel).toHaveBeenCalledTimes(1);
   });
 
   it("no API key and no injected callModel → GEMINI_NO_KEY (no network possible)", async () => {

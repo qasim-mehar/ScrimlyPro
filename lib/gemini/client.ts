@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { GoogleGenAI, type Part } from "@google/genai";
 
 import type { RawSquad } from "@/lib/db/schema";
+import { parseModelChain } from "@/lib/gemini/model-health";
 import type { ValidationFailure } from "@/lib/gemini/validate";
 
 export type ImageInput = {
@@ -105,16 +106,16 @@ export const RESPONSE_SCHEMA = {
   },
 } as const;
 
-const DEFAULT_MODEL = "gemini-3.1-flash-lite";
-const DEFAULT_FALLBACKS = "gemini-3.5-flash-lite";
 const TIMEOUT_MS = 60_000;
 
 function modelChain(skipModel?: string): string[] {
-  const fallbacks = (process.env.GEMINI_MODEL_FALLBACKS ?? DEFAULT_FALLBACKS)
-    .split(",")
-    .map((model) => model.trim())
-    .filter((model) => model.length > 0);
-  const chain = [process.env.GEMINI_MODEL ?? DEFAULT_MODEL, ...fallbacks];
+  // Single shared parser (lib/gemini/model-health.ts): the runtime chain
+  // is exactly the chain the deploy-time model check validates — trim,
+  // drop empties, dedupe, repo defaults when unset/blank.
+  const chain = parseModelChain(
+    process.env.GEMINI_MODEL,
+    process.env.GEMINI_MODEL_FALLBACKS,
+  );
   if (!skipModel) return chain;
   const index = chain.indexOf(skipModel);
   if (index === -1 || chain.length === 1) return chain;
@@ -242,6 +243,14 @@ export async function generateSquads(
     callModel?: CallModel;
     extraInstructions?: string; // appended by the retry orchestrator
     skipModel?: string; // corrective retry: start past this model
+    /**
+     * Delay before the single second pass that runs when EVERY model in
+     * the chain failed with a retryable provider error (default 2000ms;
+     * tests inject 0). Non-retryable failures never reach a second pass.
+     */
+    retryDelayMs?: number;
+    /** Injectable delay clock for the second-pass wait (tests). */
+    sleep?: (ms: number) => Promise<void>;
   },
 ): Promise<{ squads: RawSquad[]; model: string }> {
   const callModel = opts?.callModel ?? defaultCallModel;
@@ -255,41 +264,68 @@ export async function generateSquads(
     { text: prompt },
   ];
 
+  const retryDelayMs = opts?.retryDelayMs ?? 2_000;
+  const sleep =
+    opts?.sleep ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const chain = modelChain(opts?.skipModel);
   const failures: Array<{ model: string; err: unknown }> = [];
-  for (const model of chain) {
-    let text: string;
-    try {
-      text = await callModel(model, parts);
-    } catch (err) {
-      if (err instanceof GeminiError) throw err;
-      if (isRetryableProviderError(err)) {
-        failures.push({ model, err });
-        continue;
+  // Bounded two-pass walk: when EVERY model in the chain failed with a
+  // retryable provider error (capacity / 5xx / timeout), pause briefly
+  // and walk the chain once more — transient provider capacity often
+  // clears in seconds, and a dead-end "all models unavailable" helps no
+  // one. Non-retryable failures (bad key) throw on the spot below and
+  // never reach the second pass; successes and parse failures return or
+  // throw immediately. Two passes maximum (no loop): at most 2×chain
+  // dispatches per read. Queue dispatch is paced and deadline-gated
+  // (lib/gemini/queue.ts checks the job deadline before dispatch), but
+  // this pass is not itself deadline-aware: one already-dispatched call
+  // can overrun the job budget by up to its 60s SDK timeout, and the
+  // corrective retry / consensus reads above this layer multiply the
+  // bound per job. A failed read still consumes no usage event
+  // (metering lives in the queue/route layer and only charges
+  // completed reads).
+  for (let pass = 0; pass < 2; pass++) {
+    for (const model of chain) {
+      let text: string;
+      try {
+        text = await callModel(model, parts);
+      } catch (err) {
+        if (err instanceof GeminiError) throw err;
+        if (isRetryableProviderError(err)) {
+          failures.push({ model, err });
+          continue;
+        }
+        // B13 applies to the fail-fast path too: name the model and its status
+        // class instead of leaking a bare provider message. Earlier
+        // passes' failures stay in the summary (a pass-2 bad-key must not
+        // erase the pass-1 capacity evidence).
+        throw new GeminiError(
+          "MODEL_FAILED",
+          `all models unavailable [${providerSummaries([...failures, { model, err }])}]`,
+        );
       }
-      // B13 applies to the fail-fast path too: name the model and its status
-      // class instead of leaking a bare provider message.
-      throw new GeminiError(
-        "MODEL_FAILED",
-        `all models unavailable [${providerSummaries([{ model, err }])}]`,
-      );
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch (err) {
+        throw new GeminiError(
+          "PARSE_FAILED",
+          `model ${model}: response was not valid JSON (${errorMessage(err)})`,
+        );
+      }
+      if (!Array.isArray(parsed)) {
+        throw new GeminiError(
+          "PARSE_FAILED",
+          `model ${model}: response was not a JSON array`,
+        );
+      }
+      return { squads: parsed as RawSquad[], model };
     }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch (err) {
-      throw new GeminiError(
-        "PARSE_FAILED",
-        `model ${model}: response was not valid JSON (${errorMessage(err)})`,
-      );
+    // Reached only when every model in this pass failed retryably.
+    if (pass === 0 && failures.length > 0) {
+      await sleep(retryDelayMs);
     }
-    if (!Array.isArray(parsed)) {
-      throw new GeminiError(
-        "PARSE_FAILED",
-        `model ${model}: response was not a JSON array`,
-      );
-    }
-    return { squads: parsed as RawSquad[], model };
   }
   throw new GeminiError(
     "MODEL_FAILED",

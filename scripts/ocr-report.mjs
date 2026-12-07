@@ -29,6 +29,10 @@ Options:
   --json             print the same aggregates as machine-readable JSON.
   -h, --help         print this help and exit 0 — no journalctl, no TS load.
 
+  Text mode prints an ALERT line when provider errors exceed 10% of calls
+  over the window (minimum 20 calls; thresholds live in
+  lib/gemini/model-health.ts). JSON mode output is unchanged.
+
 Example (VM):
   node scripts/ocr-report.mjs --since 24h
   node scripts/ocr-report.mjs --since 7d --json > ocr-7d.json
@@ -154,8 +158,27 @@ async function main() {
     new URL("../lib/ocr/telemetry.ts", import.meta.url).href
   );
   const report = reportFromLines(lines);
-  if (flags.json) console.log(JSON.stringify(report, null, 2));
-  else console.log(formatReport(report, since));
+  if (flags.json) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    console.log(formatReport(report, since));
+    // Provider-outage visibility: a clear ALERT when the provider-error
+    // rate crosses the documented threshold (model-health.ts). Text mode
+    // only — JSON consumers keep the exact report shape.
+    const { providerErrorAlert, formatProviderErrorAlert } = await import(
+      new URL("../lib/gemini/model-health.ts", import.meta.url).href
+    );
+    const alertLine = formatProviderErrorAlert(
+      providerErrorAlert({
+        calls: report.window.calls,
+        providerErrors: report.models.reduce(
+          (sum, model) => sum + model.providerError,
+          0,
+        ),
+      }),
+    );
+    if (alertLine) console.log(alertLine);
+  }
 }
 
 await main();
