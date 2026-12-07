@@ -37,7 +37,6 @@ import {
   orderTeamsBySlot,
   parseSlotInput,
 } from "@/lib/sessions/slots";
-import type { ActiveOrg } from "@/lib/orgs/orgs";
 import { resizeLogoFile } from "./resize-logo";
 
 const STEP_LABELS = ["Basics", "Teams", "Confirm"] as const;
@@ -74,9 +73,16 @@ function ordinal(n: number): string {
 }
 
 export default function CreateSessionWizard({
-  orgs,
+  orgId,
 }: {
-  orgs: ActiveOrg[];
+  /**
+   * The caller's resolved Personal org id, supplied invisibly by the page:
+   * the member UI has no org concept (one-user-one-org), but tenancy still
+   * anchors every session to an org, so the draft carries this id and the
+   * server re-verifies membership on submit (createSessionAction). This
+   * prop is presentation plumbing only — never authorization.
+   */
+  orgId: string;
 }) {
   const router = useRouter();
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -84,8 +90,8 @@ export default function CreateSessionWizard({
   const [nameTouched, setNameTouched] = useState(false);
   const [plannedMatches, setPlannedMatches] = useState("4");
   const [teamCount, setTeamCount] = useState("16");
-  // Default to the user's first org (oldest membership); server re-verifies.
-  const [orgId, setOrgId] = useState(orgs[0]?.id ?? "");
+  // orgId arrives resolved from the server (Personal org) — there is
+  // deliberately no picker/state for it in the member UI.
   const [rawTeams, setRawTeams] = useState("");
   // Last pasted-list length, so the count derivation below fires only when
   // the LIST SIZE changes — fixing a typo in a name must never silently
@@ -173,7 +179,6 @@ export default function CreateSessionWizard({
   const step1Valid = basicsIssues.length === 0;
   const step2Valid = allIssues.length === 0;
   const countMatch = parsed.length === draft.teamCount;
-  const selectedOrg = orgs.find((org) => org.id === orgId);
   const loggedInTeamCount = parsed.length;
   function changeTeamCount(delta: -1 | 1): void {
     const current = Number(teamCount);
@@ -294,28 +299,18 @@ export default function CreateSessionWizard({
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label htmlFor="scrim-org" className={fieldStyles.label}>
-                    Organization
-                  </label>
-                  <select
-                    id="scrim-org"
-                    value={orgId}
-                    onChange={(e) => setOrgId(e.target.value)}
-                    className={fieldStyles.input}
+                {/* No org picker (one-user-one-org): the resolved Personal
+                    org id is submitted invisibly in the draft. If it ever
+                    fails to resolve, the orgId validation issue renders
+                    here instead of a silent empty submission. */}
+                {issueMessage(basicsIssues, "orgId") && (
+                  <p
+                    className={clsx(fieldStyles.error, "sm:col-span-2")}
+                    role="alert"
                   >
-                    {orgs.map((org) => (
-                      <option key={org.id} value={org.id}>
-                        {org.name}
-                      </option>
-                    ))}
-                  </select>
-                  {issueMessage(basicsIssues, "orgId") && (
-                    <p className={fieldStyles.error}>
-                      {issueMessage(basicsIssues, "orgId")}
-                    </p>
-                  )}
-                </div>
+                    {issueMessage(basicsIssues, "orgId")}
+                  </p>
+                )}
 
                 <div className="sm:col-span-2">
                   <label htmlFor="scrim-name" className={fieldStyles.label}>
@@ -718,7 +713,6 @@ export default function CreateSessionWizard({
                     {name.trim() || "Untitled scrim"}
                   </p>
                   <p className="mt-1 text-sm text-dash-ink3">
-                    {selectedOrg?.name ?? "No organization"} ·{" "}
                     {draft.plannedMatches} match
                     {draft.plannedMatches === 1 ? "" : "es"} ·{" "}
                     {draft.teamCount} teams
@@ -876,9 +870,6 @@ export default function CreateSessionWizard({
               </p>
               <p className="mt-1.5 break-words text-lg leading-6 font-bold tracking-[-0.01em] text-dash-ink">
                 {name.trim() || "Untitled scrim"}
-              </p>
-              <p className="mt-1 text-[13px] text-dash-ink3">
-                {selectedOrg?.name ?? "Choose an organization"}
               </p>
             </div>
           </div>

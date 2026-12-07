@@ -14,6 +14,8 @@ import {
 import { UploadPanel } from "@/components/matches/UploadPanel";
 import { ReviewForm } from "@/components/matches/ReviewForm";
 import { AccountHeader } from "@/components/auth/AccountHeader";
+import { AccountMenu } from "@/components/app/AccountMenu";
+import CreateSessionWizard from "@/components/forms/CreateSessionWizard";
 import { Sidebar } from "@/components/dashboard/sidebar";
 import { WhatsAppCta } from "@/components/app/WhatsAppCta";
 import { PlanCard } from "@/components/dashboard/PlanCard";
@@ -310,7 +312,9 @@ describe("free-tier match entry UI", () => {
 
 describe("member header navigation", () => {
   it("keeps Dashboard but no dead-end Organizations button on session pages", () => {
-    const html = renderToStaticMarkup(h(AccountHeader));
+    const html = renderToStaticMarkup(
+      h(AccountHeader, { initialEmail: "member@test.dev" }),
+    );
     expect(html).toContain("Dashboard");
     expect(html).not.toContain("Organizations");
     expect(html).not.toContain('href="/orgs"');
@@ -319,6 +323,66 @@ describe("member header navigation", () => {
     expect(html).toContain("Open account menu");
     expect(html).not.toContain("Sign out");
     expect(html).not.toContain("signOut");
+  });
+});
+
+describe("account identity — server email everywhere, honest anonymous state", () => {
+  const KNOWN_EMAIL = "known.user@test.dev";
+
+  it("SSR with a server-known email renders that email (never the old Account fallback)", () => {
+    const html = renderToStaticMarkup(
+      h(AccountHeader, { initialEmail: KNOWN_EMAIL }),
+    );
+    expect(html).toContain(KNOWN_EMAIL);
+    expect(html).toContain("Open account menu");
+    expect(html).not.toContain(">Account<");
+  });
+
+  it("AccountMenu with a known email renders the account menu", () => {
+    const html = renderToStaticMarkup(h(AccountMenu, { email: KNOWN_EMAIL }));
+    expect(html).toContain("Open account menu");
+    expect(html).not.toContain('href="/login"');
+    expect(html).not.toContain(">Account<");
+  });
+
+  it("anonymous renders the pinned neutral Sign in link — no fake identity, no menu", () => {
+    const headerHtml = renderToStaticMarkup(h(AccountHeader));
+    expect(headerHtml).toContain('href="/login"');
+    expect(headerHtml).toContain("Sign in");
+    expect(headerHtml).not.toContain("Open account menu");
+    expect(headerHtml).not.toContain(">Account<");
+    expect(headerHtml).not.toContain("@test.dev");
+
+    const menuHtml = renderToStaticMarkup(h(AccountMenu, { email: null }));
+    expect(menuHtml).toContain('href="/login"');
+    expect(menuHtml).toContain("Sign in");
+    expect(menuHtml).not.toContain("Open account menu");
+    expect(menuHtml).not.toContain(">Account<");
+    // An empty string is not an identity either.
+    const emptyHtml = renderToStaticMarkup(h(AccountMenu, { email: "" }));
+    expect(emptyHtml).toContain("Sign in");
+    expect(emptyHtml).not.toContain(">Account<");
+  });
+
+  it("root layout resolves the email server-side and passes it to the header", () => {
+    const src = readFileSync("app/layout.tsx", "utf8");
+    // getAuthedUser, not lib/admin's getEffectiveUser: the ESLint perimeter
+    // reserves lib/admin imports to app/admin/** + the lib/auth guards.
+    expect(src).toContain("getAuthedUser");
+    expect(src).not.toContain("lib/admin/impersonation");
+    expect(src).toContain("initialEmail={email}");
+  });
+
+  it("dashboard and admin shells still receive email props for AccountMenu", () => {
+    // Prop shapes are unchanged: both surfaces pass their server-known
+    // email straight into AccountMenu.
+    const topBar = readFileSync("components/dashboard/top-bar.tsx", "utf8");
+    expect(topBar).toContain("<AccountMenu email={email ?? null}");
+    const adminShell = readFileSync(
+      "components/admin/shell/AdminShell.tsx",
+      "utf8",
+    );
+    expect(adminShell).toContain("<AccountMenu email={email ?? null}");
   });
 });
 
@@ -373,6 +437,51 @@ describe("create-session wizard (no aesthetic picker)", () => {
     // The internal default is stored silently so server validation is intact.
     expect(src).toContain("defaultAestheticId()");
     expect(src).toContain("templateId");
+  });
+});
+
+describe("create-session wizard (no org picker — one-user-one-org)", () => {
+  const PERSONAL_ORG_ID = "aaaaaaaa-0000-4000-8000-000000000001";
+
+  it("source has no Organization select, org-name display, or client org state", () => {
+    const src = readFileSync("components/forms/CreateSessionWizard.tsx", "utf8");
+    expect(src).not.toContain("Organization");
+    expect(src).not.toContain("scrim-org");
+    expect(src).not.toContain("<select");
+    expect(src).not.toContain("selectedOrg");
+    expect(src).not.toContain("setOrgId");
+    expect(src).not.toContain("ActiveOrg");
+    expect(src).not.toContain("orgs.map");
+    // Tenancy anchor intact: the draft still carries the resolved orgId.
+    expect(src).toContain("orgId,");
+  });
+
+  it("page resolves the Personal org server-side and passes only its id", () => {
+    const src = readFileSync("app/sessions/new/page.tsx", "utf8");
+    expect(src).toContain("ensurePersonalOrg");
+    expect(src).toContain("<CreateSessionWizard orgId={orgId} />");
+    expect(src).not.toContain("getActiveOrgs");
+    expect(src).not.toContain("orgs={orgs}");
+  });
+
+  it("rendered wizard shows no org affordance with a resolved Personal org", () => {
+    const html = renderToStaticMarkup(
+      h(CreateSessionWizard, { orgId: PERSONAL_ORG_ID }),
+    );
+    expect(html).toContain("Scrim name");
+    expect(html).not.toContain("Organization");
+    expect(html).not.toContain("scrim-org");
+    expect(html).not.toContain("<select");
+    expect(html).not.toContain(PERSONAL_ORG_ID);
+  });
+
+  it("unresolved org renders the orgId validation issue instead of submitting silently", () => {
+    const html = renderToStaticMarkup(
+      h(CreateSessionWizard, { orgId: "" }),
+    );
+    expect(html).toContain("Pick an organization for this scrim.");
+    expect(html).not.toContain("Organization");
+    expect(html).not.toContain("<select");
   });
 });
 

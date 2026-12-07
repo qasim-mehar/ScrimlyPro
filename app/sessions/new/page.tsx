@@ -2,15 +2,17 @@ import CreateSessionWizard from "@/components/forms/CreateSessionWizard";
 import { PageHeader } from "@/components/app/ui";
 import { requireUser } from "@/lib/auth/action-guard";
 import { withUserDb } from "@/lib/db/user";
-import { ensurePersonalOrg, getActiveOrgs } from "@/lib/orgs/orgs";
+import { ensurePersonalOrg } from "@/lib/orgs/orgs";
 
 /**
  * WP6: authenticated users only (defense in depth — createSessionAction
  * re-verifies via requireUser before any write).
  *
- * M2: the wizard needs the user's orgs (server-loaded under withUserDb; a
- * user with none gets their Personal org bootstrapped here). The selection
- * is re-verified server-side on submit — the client list is convenience,
+ * One-user-one-org: the page resolves (bootstrapping if needed) the
+ * caller's Personal org server-side and hands ONLY its id to the wizard,
+ * which submits it invisibly in the draft — the member UI has no org
+ * picker. The selection is still re-verified server-side on submit
+ * (fetchOrgRole membership check) — the client value is convenience,
  * never authorization.
  *
  * Owner decision: no aesthetic choice at creation — the wizard stores an
@@ -19,10 +21,9 @@ import { ensurePersonalOrg, getActiveOrgs } from "@/lib/orgs/orgs";
  */
 export default async function NewSessionPage() {
   const user = await requireUser();
-  const orgs = await withUserDb({ sub: user.id }, async (userDb) => {
-    await ensurePersonalOrg(userDb, user.id);
-    return getActiveOrgs(userDb, user.id);
-  });
+  const orgId = await withUserDb({ sub: user.id }, async (userDb) =>
+    ensurePersonalOrg(userDb, user.id),
+  );
 
   return (
     <main className="mx-auto w-full max-w-[1120px] px-4 py-6 sm:px-6 lg:py-8">
@@ -32,7 +33,7 @@ export default async function NewSessionPage() {
         title="New scrim"
         description="Set the format, add the teams, and ScrimlyPro will turn each screenshot into confirmed standings."
       />
-      <CreateSessionWizard orgs={orgs} />
+      <CreateSessionWizard orgId={orgId} />
     </main>
   );
 }

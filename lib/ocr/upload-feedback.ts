@@ -62,10 +62,11 @@ const FAILURE_COPY: Record<
       "Retry with clear, full-screen screenshots of the whole result table. If it fails again, enter this match by hand.",
   },
   MODEL_FAILED: {
-    title: "We couldn't read those screenshots",
-    detail: "The reader failed before it could finish this match.",
+    title: "The AI reader is temporarily busy",
+    detail:
+      "The reader couldn't finish this match because the AI service is temporarily unavailable — not because of your screenshots.",
     nextStep:
-      "Retry — make sure each screenshot shows the full result table. If it keeps failing, enter this match by hand.",
+      "Wait a moment, then retry with the same files. If it keeps failing, enter this match by hand.",
   },
   PARSE_FAILED: {
     title: "We couldn't make sense of that read",
@@ -136,7 +137,7 @@ const FAILURE_COPY: Record<
     title: "Couldn't read these screenshots",
     detail: "Something went wrong while reading this match.",
     nextStep:
-      "Retry with the same files — make sure each screenshot shows the full result table. If it keeps failing, enter this match by hand.",
+      "Retry with the same files. If it keeps failing, enter this match by hand.",
   },
 };
 

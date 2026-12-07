@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
@@ -33,9 +34,14 @@ const PLAN_RING: Record<AccountPlan["tier"], string> = {
 
 /**
  * Avatar account menu for the app shells (dashboard top bar, admin shell).
- * The email is display-only; sign-out posts to /api/auth/logout and returns
- * to /login. Closes on outside click and Escape, mirrors the dash-* light
- * world, and sizes its hit areas to the 40px touch floor.
+ * The email is display-only (server-known wherever the shell is mounted);
+ * sign-out posts to /api/auth/logout and returns to /login. Closes on
+ * outside click and Escape, mirrors the dash-* light world, and sizes its
+ * hit areas to the 40px touch floor.
+ *
+ * Anonymous/unknown identity is pinned honest: with no known email this
+ * renders a neutral "Sign in" link — never a fabricated identity such as
+ * a hardcoded "Account" label, and no sign-out affordance.
  */
 export function AccountMenu({
   email,
@@ -66,7 +72,19 @@ export function AccountMenu({
     };
   }, [open]);
 
-  const initial = email?.charAt(0).toUpperCase() ?? null;
+  const displayEmail = email?.trim() ? email.trim() : null;
+  if (!displayEmail) {
+    return (
+      <Link
+        href="/login"
+        className="inline-flex min-h-10 items-center rounded-full bg-dash-ink px-4 text-sm font-semibold text-white transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-dash-ink"
+      >
+        Sign in
+      </Link>
+    );
+  }
+
+  const initial = displayEmail.charAt(0).toUpperCase();
 
   async function signOut() {
     setBusy(true);
@@ -92,12 +110,7 @@ export function AccountMenu({
           plan ? PLAN_RING[plan.tier] : ""
         }`}
       >
-        {initial ?? (
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <circle cx="12" cy="8" r="4" />
-            <path d="M4 20c0-3.3 3.6-5.5 8-5.5s8 2.2 8 5.5v.5H4V20Z" />
-          </svg>
-        )}
+        {initial}
       </button>
 
       {open ? (
@@ -111,7 +124,7 @@ export function AccountMenu({
               Signed in as
             </p>
             <p className="mt-0.5 truncate text-sm font-semibold text-dash-ink">
-              {email ?? "Account"}
+              {displayEmail}
             </p>
             {/* S2 plan chip row: server-computed, display-only. */}
             {plan ? (
