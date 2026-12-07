@@ -2,7 +2,7 @@
 
 import { createSessionAction } from "@/app/sessions/new/actions";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 
 import {
@@ -97,6 +97,10 @@ export default function CreateSessionWizard({
   // Default to the user's first org (oldest membership); server re-verifies.
   const [orgId, setOrgId] = useState(orgs[0]?.id ?? "");
   const [rawTeams, setRawTeams] = useState("");
+  // Last pasted-list length, so the count derivation below fires only when
+  // the LIST SIZE changes — fixing a typo in a name must never silently
+  // overwrite a team count deliberately set on step 1.
+  const lastParsedCount = useRef(0);
   // Logos are keyed by NAME so re-parsing the textarea doesn't orphan
   // uploads — editing a name after uploading loses that association
   // (documented, acceptable for v1: re-upload).
@@ -564,7 +568,24 @@ export default function CreateSessionWizard({
                   id="team-list"
                   rows={8}
                   value={rawTeams}
-                  onChange={(e) => setRawTeams(e.target.value)}
+                  onChange={(e) => {
+                    setRawTeams(e.target.value);
+                    // The pasted list size IS the team count: deriving it
+                    // when the size changes means number and list can't
+                    // disagree at creation (the validator still enforces
+                    // the 4–25 bound). Same-size edits (typo fixes) leave
+                    // a deliberately chosen step-1 count untouched.
+                    const pastedCount = parseTeamInput(e.target.value).length;
+                    const sizeChanged = pastedCount !== lastParsedCount.current;
+                    lastParsedCount.current = pastedCount;
+                    if (
+                      sizeChanged &&
+                      pastedCount >= MIN_TEAMS &&
+                      pastedCount <= MAX_TEAMS
+                    ) {
+                      setTeamCount(String(pastedCount));
+                    }
+                  }}
                   placeholder={"One team per line\nWassup Esports\nTF Squad\n4NM Esports"}
                   className={fieldStyles.textarea}
                 />
@@ -596,6 +617,8 @@ export default function CreateSessionWizard({
                       // drop any manual seats from the previous list so the
                       // sample teams show the clean 5, 6, 7… ladder.
                       setSlotOverrides({});
+                      setTeamCount(String(SAMPLE_TEAM_NAMES.length));
+                      lastParsedCount.current = SAMPLE_TEAM_NAMES.length;
                       setRawTeams(SAMPLE_TEAM_NAMES.join("\n"));
                     }}
                     className="min-h-11 rounded-full border border-dash-line px-3 text-xs font-semibold text-dash-ink2 transition-colors hover:bg-dash-bg"

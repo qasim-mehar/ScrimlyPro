@@ -50,6 +50,15 @@ export class GeminiError extends Error {
   }
 }
 
+/**
+ * OCR prompt version, mixed into the result-cache key (lib/ocr/cache.ts).
+ * Bump whenever OCR_PROMPT_TEMPLATE changes so a stale cached read can never
+ * be served under new wording. v2: the expected team count became a hint —
+ * the reader reports exactly what is printed instead of being pressured to
+ * hit the setup number (team-count mismatch campaign).
+ */
+export const OCR_PROMPT_VERSION = 2;
+
 export const OCR_PROMPT_TEMPLATE = `You are parsing PUBG Mobile custom-room match results.
 You will receive several sequential screenshots of ONE end-of-match results screen, captured by scrolling. Consecutive screenshots OVERLAP — the same squad may appear in multiple screenshots.
 
@@ -63,7 +72,7 @@ Rules:
 - Kills = the number beside each name. Unreadable → 0 and confidence "low".
 - Deduplicate squads/players appearing in multiple screenshots.
 - Order squads by placement ascending, 1..N, no gaps, no duplicates.
-- The lobby has {TEAM_COUNT} squads. If you extract fewer, re-scan every screenshot before answering. NEVER invent squads, players, or numbers to reach the expected count.
+- The session was set up expecting {TEAM_COUNT} squads, but that count is only a hint: report exactly what is printed on screen even if you see more or fewer squads than expected. Never drop, merge, or invent squads, players, or numbers to match the expected count.
 - Anything ambiguous → confidence "low".`;
 
 export const RESPONSE_SCHEMA = {

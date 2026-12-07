@@ -42,11 +42,11 @@ Wizard: (a) basics — name, planned matches 1–6, team count 4–25, aesthetic
 - ONE Gemini request with ALL images (cost ≈ $0.004/match).
 - Model: env `GEMINI_MODEL` (default `gemini-3.1-flash-lite`) with 404-fallback chain. 60s timeout. Key only in `/api/ocr` route.
 - Validation before the form ever renders:
-  - V1 squad count == session team_count → else `MISSING_SQUADS` `{extracted,expected}`
-  - V2 placements exactly 1..N, unique, no gaps → `BAD_PLACEMENTS`
-  - V3 squad size 1–4; name 1–30 chars; kills 0–20 → `BAD_KILLS` (failures = V1–V3 only; 16–19 are legit on Rondo — recalls inflate individual totals; 20 still catches digit misreads like 77/99)
+  - V1 squad count vs session team_count → mismatch is a soft warning `TEAM_COUNT_MISMATCH` `{extracted,expected}` (never a failure, never retried — the count is evidence for review, not a target the reader must hit)
+  - V2 placements exactly 1..N (the extracted count), unique, no gaps → `BAD_PLACEMENTS`
+  - V3 squad size 1–4; name 1–30 chars; kills 0–20 → `BAD_KILLS` (failures = V2–V3 only; 16–19 are legit on Rondo — recalls inflate individual totals; 20 still catches digit misreads like 77/99)
   - V4 lobby-wide total kills > 99 → soft warning `LOBBY_KILLS_HIGH{total}` — never a failure, never retried. Rondo recalls (eliminated players return and can die again) legitimately exceed 99 — e.g. a 19-squad Rondo match produced 109 lobby kills — so a human judges (Rondo recalls vs OCR double-count) in the review form.
-- On failure (V1–V3 only): ONE automatic retry appending a corrective note, then a typed error. Warnings never retry: retrying on lobby kills > 99 would pressure the model to fabricate lower numbers when the read is correct. Manual fallback always exists (add rows by hand).
+- On failure (V2–V3 only): ONE automatic retry appending a corrective note, then a typed error. Warnings never retry: retrying on lobby kills > 99 would pressure the model to fabricate lower numbers when the read is correct, and retrying on a count mismatch would pressure it to drop/invent squads to hit the setup number. A count-mismatched but clean read is saved as a draft and diagnosed in review (fix the session's team count, replace the pictures, or fix rows by hand). Manual fallback always exists (add rows by hand).
 - Parsed JSON persisted on the match row (draft); reopening a draft loads it — no second Gemini call.
 - Dev fixture mode (env-gated, off by default) returns sample data for matches 1–3 so the flow is testable without a key.
 
@@ -56,7 +56,7 @@ Wizard: (a) basics — name, planned matches 1–6, team count 4–25, aesthetic
 - Suggestion tiers: strong → preselected; weak → preselected + yellow border; none → empty + red border + row pinned to top.
 - "Accept all suggestions" fills every empty dropdown with its best candidate (still changeable).
 - Yellow highlight on OCR-flagged low-confidence cells.
-- `MISSING_SQUADS` → banner + "add squad row" button.
+- `TEAM_COUNT_MISMATCH` → decision card at the top of review, driven by a pure diagnosis of the read (placement continuity, duplicate players, suggestion matches): more squads than teams offers "fix this session to N" (name the extra teams; grows the session in one transaction, same draft, no re-read), replacing the pictures, or fixing rows by hand; fewer squads keeps the banner + "add squad row" button. Confirm stays gated until the lobby is complete either way.
 - `LOBBY_KILLS_HIGH{total}` → non-blocking warning banner showing the lobby kill total for human review (never blocks confirm, never retries).
 - Confirm disabled until every squad maps to a distinct team.
 - The engine only SUGGESTS; a human confirms every mapping, every match (tags and rosters are hints, not truth — substitutes and tag-less teams are normal).
@@ -102,7 +102,8 @@ Sanity bounds: kills 0–20/player (≥8 flagged "verify" in UI; 16–19 are leg
 |---|---|
 | Same player, different OCR spelling across matches | mild drift (≤2 edits after normalization) auto-merges within-team; heavy drift stays split and the organizer merges it manually in the MVP editor |
 | Substitute / zero roster overlap | weak or no suggestion; manual dropdown; fast |
-| OCR missed squads (screenshot gap) | MISSING_SQUADS banner; manual row add; never dead-end |
+| OCR missed squads (screenshot gap) | TEAM_COUNT_MISMATCH (fewer) → decision card + banner; manual row add or replace pictures; never dead-end |
+| Read has more squads than the session setup | TEAM_COUNT_MISMATCH (more) → clean read saved as draft; decision card offers fix-session-to-N / replace pictures / fix rows by hand; the reader is never pressured to drop squads to hit the setup count |
 | OCR duplicated squad across overlapping screenshots | prompt dedupes; V2 rejects; auto-retry once |
 | Rondo lobby total > 99 (recalls — eliminated players return and die again) | `LOBBY_KILLS_HIGH{total}` warning banner; human confirms; never a failure, never retried |
 | Wrong kill parsed | editable in form before confirm |

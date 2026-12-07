@@ -269,9 +269,11 @@ describe("ingestMatchOcr", () => {
       expect(row?.rawSquadData).toEqual(squads);
     });
 
-    it("fake failing V1 twice → VALIDATION_FAILED with failure attached", async () => {
+    it("fake failing structurally twice → VALIDATION_FAILED with failure attached, no draft", async () => {
       stubRealMode();
-      const invalidText = JSON.stringify(makeValidSquads().slice(0, 15));
+      const invalid = makeValidSquads();
+      invalid[1]!.placement = 1; // duplicate placement — structural, not a count issue
+      const invalidText = JSON.stringify(invalid);
       const callModel = vi.fn(async () => invalidText);
 
       const result = await ingestMatchOcr(
@@ -284,12 +286,39 @@ describe("ingestMatchOcr", () => {
       if (result.ok) return;
       expect(result.error.code).toBe("VALIDATION_FAILED");
       expect(result.error.failure).toEqual({
-        code: "MISSING_SQUADS",
-        extracted: 15,
-        expected: 16,
+        code: "BAD_PLACEMENTS",
+        detail: "duplicate placement 1",
       });
       expect(callModel).toHaveBeenCalledTimes(2);
       expect(await db.select().from(matches)).toHaveLength(0);
+    });
+
+    it("19 clean squads vs a 16-team session → draft persisted with all 19 + TEAM_COUNT_MISMATCH warning, one call", async () => {
+      stubRealMode();
+      const squads: RawSquad[] = Array.from({ length: 19 }, (_, i) =>
+        makeSquad(i + 1, [0]),
+      );
+      const callModel = vi.fn(async () => JSON.stringify(squads));
+
+      const result = await ingestMatchOcr(
+        db,
+        { sessionId: "s1", matchNo: 1, images: IMAGES },
+        { callModel },
+      );
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.squads).toHaveLength(19);
+      expect(result.retried).toBe(false);
+      expect(callModel).toHaveBeenCalledTimes(1);
+      expect(result.warnings).toEqual([
+        { code: "TEAM_COUNT_MISMATCH", extracted: 19, expected: 16 },
+      ]);
+      const row = (
+        await db.select().from(matches).where(eq(matches.id, result.matchId))
+      )[0];
+      expect(row?.status).toBe("draft");
+      expect(row?.rawSquadData).toEqual(squads);
     });
 
     it(">99-kill payload → warnings passthrough, retried false, EXACTLY one call (C2.4b no-retry guard)", async () => {

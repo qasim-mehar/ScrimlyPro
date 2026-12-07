@@ -1,18 +1,26 @@
 import type { RawSquad } from "@/lib/db/schema";
 
 export type ValidationFailure =
-  | { code: "MISSING_SQUADS"; extracted: number; expected: number }
   | { code: "BAD_PLACEMENTS"; detail: string }
   | { code: "BAD_KILLS"; detail: string };
 
-export type ValidationWarning = {
-  code: "LOBBY_KILLS_HIGH";
-  total: number;
-};
+export type ValidationWarning =
+  | {
+      /**
+       * Extracted squad count disagrees with the session's team count.
+       * Evidence to check in review, never a failure: the read is saved as a
+       * draft either way — pressuring the model to hit the setup number on
+       * retry would silently drop or invent squads.
+       */
+      code: "TEAM_COUNT_MISMATCH";
+      extracted: number;
+      expected: number;
+    }
+  | { code: "LOBBY_KILLS_HIGH"; total: number };
 
 export type ValidationResult =
   | { ok: true; squads: RawSquad[]; warnings: ValidationWarning[] }
-  | { ok: false; failure: ValidationFailure }; // failures = V1–V3 only
+  | { ok: false; failure: ValidationFailure }; // failures = V2–V3 only (count is a warning)
 
 const MAX_PLAYERS = 4;
 const MAX_NAME_LENGTH = 30;
@@ -25,25 +33,29 @@ export const LOBBY_KILLS_WARN_THRESHOLD = 99;
 
 /**
  * PRD §F2 V1–V4, checked in order. Pure: failures are returned as values,
- * never thrown. V4 is a soft warning (LOBBY_KILLS_HIGH), never a failure.
+ * never thrown. V1 (squad count vs the session setup) is a soft WARNING
+ * (TEAM_COUNT_MISMATCH), like V4 — never a failure, never retried: a clean
+ * 19-squad read on a 16-team session is evidence for the review screen to
+ * act on, and retrying on count alone pressures the model to drop/invent
+ * squads to hit the setup number. Structural rules V2–V3 still fail.
  */
 export function validateSquads(
   squads: RawSquad[],
   teamCount: number,
 ): ValidationResult {
-  // V1: squad count
-  if (squads.length !== teamCount) {
+  // An empty extraction has no placements to check against 1..N at all —
+  // structural garbage the corrective retry exists for, not a count warning.
+  if (squads.length === 0) {
     return {
       ok: false,
       failure: {
-        code: "MISSING_SQUADS",
-        extracted: squads.length,
-        expected: teamCount,
+        code: "BAD_PLACEMENTS",
+        detail: "no squads extracted",
       },
     };
   }
 
-  // V2: placements exactly 1..N, unique, no gaps
+  // V2: placements exactly 1..N (the EXTRACTED count), unique, no gaps
   const seen = new Set<number>();
   for (const squad of squads) {
     if (seen.has(squad.placement)) {
@@ -114,6 +126,14 @@ export function validateSquads(
     0,
   );
   const warnings: ValidationWarning[] = [];
+  // V1-as-warning: extracted count vs the session setup → warning, never failure
+  if (squads.length !== teamCount) {
+    warnings.push({
+      code: "TEAM_COUNT_MISMATCH",
+      extracted: squads.length,
+      expected: teamCount,
+    });
+  }
   if (totalKills > LOBBY_KILLS_WARN_THRESHOLD) {
     warnings.push({ code: "LOBBY_KILLS_HIGH", total: totalKills });
   }

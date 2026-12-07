@@ -9,6 +9,7 @@ import { matches, sessions } from "@/lib/db/schema";
 import { orgMemberPredicate } from "@/lib/orgs/orgs";
 import { confirmMatch, type ConfirmMatchResult } from "@/lib/matches/confirm";
 import type { SquadRowDraft } from "@/lib/matches/mapping";
+import { addTeamsToSession } from "@/lib/sessions/add-teams";
 
 /**
  * Guarded wrappers (WP6/M2): requireSessionAccess (verified user + org
@@ -132,6 +133,32 @@ export async function startManualEntryAction(
   });
   if (result.ok) revalidatePath(`/sessions/${sessionId}/matches/${matchNo}`);
   return result;
+}
+
+/**
+ * Team-count fix (mismatch campaign): the saved read contains more squads
+ * than the session has teams, so the organizer names the extra teams and
+ * the session grows to fit the evidence — same draft, no re-upload, no
+ * re-read, no quota charge (this action writes no usage row and calls no
+ * model). Guarded exactly like the actions above: requireSessionAccess
+ * (404 for foreign sessions) → withUserDb → the lib transaction, which
+ * re-checks status/count/names/slots before writing anything.
+ */
+export async function fixSessionTeamCountAction(
+  sessionId: string,
+  matchNo: number,
+  names: string[],
+): Promise<ConfirmMatchResult> {
+  const { user } = await requireSessionAccess(sessionId);
+  const result = await withUserDb({ sub: user.id }, async (userDb) =>
+    addTeamsToSession(userDb, { sessionId, matchNo, names, userId: user.id }),
+  );
+  if (!result.ok) {
+    return { ok: false, message: result.message };
+  }
+  revalidatePath(`/sessions/${sessionId}/matches/${matchNo}`);
+  revalidatePath(`/sessions/${sessionId}`);
+  return { ok: true };
 }
 
 /** Discard a bad OCR draft — the page returns to the upload state (R8). */

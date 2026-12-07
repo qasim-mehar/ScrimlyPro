@@ -67,6 +67,18 @@ function makeValidSquads(): RawSquad[] {
   ];
 }
 
+/** N clean squads: placements 1..N, one 0-kill player each. */
+function makeCleanSquads(count: number): RawSquad[] {
+  return Array.from({ length: count }, (_, i) => makeSquad(i + 1, [0]));
+}
+
+/** Structural failure fixture: duplicate placement 1 (no placement 2). */
+function makeDuplicatePlacementSquads(): RawSquad[] {
+  const squads = makeValidSquads();
+  squads[1]!.placement = 1;
+  return squads;
+}
+
 const VALID_TEXT = JSON.stringify(makeValidSquads());
 const IMAGES = [{ mimeType: "image/jpeg" as const, dataBase64: "ZmFrZQ==" }];
 
@@ -77,16 +89,45 @@ describe("validateSquads", () => {
     if (result.ok) expect(result.squads).toHaveLength(16);
   });
 
-  it("V1: 15 squads → MISSING_SQUADS {15, 16}", () => {
-    const result = validateSquads(makeValidSquads().slice(0, 15), 16);
+  it("V1-as-warning: 19 clean squads vs expected 16 → ok + TEAM_COUNT_MISMATCH {19, 16}", () => {
+    const result = validateSquads(makeCleanSquads(19), 16);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.squads).toHaveLength(19);
+      expect(result.warnings).toEqual([
+        { code: "TEAM_COUNT_MISMATCH", extracted: 19, expected: 16 },
+      ]);
+    }
+  });
+
+  it("V1-as-warning: 14 clean squads vs expected 16 → ok + TEAM_COUNT_MISMATCH {14, 16}", () => {
+    const result = validateSquads(makeCleanSquads(14), 16);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.squads).toHaveLength(14);
+      expect(result.warnings).toEqual([
+        { code: "TEAM_COUNT_MISMATCH", extracted: 14, expected: 16 },
+      ]);
+    }
+  });
+
+  it("V1-as-warning: placements are checked against the EXTRACTED count (gap at 19 still fails)", () => {
+    const squads = makeCleanSquads(19);
+    squads[18]!.placement = 20; // 1..18, 20 — missing 19
+    const result = validateSquads(squads, 16);
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.failure).toEqual({
-        code: "MISSING_SQUADS",
-        extracted: 15,
-        expected: 16,
-      });
+      expect(result.failure.code).toBe("BAD_PLACEMENTS");
+      if (result.failure.code === "BAD_PLACEMENTS") {
+        expect(result.failure.detail).toContain("missing placement 19");
+      }
     }
+  });
+
+  it("empty extraction → structural BAD_PLACEMENTS failure (never a count warning)", () => {
+    const result = validateSquads([], 16);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.failure.code).toBe("BAD_PLACEMENTS");
   });
 
   it("V2: duplicate placement → BAD_PLACEMENTS", () => {
@@ -502,12 +543,12 @@ describe("parseMatchSquads", () => {
     expect(result.squads).toEqual(makeValidSquads());
     expect(callModel).toHaveBeenCalledTimes(1);
     const [, parts] = mockCalls(callModel)[0];
-    expect(String(parts[parts.length - 1].text)).toContain("The lobby has 16 squads");
+    expect(String(parts[parts.length - 1].text)).toContain("expecting 16 squads");
   });
 
-  it("invalid (15 squads) then valid → retried true, corrective note on 2nd call", async () => {
+  it("invalid (duplicate placement) then valid → retried true, corrective note on 2nd call", async () => {
     stubModelEnv();
-    const invalidText = JSON.stringify(makeValidSquads().slice(0, 15));
+    const invalidText = JSON.stringify(makeDuplicatePlacementSquads());
     // sequence: 1st call → 15 squads, 2nd call → full valid set
     const callModel = vi.fn(async () => VALID_TEXT);
     callModel.mockImplementationOnce(async () => invalidText);
@@ -520,12 +561,14 @@ describe("parseMatchSquads", () => {
     expect(callModel).toHaveBeenCalledTimes(2);
     const [, parts] = mockCalls(callModel)[1];
     const prompt = String(parts[parts.length - 1].text);
-    expect(prompt).toContain("Previous extraction failed: MISSING_SQUADS: extracted 15, expected 16");
+    expect(prompt).toContain(
+      "Previous extraction failed: BAD_PLACEMENTS: duplicate placement 1",
+    );
   });
 
   it("validation failure → 2nd reading starts on a different model, note intact", async () => {
     stubModelEnv();
-    const invalidText = JSON.stringify(makeValidSquads().slice(0, 15));
+    const invalidText = JSON.stringify(makeDuplicatePlacementSquads());
     const callModel = vi.fn(async (model: string) =>
       model === "model-a" ? invalidText : VALID_TEXT,
     );
@@ -540,14 +583,14 @@ describe("parseMatchSquads", () => {
     expect(mockCalls(callModel)[1][0]).toBe("model-b");
     const [, parts] = mockCalls(callModel)[1];
     expect(String(parts[parts.length - 1].text)).toContain(
-      "Previous extraction failed: MISSING_SQUADS: extracted 15, expected 16",
+      "Previous extraction failed: BAD_PLACEMENTS: duplicate placement 1",
     );
   });
 
   it("single-model config → corrective retry uses model-a again, still succeeds", async () => {
     stubModelEnv();
     vi.stubEnv("GEMINI_MODEL_FALLBACKS", "");
-    const invalidText = JSON.stringify(makeValidSquads().slice(0, 15));
+    const invalidText = JSON.stringify(makeDuplicatePlacementSquads());
     const callModel = vi.fn(async () => VALID_TEXT);
     callModel.mockImplementationOnce(async () => invalidText);
 
@@ -563,9 +606,9 @@ describe("parseMatchSquads", () => {
     ]);
   });
 
-  it("invalid twice → VALIDATION_FAILED carrying the failure, called exactly 2×", async () => {
+  it("invalid twice → VALIDATION_FAILED carrying the structural failure, called exactly 2×", async () => {
     stubModelEnv();
-    const invalidText = JSON.stringify(makeValidSquads().slice(0, 15));
+    const invalidText = JSON.stringify(makeDuplicatePlacementSquads());
     const callModel = vi.fn(async () => invalidText);
 
     const error = await parseMatchSquads(IMAGES, 16, { callModel }).catch(
@@ -575,9 +618,8 @@ describe("parseMatchSquads", () => {
     const geminiError = error as GeminiError;
     expect(geminiError.code).toBe("VALIDATION_FAILED");
     expect(geminiError.failure).toEqual({
-      code: "MISSING_SQUADS",
-      extracted: 15,
-      expected: 16,
+      code: "BAD_PLACEMENTS",
+      detail: "duplicate placement 1",
     });
     expect(callModel).toHaveBeenCalledTimes(2);
   });

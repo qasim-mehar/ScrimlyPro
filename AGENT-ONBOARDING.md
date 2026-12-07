@@ -453,7 +453,7 @@ browser
    (already-chosen teams filtered out); suggestion tiers: strong ≥0.6
    (preselected), weak 0.3–0.6 (preselected + yellow), none (empty + red,
    pinned top); "Accept all suggestions"; low-confidence cell highlights;
-   `MISSING_SQUADS` banner + manual add-row; `LOBBY_KILLS_HIGH` derived
+   TEAM_COUNT_MISMATCH decision card + manual add-row; `LOBBY_KILLS_HIGH` derived
    warning banner (never blocks). Confirm disabled until every squad maps to
    a distinct team.
 6. **Confirm** → `app/sessions/[id]/matches/[matchNo]/actions.ts` →
@@ -527,11 +527,13 @@ contract (§10; Phase D tooling below).
   fails fast instead of retrying. 60s SDK `httpOptions` timeout per call;
   `responseMimeType: application/json` + strict responseSchema. The prompt orders
   character-for-character name copying and never inventing squads.
-- `validateSquads` (`lib/gemini/validate.ts`): V1 squad count == team_count
-  (`MISSING_SQUADS`); V2 placements exactly 1..N unique (`BAD_PLACEMENTS`); V3
+- `validateSquads` (`lib/gemini/validate.ts`): V1 squad count vs team_count is a
+  soft warning `TEAM_COUNT_MISMATCH` (never fails, never retries — the count is
+  a hint the prompt reports around, checked in review by the diagnosis card);
+  V2 placements exactly 1..N (extracted) unique (`BAD_PLACEMENTS`); V3
   squad size 1–4 / name 1–30 chars / kills 0–20 (`BAD_KILLS`); V4 lobby kills >
   99 → soft warning `LOBBY_KILLS_HIGH` (never fails, never retries). Failures
-  V1–V3 trigger exactly ONE corrective retry (appends the failure reason to the
+  V2–V3 trigger exactly ONE corrective retry (appends the failure reason to the
   prompt); PARSE_FAILED and other Gemini errors propagate without burning the
   chain. Every paced attempt (including the retry) gets RPM/odometer/deadline
   checks and an `ocr_call` log line.
@@ -559,7 +561,7 @@ anchor. `lib/ocr/form.ts` sets `MAX_IMAGE_EDGE = 4000` and decodes only the
 PNG/JPEG byte header with zero dependencies: either edge over 4000px is
 rejected before any bytes enter the queue (no huge-image decompression in the
 worker). `lib/ocr/cache.ts` is a 200-entry (`DEFAULT_MAX_ENTRIES = 200`) LRU
-keyed by SHA-256 of the sorted per-image content hashes plus team count;
+keyed by SHA-256 of the sorted per-image content hashes plus the OCR prompt version (never the team count — fixing a setup after a read still hits);
 entries expire at the next Pacific midnight via Phase B's `pacificDayKey`.
 A hit skips the queue and the model call entirely: `/api/ocr` returns **200**
 with `model: "cache"` and **no `usage_events` row** (zero metering). Raw image

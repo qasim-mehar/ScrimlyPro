@@ -65,6 +65,8 @@ vi.mock("@/lib/gemini/client", () => ({
   }),
   GeminiError: class GeminiError extends Error {},
   OCR_PROMPT_TEMPLATE: "",
+  // lib/ocr/cache mixes this into its key; the mock must carry the export.
+  OCR_PROMPT_VERSION: 2,
   RESPONSE_SCHEMA: {},
   // Phase B registers these at route-module load; the fake generateSquads
   // above never calls the transport, but the seams must exist.

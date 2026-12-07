@@ -108,6 +108,29 @@ describe("validateMapping", () => {
     expect(issues[0]?.message).toContain("Placement 1");
   });
 
+  it("fewer rows than teams → MISSING_ROWS still tells the organizer to add the missing squads", () => {
+    const rows = validRows().slice(0, 3); // 3 rows on a 4-team session
+
+    const issues = validateMapping(rows, 4);
+
+    expect(issues.some((i) => i.code === "MISSING_ROWS")).toBe(true);
+    const message = issues.map((i) => i.message).join("\n");
+    expect(message).toContain("3 of 4");
+    expect(message).toContain("add the missing squads");
+  });
+
+  it("more rows than teams → MISSING_ROWS gate holds but the message never says to add missing squads", () => {
+    const rows = [...validRows(), row(5, "t5")]; // 5 rows, 5 distinct teams, 4-team session
+
+    const issues = validateMapping(rows, 4);
+
+    expect(issues.some((i) => i.code === "MISSING_ROWS")).toBe(true);
+    const message = issues.map((i) => i.message).join("\n");
+    expect(message).toContain("5");
+    expect(message).toContain("4");
+    expect(message).not.toContain("add the missing");
+  });
+
   it("0-player squad → BAD_SQUAD_SIZE", () => {
     const rows = validRows();
     rows[0] = row(1, "t1", 0);

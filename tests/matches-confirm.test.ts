@@ -223,6 +223,36 @@ describe("confirmMatch", () => {
     expect(result.ok).toBe(false);
   });
 
+  it("17 rows on a 16-team session → rejected, no write, and the message never says to add missing squads", async () => {
+    const { teamIds } = await seedSixteen(db);
+    const rows = mappedRows(teamIds);
+    rows.push({
+      placement: 17,
+      squadTag: "",
+      teamId: "t17-not-registered",
+      players: [{ name: "Extra", kills: 0 }],
+    });
+
+    const result = await confirmMatch(db, {
+      sessionId: "s1",
+      matchId: "m1",
+      rows,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).not.toContain("add the missing");
+    expect(
+      await db
+        .select()
+        .from(matchResults)
+        .where(eq(matchResults.matchId, "m1")),
+    ).toHaveLength(0);
+    expect(
+      (await db.select().from(matches).where(eq(matches.id, "m1")))[0]?.status,
+    ).toBe("draft");
+  });
+
   it("15-mapped confirm (one team has no row) → rejected, no write (C7.1)", async () => {
     const { teamIds } = await seedSixteen(db);
     // 15 squads, each mapped to a distinct team — still not confirmable.

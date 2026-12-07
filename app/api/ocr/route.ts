@@ -12,7 +12,12 @@ import { getOwnSubscription } from "@/lib/subscriptions/queries";
 import { resolveEntitlement } from "@/lib/subscriptions/entitlement";
 import { QuotaExceededError } from "@/lib/orgs/quotas";
 import { noStore } from "@/lib/http";
-import { CACHE_MODEL, ocrCache, ocrCacheKey } from "@/lib/ocr/cache";
+import {
+  CACHE_MODEL,
+  ocrCache,
+  ocrCacheKey,
+  warningsForTeamCount,
+} from "@/lib/ocr/cache";
 import { parseOcrFormData } from "@/lib/ocr/form";
 import {
   persistDraftMatch,
@@ -359,7 +364,9 @@ export const POST = withTenantRoute(async (request, { user }) => {
     // can never reach the cache, let alone a remembered extraction. A hit
     // returns 200 with the ingest payload directly: no job, no queue wait,
     // no provider call, and NO usage row.
-    const cacheKey = ocrCacheKey(parsed.images, targetOk.session.teamCount);
+    // Keyed on image content + prompt version only — never the session team
+    // count, so fixing a 16→19 setup after a read still hits this cache.
+    const cacheKey = ocrCacheKey(parsed.images);
     const cached = ocrCache.get(cacheKey);
     if (cached) {
       const hit = await withUserDb({ sub: user.id }, async (userDb) => {
@@ -394,7 +401,14 @@ export const POST = withTenantRoute(async (request, { user }) => {
         if (!fresh.ok) return { ok: false as const, error: fresh.error };
         return persistDraftMatch(userDb, fresh, {
           squads: cached.squads,
-          warnings: cached.warnings,
+          // The key excludes team count, so a cached TEAM_COUNT_MISMATCH
+          // names the session it was minted for — restate it against THIS
+          // session's count instead of serving the stale expected value.
+          warnings: warningsForTeamCount(
+            cached.warnings,
+            cached.squads.length,
+            fresh.session.teamCount,
+          ),
           model: CACHE_MODEL,
           retried: false,
         });

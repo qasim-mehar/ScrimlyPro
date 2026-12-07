@@ -6,8 +6,10 @@ import {
   DEFAULT_MAX_ENTRIES,
   imageContentHash,
   ocrCacheKey,
+  warningsForTeamCount,
   type CachedExtraction,
 } from "@/lib/ocr/cache";
+import { OCR_PROMPT_VERSION } from "@/lib/gemini/client";
 import type { ImageInput } from "@/lib/gemini/client";
 
 function image(base64: string): ImageInput {
@@ -48,10 +50,11 @@ describe("createOcrCache — hit / miss / immutability", () => {
 
     const got = cache.get("k")!;
     got.squads[0]!.players[0]!.name = "Caller mutated";
-    got.warnings[0]!.total = 999;
+    const gotWarning = got.warnings[0]!;
+    if (gotWarning.code === "LOBBY_KILLS_HIGH") gotWarning.total = 999;
     const again = cache.get("k")!;
     expect(again.squads[0]!.players[0]!.name).toBe("Original");
-    expect(again.warnings[0]!.total).toBe(101);
+    expect(again.warnings[0]).toEqual({ code: "LOBBY_KILLS_HIGH", total: 101 });
     // Only the extraction payload lives in the cache — never image bytes.
     expect(Object.keys(again).sort()).toEqual(["squads", "warnings"]);
   });
@@ -98,20 +101,64 @@ describe("createOcrCache — LRU", () => {
   });
 });
 
-describe("ocrCacheKey — content hashes, sorted, team-count scoped", () => {
+describe("ocrCacheKey — content hashes + prompt version (team count NOT in the key)", () => {
   it("identical buffers in a different order produce the same key", () => {
     const a = image("YQ==");
     const b = image("Yg==");
-    expect(ocrCacheKey([a, b], 16)).toBe(ocrCacheKey([b, a], 16));
+    expect(ocrCacheKey([a, b])).toBe(ocrCacheKey([b, a]));
+    expect(ocrCacheKey([a, b], OCR_PROMPT_VERSION)).toBe(
+      ocrCacheKey([b, a], OCR_PROMPT_VERSION),
+    );
   });
 
-  it("different teamCount or a different image set produces a different key", () => {
+  it("the key carries no team count: the default key is the current prompt-version key, so fixing the setup after a read still hits", () => {
     const a = image("YQ==");
     const b = image("Yg==");
-    expect(ocrCacheKey([a, b], 16)).not.toBe(ocrCacheKey([a, b], 20));
-    expect(ocrCacheKey([a, b], 16)).not.toBe(ocrCacheKey([a], 16));
+    // There is no team-count parameter any more; a 16-team session and the
+    // same session later fixed to 19 teams derive the identical key here.
+    expect(ocrCacheKey([a, b])).toBe(ocrCacheKey([a, b], OCR_PROMPT_VERSION));
+    expect(OCR_PROMPT_VERSION).toBeGreaterThan(1);
+  });
+
+  it("a different image set produces a different key", () => {
+    const a = image("YQ==");
+    const b = image("Yg==");
+    expect(ocrCacheKey([a, b])).not.toBe(ocrCacheKey([a]));
     expect(imageContentHash(Buffer.from("a"))).not.toBe(
       imageContentHash(Buffer.from("b")),
+    );
+  });
+
+  it("warningsForTeamCount restates a stale mismatch against the served session and keeps lobby warnings", () => {
+    const mintedFor16 = extraction().warnings;
+    expect(
+      warningsForTeamCount(
+        [
+          { code: "TEAM_COUNT_MISMATCH", extracted: 19, expected: 16 },
+          { code: "LOBBY_KILLS_HIGH", total: 101 },
+        ],
+        19,
+        19,
+      ),
+    ).toEqual([{ code: "LOBBY_KILLS_HIGH", total: 101 }]);
+    expect(
+      warningsForTeamCount(mintedFor16, 19, 16),
+    ).toEqual([
+      { code: "TEAM_COUNT_MISMATCH", extracted: 19, expected: 16 },
+      { code: "LOBBY_KILLS_HIGH", total: 101 },
+    ]);
+    expect(warningsForTeamCount([], 14, 16)).toEqual([
+      { code: "TEAM_COUNT_MISMATCH", extracted: 14, expected: 16 },
+    ]);
+  });
+
+  it("a prompt-version bump produces a different key (stale reads never poison the new prompt)", () => {
+    const a = image("YQ==");
+    expect(ocrCacheKey([a], OCR_PROMPT_VERSION)).not.toBe(
+      ocrCacheKey([a], OCR_PROMPT_VERSION + 999),
+    );
+    expect(ocrCacheKey([a], "v-next")).not.toBe(
+      ocrCacheKey([a], "v-later"),
     );
   });
 });

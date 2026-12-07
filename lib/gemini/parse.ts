@@ -13,8 +13,6 @@ import {
 
 function failureReason(failure: ValidationFailure): string {
   switch (failure.code) {
-    case "MISSING_SQUADS":
-      return `${failure.code}: extracted ${failure.extracted}, expected ${failure.expected}`;
     case "BAD_PLACEMENTS":
       return `${failure.code}: ${failure.detail}`;
     case "BAD_KILLS":
@@ -28,9 +26,12 @@ function failureReason(failure: ValidationFailure): string {
  * starts on another model (same model again only if it is the sole option).
  * Still failing → GeminiError("VALIDATION_FAILED") carrying the failure.
  *
- * Retrying on lobby kills > 99 would pressure the model to fabricate lower
- * numbers when the read is correct (Rondo recalls legitimately exceed 99) —
- * warnings go to the human instead.
+ * The retry fires ONLY on structural failures (V2 placements / V3 bounds).
+ * Warnings return immediately with `retried: false` — lobby kills > 99
+ * (Rondo recalls legitimately exceed 99) and, since the team-count
+ * campaign, a TEAM_COUNT_MISMATCH: retrying on either would pressure the
+ * model to fabricate numbers (or drop/invent squads) when the read may be
+ * exactly what the screenshots show. Warnings go to the human instead.
  */
 export async function parseMatchSquads(
   images: ImageInput[],

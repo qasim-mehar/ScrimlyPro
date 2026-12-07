@@ -6,12 +6,17 @@ import clsx from "clsx";
 
 import {
   confirmMatchAction,
+  fixSessionTeamCountAction,
   reparseAction,
 } from "@/app/sessions/[id]/matches/[matchNo]/actions";
 import {
   validateMapping,
   type SquadRowDraft,
 } from "@/lib/matches/mapping";
+import {
+  diagnoseTeamCount,
+  type TeamCountDiagnosis,
+} from "@/lib/matches/team-count-diagnosis";
 import type { SuggestionTier } from "@/lib/matching";
 import { AlertIcon, PlusIcon } from "@/components/dashboard/icons";
 import { CheckIcon, ChevronUpIcon, XIcon } from "@/components/app/icons";
@@ -96,6 +101,33 @@ function buildRows(
     });
 }
 
+/**
+ * Prefill for the fix-session name fields: one per extra squad, taken from
+ * the unknown squads in placement order (squadTag, else its first player),
+ * all editable — the organizer's typed values are what the server stores.
+ */
+function prefillNewTeamNames(
+  diagnosis: TeamCountDiagnosis,
+  squads: ReviewSquad[],
+): string[] {
+  const extras = diagnosis.extracted - diagnosis.expected;
+  if (extras <= 0) return [];
+  const byPlacement = new Map(squads.map((squad) => [squad.placement, squad]));
+  const sources =
+    diagnosis.unknownPlacements.length > 0
+      ? diagnosis.unknownPlacements
+      : squads.map((squad) => squad.placement).sort((a, b) => a - b);
+  const names = sources.slice(0, extras).map((placement) => {
+    const squad = byPlacement.get(placement);
+    if (!squad) return "";
+    const tag = squad.squadTag.trim();
+    if (tag) return tag;
+    return squad.players[0]?.name ?? "";
+  });
+  while (names.length < extras) names.push("");
+  return names;
+}
+
 /** Small inline alert used for row-level validation state. */
 function InlineAlert({
   children,
@@ -148,6 +180,47 @@ export function ReviewForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmingReparse, setConfirmingReparse] = useState(false);
+
+  // Team-count decision card: diagnosed from the CURRENT rows (initial
+  // read evidence, live as the organizer edits placements/players or adds
+  // rows — repairing a duplicated player can unlock fix-session, and
+  // hand-adding the missing rows clears the fewer card). Suggestions stay
+  // aligned by row index, exactly as acceptAll assumes: rows keep creation
+  // order and are never reordered or deleted, so index i is still the
+  // i-th read squad; appended rows have no suggestion. Zero-row manual
+  // drafts (empty initial read) never show it.
+  const diagnosis = useMemo(
+    () =>
+      diagnoseTeamCount({
+        squads: rows.map((row) => ({
+          placement: row.placement,
+          squadTag: row.squadTag,
+          players: row.players,
+        })),
+        teams,
+        suggestions,
+      }),
+    [rows, teams, suggestions],
+  );
+  const [fixNames, setFixNames] = useState<string[]>(() =>
+    prefillNewTeamNames(diagnosis, initialSquads),
+  );
+  // Name fields are sized to the CURRENT extras count (rows can be added
+  // after first render) by derivation, not by syncing state in an effect:
+  // typed names win per index, prefill pads the rest.
+  const fixExtras = diagnosis.extracted - diagnosis.expected;
+  const prefilledFixNames = prefillNewTeamNames(diagnosis, initialSquads);
+  const displayFixNames =
+    fixExtras > 0
+      ? Array.from(
+          { length: fixExtras },
+          (_, i) => fixNames[i] ?? prefilledFixNames[i] ?? "",
+        )
+      : [];
+  const [fixBusy, setFixBusy] = useState(false);
+  const [fixError, setFixError] = useState<string | null>(null);
+  const showDiagnosisCard =
+    initialSquads.length > 0 && diagnosis.recommendation !== "none";
 
   const teamNameById = useMemo(
     () => new Map(teams.map((team) => [team.id, team.name])),
@@ -279,8 +352,277 @@ export function ReviewForm({
     }
   }
 
+  /**
+   * Fix-session: name the extra teams, grow the session, keep this draft.
+   * On refusal the typed names stay in the inputs and the reason shows in
+   * the card — nothing is re-read and no quota is charged either way.
+   */
+  async function handleFixSession(): Promise<void> {
+    if (fixBusy) return;
+    setFixBusy(true);
+    setFixError(null);
+    try {
+      const result = await fixSessionTeamCountAction(
+        sessionId,
+        matchNo,
+        displayFixNames,
+      );
+      if (result.ok) {
+        router.refresh();
+      } else {
+        setFixError(result.message);
+      }
+    } catch {
+      // A thrown action (transport/server hiccup) must never latch the
+      // card busy with typed names stranded — surface it and re-enable.
+      setFixError(
+        "Couldn't reach the server to add those teams. Your typed names are still here — try again.",
+      );
+    } finally {
+      setFixBusy(false);
+    }
+  }
+
+  function scrollToRows(): void {
+    document
+      .getElementById("review-squads")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  const diagnosisTitle =
+    diagnosis.recommendation === "fix-read"
+      ? "This read needs a check before confirming"
+      : diagnosis.direction === "more"
+        ? `This read found ${diagnosis.extracted} squads — the session has ${diagnosis.expected} teams`
+        : `Only ${diagnosis.extracted} of ${diagnosis.expected} squads were read`;
+  const diagnosisPlacementLine = diagnosis.placementsContinuous
+    ? `Placements run cleanly 1..${diagnosis.extracted}.`
+    : `Placements do not run cleanly 1..${diagnosis.extracted} — check for missing or duplicated placements in the rows below.`;
+  const missingTeamNames = diagnosis.missingTeamIds.map(
+    (id) => teamNameById.get(id) ?? id,
+  );
+  const fixNamesIncomplete = displayFixNames.some(
+    (name) => name.trim() === "",
+  );
+  // The fix-session affordance stays available for EVERY structurally
+  // clean more-read — even when the diagnosis primary is replace-pictures
+  // (few suggestion matches can mean tag-less teams/substitutes on match
+  // 1, not wrong pictures). Replacing would otherwise loop forever on
+  // the same screenshots, and 19 rows can never confirm onto 16 teams.
+  const canFixSession =
+    diagnosis.direction === "more" &&
+    diagnosis.placementsContinuous &&
+    diagnosis.duplicatePlayers.length === 0 &&
+    diagnosis.extracted <= 25;
+  // Placement-specific labels are only honest when the unknown squads are
+  // exactly the extras (every registered team matched).
+  const fixLabelsConfident =
+    diagnosis.unknownPlacements.length ===
+    Math.max(0, diagnosis.extracted - diagnosis.expected);
+
   return (
     <div className="flex flex-col gap-4">
+      {showDiagnosisCard ? (
+        <section
+          aria-labelledby="team-count-diagnosis-title"
+          className="rounded-dash border border-dash-amber/40 bg-dash-amber-bg/60 p-4 sm:p-5"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertIcon
+              width="18"
+              height="18"
+              className="mt-0.5 shrink-0 text-dash-amber-ink"
+            />
+            <div className="min-w-0 flex-1">
+              <h2
+                id="team-count-diagnosis-title"
+                className="text-sm font-semibold text-dash-amber-ink"
+              >
+                {diagnosisTitle}
+              </h2>
+              <p className="mt-1 text-[13px] leading-5 text-dash-amber-ink/90">
+                {diagnosisPlacementLine}{" "}
+                {diagnosis.knownMatchCount} of {diagnosis.expected}{" "}
+                registered teams were matched by suggestions.
+                {diagnosis.direction === "more"
+                  ? ` ${diagnosis.unknownPlacements.length} read squad${diagnosis.unknownPlacements.length === 1 ? "" : "s"} did not match a registered team.`
+                  : null}
+                {diagnosis.duplicatePlayers.length > 0
+                  ? ` The same player name appears in more than one squad (${diagnosis.duplicatePlayers.join(", ")}) — this read may have duplicated a squad.`
+                  : null}
+              </p>
+
+              {canFixSession ? (
+                <>
+                  <p className="mt-2 text-[13px] leading-5 text-dash-amber-ink/90">
+                    {diagnosis.recommendation === "fix-session"
+                      ? "These pictures look like this lobby with extra teams."
+                      : "If these pictures ARE this lobby — tag-less teams and substitutes often get no suggestion — name the extra teams instead."}{" "}
+                    Name the {displayFixNames.length} extra team
+                    {displayFixNames.length === 1 ? "" : "s"} and the session grows
+                    to {diagnosis.extracted} teams — this same read is kept,
+                    nothing is re-read.
+                    {!fixLabelsConfident
+                      ? " We couldn't tell exactly which read squads are the new teams, so check the prefilled names against the pictures."
+                      : null}
+                  </p>
+                  <div className="mt-3 flex flex-col gap-2.5">
+                    {displayFixNames.map((name, i) => {
+                      const placement = diagnosis.unknownPlacements[i];
+                      const inputId = `new-team-name-${i}`;
+                      return (
+                        <div key={i} className="min-w-0">
+                          <label
+                            htmlFor={inputId}
+                            className="mb-1 block text-[11px] font-semibold tracking-wide text-dash-amber-ink uppercase"
+                          >
+                            {placement !== undefined && fixLabelsConfident
+                              ? `New team name for placement ${placement} squad`
+                              : `New team name ${i + 1}`}
+                          </label>
+                          <input
+                            id={inputId}
+                            type="text"
+                            value={name}
+                            disabled={fixBusy}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              setFixNames(
+                                displayFixNames.map((shown, j) =>
+                                  j === i ? value : shown,
+                                ),
+                              );
+                            }}
+                            className="min-h-11 w-full rounded-[12px] border border-dash-line bg-dash-surface px-3.5 text-base font-semibold text-dash-ink outline-none focus:border-dash-ink focus:ring-2 focus:ring-dash-lime disabled:opacity-50"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : null}
+
+              {diagnosis.recommendation === "replace-pictures" ? (
+                <p className="mt-2 text-[13px] leading-5 text-dash-amber-ink/90">
+                  Most of this lobby does not match the session&apos;s teams,
+                  so these pictures are probably from a different match.
+                  Replace them with this match&apos;s result screenshots.
+                </p>
+              ) : null}
+
+              {diagnosis.recommendation === "fix-read" ? (
+                <p className="mt-2 text-[13px] leading-5 text-dash-amber-ink/90">
+                  Fix the placements and players in the rows below, or
+                  replace the pictures and read them again.
+                </p>
+              ) : null}
+
+              {diagnosis.recommendation === "add-rows-or-screenshots" ? (
+                <p className="mt-2 text-[13px] leading-5 text-dash-amber-ink/90">
+                  Placements run cleanly to {diagnosis.extracted}, so the
+                  missing squads are likely the tail of the results — a
+                  screenshot may be missing. Replace the pictures if one is,
+                  or add the missing rows by hand.
+                  {missingTeamNames.length > 0
+                    ? ` Still unmatched: ${missingTeamNames.join(", ")}.`
+                    : null}
+                </p>
+              ) : null}
+
+              {fixError ? (
+                <div className="mt-3">
+                  <InlineAlert>{fixError}</InlineAlert>
+                </div>
+              ) : null}
+
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {diagnosis.recommendation === "fix-session" ? (
+                  <button
+                    type="button"
+                    disabled={fixBusy || fixNamesIncomplete}
+                    onClick={() => {
+                      void handleFixSession();
+                    }}
+                    className={compactButtonStyles.primary}
+                  >
+                    {fixBusy
+                      ? "Adding teams…"
+                      : `Fix this session to ${diagnosis.extracted} teams`}
+                  </button>
+                ) : diagnosis.recommendation === "replace-pictures" ? (
+                  <button
+                    type="button"
+                    disabled={busy || fixBusy}
+                    onClick={() => setConfirmingReparse(true)}
+                    className={compactButtonStyles.primary}
+                  >
+                    Replace pictures
+                  </button>
+                ) : diagnosis.recommendation === "fix-read" ? (
+                  <button
+                    type="button"
+                    onClick={scrollToRows}
+                    className={compactButtonStyles.primary}
+                  >
+                    Fix the rows by hand
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy || fixBusy}
+                    onClick={addSquadRow}
+                    className={compactButtonStyles.primary}
+                  >
+                    Add missing squad row
+                  </button>
+                )}
+                {diagnosis.recommendation !== "replace-pictures" ? (
+                  <button
+                    type="button"
+                    disabled={busy || fixBusy}
+                    onClick={() => setConfirmingReparse(true)}
+                    className={compactButtonStyles.secondary}
+                  >
+                    Replace pictures
+                  </button>
+                ) : null}
+                {diagnosis.recommendation === "replace-pictures" &&
+                canFixSession ? (
+                  <button
+                    type="button"
+                    disabled={fixBusy || fixNamesIncomplete}
+                    onClick={() => {
+                      void handleFixSession();
+                    }}
+                    className={compactButtonStyles.secondary}
+                  >
+                    {fixBusy
+                      ? "Adding teams…"
+                      : `Fix this session to ${diagnosis.extracted} teams`}
+                  </button>
+                ) : null}
+                {diagnosis.recommendation === "fix-session" ||
+                diagnosis.recommendation === "replace-pictures" ? (
+                  <button
+                    type="button"
+                    onClick={scrollToRows}
+                    className={compactButtonStyles.quiet}
+                  >
+                    Fix the rows by hand
+                  </button>
+                ) : null}
+              </div>
+              {diagnosis.recommendation === "replace-pictures" ? (
+                <p className="mt-2 text-[12px] leading-5 text-dash-amber-ink/80">
+                  Replacing discards this read (confirm it with “Confirm
+                  re-parse” below) and lets you upload different screenshots.
+                </p>
+              ) : null}
+            </div>
+          </div>
+        </section>
+      ) : null}
+
       {/* Mapping summary + bulk actions */}
       <section className="rounded-dash bg-dash-surface p-4 sm:p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -385,7 +727,7 @@ export function ReviewForm({
         </section>
       ) : null}
 
-      <ul className="flex flex-col gap-3">
+      <ul id="review-squads" className="flex flex-col gap-3">
         {ordered.map((row) => {
           const takenElsewhere = new Set(
             rows

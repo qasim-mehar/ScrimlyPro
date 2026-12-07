@@ -58,8 +58,10 @@ export function sanitizeSquads(squads: RawSquad[]): CleanSquad[] {
  * team name + both placements), placement gaps/duplicates after manual
  * edits, squad >4 or <1 players after manual edits, and a mapping that
  * does not cover the full lobby (C7.1 confirm gating — 15 mapped rows on a
- * 16-team session leaves one team with no result row; the MISSING_SQUADS
- * add-row flow is the way back to a complete lobby).
+ * 16-team session leaves one team with no result row; the add-row flow is
+ * the way back to a complete lobby). More rows than teams is the opposite
+ * shape — the read outran the setup — and the message says so instead of
+ * telling the organizer to add squads that are already there.
  *
  * teamNames is optional (spec signature is rows + teamCount); duplicate
  * messages fall back to the raw teamId when a name is unavailable.
@@ -82,10 +84,17 @@ export function validateMapping(
 
   // Full-lobby gate (C7.1 Pass 3): fewer rows than teams can never confirm —
   // more rows with all-distinct teams is impossible (only teamCount teams).
-  if (rows.length !== teamCount) {
+  // The gate is identical in strength; only the more-rows copy changed (it
+  // previously told organizers to add squads that were already present).
+  if (rows.length < teamCount) {
     issues.push({
       code: "MISSING_ROWS",
       message: `Match covers ${rows.length} of ${teamCount} teams — add the missing squads (add-row) before confirming.`,
+    });
+  } else if (rows.length > teamCount) {
+    issues.push({
+      code: "MISSING_ROWS",
+      message: `Match has ${rows.length} squads for ${teamCount} teams — there are more squads than registered teams. Fix the session team count or remove the extra rows before confirming.`,
     });
   }
 
