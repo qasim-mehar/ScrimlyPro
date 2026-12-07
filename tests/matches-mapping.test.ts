@@ -131,6 +131,75 @@ describe("validateMapping", () => {
     expect(message).not.toContain("add the missing");
   });
 
+  it("same normalized player on two DIFFERENT teams → DUPLICATE_PLAYER (blocking)", () => {
+    const rows = validRows();
+    rows[1]!.players[0] = { name: " p1-0 ", kills: 1 }; // normalizes to rows[0]'s first player
+
+    const issues = validateMapping(rows, 4);
+
+    const dup = issues.filter((i) => i.code === "DUPLICATE_PLAYER");
+    expect(dup).toHaveLength(1);
+    expect(dup[0]?.acknowledged).toBeFalsy();
+    expect(dup[0]?.message).toContain("P1-0");
+    expect(dup[0]?.message).toContain("1");
+    expect(dup[0]?.message).toContain("2");
+  });
+
+  it("drift spellings that normalize identically (ZJ·Ray vs ZJ Ray) still collide", () => {
+    const rows = validRows();
+    rows[0]!.players[0] = { name: "ZJ·Ray", kills: 1 };
+    rows[2]!.players[1] = { name: "zj ray", kills: 1 };
+
+    const issues = validateMapping(rows, 4);
+
+    expect(issues.some((i) => i.code === "DUPLICATE_PLAYER")).toBe(true);
+  });
+
+  it("acknowledged duplicate → reported with acknowledged:true (not blocking)", () => {
+    const rows = validRows();
+    rows[3]!.players[0] = { name: rows[0]!.players[0]!.name, kills: 1 };
+
+    const issues = validateMapping(rows, 4, undefined, {
+      acknowledgeDuplicatePlayers: true,
+    });
+    const dup = issues.filter((i) => i.code === "DUPLICATE_PLAYER");
+
+    expect(dup).toHaveLength(1);
+    expect(dup[0]?.acknowledged).toBe(true);
+    // The only remaining issue is the acknowledged duplicate itself.
+    expect(issues.filter((i) => !i.acknowledged)).toEqual([]);
+  });
+
+  it("same player twice on the SAME team is not a duplicate-player issue (distinct-teams rule)", () => {
+    const rows = validRows();
+    rows[1]!.players[0] = { name: rows[0]!.players[0]!.name, kills: 1 };
+    rows[1]!.teamId = "t1"; // both rows map to t1 — DUPLICATE_TEAM covers it
+
+    const issues = validateMapping(rows, 4);
+
+    expect(issues.some((i) => i.code === "DUPLICATE_PLAYER")).toBe(false);
+    expect(issues.some((i) => i.code === "DUPLICATE_TEAM")).toBe(true);
+  });
+
+  it("duplicate name where one occurrence is unmapped does not count yet", () => {
+    const rows = validRows();
+    rows[1]!.players[0] = { name: rows[0]!.players[0]!.name, kills: 1 };
+    rows[1]!.teamId = null;
+
+    const issues = validateMapping(rows, 4);
+
+    expect(issues.some((i) => i.code === "DUPLICATE_PLAYER")).toBe(false);
+  });
+
+  it("same player twice inside ONE squad is not a cross-team duplicate", () => {
+    const rows = validRows();
+    rows[0]!.players[1] = { name: rows[0]!.players[0]!.name, kills: 1 };
+
+    const issues = validateMapping(rows, 4);
+
+    expect(issues.some((i) => i.code === "DUPLICATE_PLAYER")).toBe(false);
+  });
+
   it("0-player squad → BAD_SQUAD_SIZE", () => {
     const rows = validRows();
     rows[0] = row(1, "t1", 0);

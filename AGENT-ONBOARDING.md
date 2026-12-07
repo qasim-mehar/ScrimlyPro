@@ -453,9 +453,14 @@ browser
    (already-chosen teams filtered out); suggestion tiers: strong ≥0.6
    (preselected), weak 0.3–0.6 (preselected + yellow), none (empty + red,
    pinned top); "Accept all suggestions"; low-confidence cell highlights;
-   TEAM_COUNT_MISMATCH decision card + manual add-row; `LOBBY_KILLS_HIGH` derived
+   TEAM_COUNT_MISMATCH decision card (pure model/reducer in
+   `lib/matches/review-card.ts`; duplicate-squad evidence flags possible
+   re-reads, drift-tolerant) + manual add-row; `LOBBY_KILLS_HIGH` derived
    warning banner (never blocks). Confirm disabled until every squad maps to
-   a distinct team.
+   a distinct team and no normalized player sits on two teams (or the
+   organizer explicitly acknowledges that exact conflict set — re-enforced
+   server-side incl. key scope; acknowledged names are skipped by roster
+   learning at confirm).
 6. **Confirm** → `app/sessions/[id]/matches/[matchNo]/actions.ts` →
    `lib/matches/confirm.ts`: one transaction — replace `match_results`
    idempotently, upsert learned rosters (`learnRosterDelta`), flip to

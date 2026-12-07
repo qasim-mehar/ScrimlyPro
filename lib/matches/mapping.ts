@@ -5,6 +5,7 @@
  */
 
 import type { RawSquad } from "@/lib/db/schema";
+import { normalizeName } from "@/lib/matching/normalize";
 
 export type SquadRowDraft = {
   placement: number;
@@ -18,10 +19,119 @@ export type MappingIssueCode =
   | "UNMAPPED"
   | "MISSING_ROWS"
   | "DUPLICATE_TEAM"
+  | "DUPLICATE_PLAYER"
   | "BAD_PLACEMENTS"
   | "BAD_SQUAD_SIZE";
 
-export type MappingIssue = { code: MappingIssueCode; message: string };
+export type MappingIssue = {
+  code: MappingIssueCode;
+  message: string;
+  /**
+   * Only ever true for DUPLICATE_PLAYER when the caller acknowledged the
+   * duplicate. Acknowledged issues are still reported (copy can say so)
+   * but are NOT blocking: the form and confirmMatch gate on
+   * `!issue.acknowledged`. Every other issue is always blocking.
+   */
+  acknowledged?: boolean;
+};
+
+export type ValidateMappingOptions = {
+  /**
+   * The organizer explicitly acknowledged that the same player appears on
+   * more than one team (checkbox in the review form; re-derived and
+   * re-enforced server-side in confirmMatch — never trusted blindly).
+   */
+  acknowledgeDuplicatePlayers?: boolean;
+};
+
+export type DuplicatePlayerConflict = {
+  /** Normalized name (lib/matching/normalizeName). */
+  playerNorm: string;
+  /** First-seen raw spelling, for display. */
+  displayName: string;
+  placements: number[];
+  teamIds: string[];
+};
+
+/**
+ * The same normalized player mapped to two DIFFERENT teams. Same-team
+ * repeats and unmapped occurrences don't count (the player may still map
+ * to one of those teams). Deterministic: conflicts sorted by playerNorm,
+ * placements ascending.
+ */
+export function findDuplicatePlayerConflicts(
+  rows: ReadonlyArray<SquadRowDraft>,
+): DuplicatePlayerConflict[] {
+  const byNorm = new Map<
+    string,
+    { displayName: string; placements: Set<number>; teamIds: Set<string> }
+  >();
+  for (const row of rows) {
+    if (row.teamId === null) continue;
+    for (const player of row.players) {
+      const norm = normalizeName(player.name);
+      if (norm === "") continue;
+      let entry = byNorm.get(norm);
+      if (!entry) {
+        entry = {
+          displayName: player.name.trim(),
+          placements: new Set<number>(),
+          teamIds: new Set<string>(),
+        };
+        byNorm.set(norm, entry);
+      }
+      entry.placements.add(row.placement);
+      entry.teamIds.add(row.teamId);
+    }
+  }
+  return [...byNorm.entries()]
+    .filter(([, entry]) => entry.teamIds.size > 1)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([playerNorm, entry]) => ({
+      playerNorm,
+      displayName: entry.displayName,
+      placements: [...entry.placements].sort((x, y) => x - y),
+      teamIds: [...entry.teamIds].sort(),
+    }));
+}
+
+/** Normalized duplicate-player names: the roster-learning skip set for confirmMatch. */
+export function duplicatePlayerNorms(
+  rows: ReadonlyArray<SquadRowDraft>,
+): Set<string> {
+  return new Set(findDuplicatePlayerConflicts(rows).map((c) => c.playerNorm));
+}
+
+/**
+ * Stable key binding an acknowledgement to the EXACT conflict set shown:
+ * one `norm@placement=teamId` entry per occurrence, sorted. Swapping which
+ * team sits at which placement changes the key (the pairing is part of
+ * what was acknowledged); deriving it from the rows on both sides (form
+ * and server) means a stale/tampered acknowledgement cannot validate a
+ * different conflict set than the one re-derived server-side.
+ */
+export function duplicatePlayerConflictsKey(
+  rows: ReadonlyArray<SquadRowDraft>,
+): string {
+  const conflicts = findDuplicatePlayerConflicts(rows);
+  const entries: string[] = [];
+  for (const conflict of conflicts) {
+    for (const row of rows) {
+      if (row.teamId === null) continue;
+      if (!conflict.teamIds.includes(row.teamId)) continue;
+      if (!conflict.placements.includes(row.placement)) continue;
+      if (
+        !row.players.some(
+          (player) => normalizeName(player.name) === conflict.playerNorm,
+        )
+      ) {
+        continue;
+      }
+      entries.push(`${conflict.playerNorm}@${row.placement}=${row.teamId}`);
+    }
+  }
+  return [...new Set(entries)].sort().join(";");
+}
 
 /** Sanitized squad: the exact shape the review form + suggestMappings take. */
 export type CleanSquad = {
@@ -65,11 +175,19 @@ export function sanitizeSquads(squads: RawSquad[]): CleanSquad[] {
  *
  * teamNames is optional (spec signature is rows + teamCount); duplicate
  * messages fall back to the raw teamId when a name is unavailable.
+ *
+ * Duplicate-player rule: the same normalized player on two different teams
+ * is a DUPLICATE_PLAYER issue — blocking unless the caller passes
+ * `acknowledgeDuplicatePlayers` (then the issue is still reported, marked
+ * acknowledged, and callers must not block on it). The flag is an explicit
+ * organizer decision, re-derived from the rows on every call: renaming,
+ * remapping, or adding a row re-runs this check against the new shape.
  */
 export function validateMapping(
   rows: SquadRowDraft[],
   teamCount: number,
   teamNames?: ReadonlyMap<string, string>,
+  options?: ValidateMappingOptions,
 ): MappingIssue[] {
   const issues: MappingIssue[] = [];
 
@@ -136,6 +254,34 @@ export function validateMapping(
         break;
       }
     }
+  }
+
+  const acknowledged = options?.acknowledgeDuplicatePlayers === true;
+  for (const conflict of findDuplicatePlayerConflicts(rows)) {
+    const teamsList = conflict.teamIds
+      .map((teamId) => {
+        const name = teamNames?.get(teamId) ?? teamId;
+        const placements = conflict.placements
+          .filter((placement) =>
+            rows.some(
+              (row) => row.placement === placement && row.teamId === teamId,
+            ),
+          )
+          .join(" and ");
+        return placements
+          ? `${name} (placement ${placements})`
+          : name;
+      })
+      .join(" and ");
+    issues.push({
+      code: "DUPLICATE_PLAYER",
+      acknowledged,
+      message:
+        `Player "${conflict.displayName}" appears on more than one team — ${teamsList}.` +
+        (acknowledged
+          ? " (acknowledged)"
+          : " Acknowledge this if it is correct before confirming."),
+    });
   }
 
   for (const row of rows) {

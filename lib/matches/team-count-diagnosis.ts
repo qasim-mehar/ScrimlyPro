@@ -23,10 +23,12 @@
  * still confirms every squad, PRD R2); it only ranks the next action.
  *
  * Recommendation rules, in priority order:
- *   1. Structural damage (placements not exactly 1..extracted, or a
- *      normalized player duplicated across squads) → `fix-read`, whatever
- *      the counts. A duplicated/gapped read must be repaired or re-read,
- *      never used to grow the session.
+ *   1. Structural damage (placements not exactly 1..extracted, a
+ *      normalized player duplicated across squads, or a probable
+ *      duplicate-squad pair — including all-players-drift evidence, see
+ *      lib/matches/duplicate-squads) → `fix-read`, whatever the counts.
+ *      A duplicated/gapped read must be repaired or re-read, never used
+ *      to grow the session.
  *   2. Counts equal → `none`.
  *   3. Fewer extracted than expected: most read squads matching known
  *      teams (`knownMatchCount * 2 ≥ extracted`, an empty read included)
@@ -55,6 +57,11 @@
 import { normalizeName } from "@/lib/matching/normalize";
 import type { SuggestionTier } from "@/lib/matching/suggest";
 
+import {
+  findDuplicateSquads,
+  type DuplicateSquadPair,
+} from "./duplicate-squads";
+
 /** Minimal suggestion shape — the review form carries only teamId + tier. */
 export type DiagnosisSuggestion = { teamId: string | null; tier: SuggestionTier };
 
@@ -74,6 +81,12 @@ export type TeamCountDiagnosis = {
   placementsContinuous: boolean;
   /** Normalized player names appearing in more than one squad, ascending. */
   duplicatePlayers: string[];
+  /**
+   * Probable duplicate-squad pairs (lib/matches/duplicate-squads) — exact
+   * shared players AND all-players-drift pairs, with evidence. Any pair
+   * here keeps the recommendation at fix-read.
+   */
+  duplicateSquads: DuplicateSquadPair[];
   /** Placements (ascending) of squads with no known-team suggestion. */
   unknownPlacements: number[];
   /** Registered team ids no squad suggested to, in input order. */
@@ -92,7 +105,8 @@ export type DiagnoseTeamCountInput = {
   squads: ReadonlyArray<{
     placement: number;
     squadTag?: string;
-    players: ReadonlyArray<{ name: string }>;
+    /** Kills feed duplicate-squad evidence — part of the declared contract. */
+    players: ReadonlyArray<{ name: string; kills?: number }>;
   }>;
   teams: ReadonlyArray<{ id: string }>;
   /** Aligned with `squads` by index (suggestMappings output). */
@@ -180,8 +194,14 @@ export function diagnoseTeamCount(
     .filter((team) => !matchedTeamIds.has(team.id))
     .map((team) => team.id);
 
+  const duplicateSquads = findDuplicateSquads(squads, suggestions);
+
   let recommendation: TeamCountRecommendation;
-  if (!placementsContinuous || duplicatePlayers.length > 0) {
+  if (
+    !placementsContinuous ||
+    duplicatePlayers.length > 0 ||
+    duplicateSquads.length > 0
+  ) {
     recommendation = "fix-read";
   } else if (direction === "equal") {
     recommendation = "none";
@@ -204,6 +224,7 @@ export function diagnoseTeamCount(
     direction,
     placementsContinuous,
     duplicatePlayers,
+    duplicateSquads,
     unknownPlacements,
     missingTeamIds,
     knownMatchCount,

@@ -21,6 +21,14 @@ export async function confirmMatchAction(
   sessionId: string,
   matchNo: number,
   rows: SquadRowDraft[],
+  // Organizer acknowledgement for duplicate players across teams. This is
+  // the ONLY new trust boundary and it is validated, never trusted: the
+  // lib re-derives the conflicts from the submitted rows and enforces
+  // them server-side before any write (see lib/matches/confirm.ts).
+  acknowledgeDuplicatePlayers?: boolean,
+  // Exact conflict-set key the organizer acknowledged; confirmMatch
+  // re-derives it from the submitted rows and refuses on any mismatch.
+  duplicatePlayerKey?: string,
 ): Promise<ConfirmMatchResult> {
   const { user } = await requireSessionAccess(sessionId);
   const result = await withUserDb({ sub: user.id }, async (userDb) => {
@@ -42,7 +50,14 @@ export async function confirmMatchAction(
     if (!matchRow) {
       return { ok: false, message: "Match not found in this session." } as const;
     }
-    return confirmMatch(userDb, { sessionId, matchId: matchRow.id, rows });
+    return confirmMatch(userDb, {
+      sessionId,
+      matchId: matchRow.id,
+      rows,
+      acknowledgeDuplicatePlayers: acknowledgeDuplicatePlayers === true,
+      duplicatePlayerKey:
+        typeof duplicatePlayerKey === "string" ? duplicatePlayerKey : undefined,
+    });
   });
   if (result.ok) revalidatePath(`/sessions/${sessionId}`);
   return result;

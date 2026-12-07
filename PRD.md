@@ -58,7 +58,8 @@ Wizard: (a) basics — name, planned matches 1–6, team count 4–25, aesthetic
 - Yellow highlight on OCR-flagged low-confidence cells.
 - `TEAM_COUNT_MISMATCH` → decision card at the top of review, driven by a pure diagnosis of the read (placement continuity, duplicate players, suggestion matches): more squads than teams offers "fix this session to N" (name the extra teams; grows the session in one transaction, same draft, no re-read), replacing the pictures, or fixing rows by hand; fewer squads keeps the banner + "add squad row" button. Confirm stays gated until the lobby is complete either way.
 - `LOBBY_KILLS_HIGH{total}` → non-blocking warning banner showing the lobby kill total for human review (never blocks confirm, never retries).
-- Confirm disabled until every squad maps to a distinct team.
+- Probable duplicate squads (same squad read twice across overlapping screenshots — shared players, or drift-tolerant evidence: same tag + player count + kills multiset) are flagged with evidence in the decision card; detection never merges/deletes automatically, and two different teams merely sharing a tag are never flagged on the tag alone.
+- Confirm disabled until every squad maps to a distinct team. The same normalized player mapped to two different teams additionally blocks confirm (`DUPLICATE_PLAYER`) unless the organizer explicitly acknowledges it via the checkbox listing the conflicts — enforced again server-side in confirm (scoped to the exact conflicts shown); acknowledged duplicate names are skipped by roster learning at confirm time.
 - The engine only SUGGESTS; a human confirms every mapping, every match (tags and rosters are hints, not truth — substitutes and tag-less teams are normal).
 
 ### F4 — Cumulative standings
