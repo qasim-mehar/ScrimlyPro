@@ -149,6 +149,44 @@ describe("describeOcrFailure — plain language for every code", () => {
       "MODEL_FAILED: all models unavailable [gemini-3.1-flash-lite: 429 quota exceeded",
     );
     expect(unterminated.detail).toBe("all models unavailable");
+
+    // Unspaced + unterminated, bracket-at-start, and EOL-after-token slices cut too.
+    expect(
+      describeOcrFailure(
+        "MODEL_FAILED",
+        "MODEL_FAILED: all models unavailable[gemini-3.1-flash-lite: 429 quota exceeded",
+      ).detail,
+    ).toBe("all models unavailable");
+    expect(
+      describeOcrFailure(
+        "MODEL_FAILED",
+        "MODEL_FAILED: [gemini-3.1-flash-lite: 429 quota",
+      ).detail,
+    ).toBe("The reader failed before it could finish this match.");
+    expect(
+      describeOcrFailure(
+        "MODEL_FAILED",
+        "MODEL_FAILED: all models unavailable [gemini-3.1-flash-lite",
+      ).detail,
+    ).toBe("all models unavailable");
+  });
+
+  it("preserves benign CLOSED brackets containing spaces (unterminated branch requires no closing bracket)", () => {
+    const fileDetail = describeOcrFailure(
+      "BAD_REQUEST",
+      'BAD_REQUEST: image 1 ("Screenshot [final version].png"): file is empty.',
+    );
+    expect(fileDetail.detail).toBe(
+      'image 1 ("Screenshot [final version].png"): file is empty.',
+    );
+
+    const playerDetail = describeOcrFailure(
+      "VALIDATION_FAILED",
+      'VALIDATION_FAILED: squad placement 1, player "Team [Foo Bar]": kills 99 (expected 0–20)',
+    );
+    expect(playerDetail.detail).toBe(
+      'squad placement 1, player "Team [Foo Bar]": kills 99 (expected 0–20)',
+    );
   });
 
   it("falls back to the default detail when the message is blank", () => {

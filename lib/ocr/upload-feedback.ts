@@ -171,12 +171,21 @@ function sanitizeServerDetail(message: string): string {
     const bracketOpen = detail.indexOf("[");
     if (bracketOpen !== -1) detail = detail.slice(0, bracketOpen).trim();
   } else {
-    const bracketOpen = detail.lastIndexOf(" [");
-    if (
-      bracketOpen !== -1 &&
-      /^\[[\w.-]+\s*[:\s]/.test(detail.slice(bracketOpen + 1))
+    // Unterminated trailing slice: a `[` with NO `]` anywhere after it,
+    // whose content opens with a model token (`[` + token + `:`/space/EOL).
+    // A CLOSED bracket anywhere after the `[` means human copy (file name,
+    // quoted player name) — leave the detail intact.
+    for (
+      let open = detail.indexOf("[");
+      open !== -1;
+      open = detail.indexOf("[", open + 1)
     ) {
-      detail = detail.slice(0, bracketOpen).trim();
+      const rest = detail.slice(open);
+      if (rest.includes("]")) continue;
+      if (/^\[[\w./-]+\s*(?::|\s|$)/.test(rest)) {
+        detail = detail.slice(0, open).trim();
+        break;
+      }
     }
   }
   // `model <name>: response was not valid JSON (…)` (PARSE_FAILED) names the
