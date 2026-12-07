@@ -148,16 +148,34 @@ const FAILURE_COPY: Record<
  */
 function sanitizeServerDetail(message: string): string {
   let detail = message.trim();
-  for (const known of Object.keys(FAILURE_COPY)) {
-    if (detail.startsWith(`${known}:`)) {
-      detail = detail.slice(known.length + 1).trim();
-      break;
+  // Strip EVERY leading raw-code prefix: GeminiError messages are
+  // `${code}: ${detail}`, and VALIDATION_FAILED nests a second code
+  // (`VALIDATION_FAILED: BAD_PLACEMENTS: duplicate placement 3`).
+  const codePrefixes = [
+    ...Object.keys(FAILURE_COPY),
+    "BAD_PLACEMENTS",
+    "BAD_KILLS",
+  ];
+  let stripped = true;
+  while (stripped) {
+    stripped = false;
+    for (const known of codePrefixes) {
+      if (detail.startsWith(`${known}:`)) {
+        detail = detail.slice(known.length + 1).trim();
+        stripped = true;
+        break;
+      }
     }
   }
   // Producer details end in a bracketed provider segment in several shapes
-  // (`[model status 429]`, `[model: 429 RESOURCE_EXHAUSTED …]`) — a trailing
-  // bracketed annotation is never user copy, whatever it contains.
-  detail = detail.replace(/\s*\[[^\]]*\]\s*$/, "").trim();
+  // (`[model status 429]`, `[model: 429 RESOURCE_EXHAUSTED …]`), and the
+  // 120-char provider slice may itself contain brackets — so when the
+  // message ends with `]`, cut from the first ` [` segment opener to the
+  // end rather than trying to match one bracket pair.
+  if (detail.endsWith("]")) {
+    const open = detail.indexOf(" [");
+    if (open !== -1) detail = detail.slice(0, open).trim();
+  }
   // `model <name>: response was not valid JSON (…)` (PARSE_FAILED) names the
   // internal model mid-sentence — drop that segment, keep the human reason.
   detail = detail.replace(/^model\s+\S+:\s*/i, "");
@@ -233,19 +251,21 @@ function isWellFormedJobId(value: unknown): value is string {
 export type PanelRetryMode = "resume" | "retry-files";
 
 /**
- * What the failure panel's Retry button should do. After STATUS_FAILED /
- * NETWORK a stored 202 ticket means the scan may still be running: resume
- * polling THAT job (no second upload, no second charge). Every other failure
- * re-runs the normal retry-with-same-files path.
+ * What the failure panel's Retry button should do. A valid stored 202
+ * ticket means a scan was accepted and may still be running server-side —
+ * whatever error is currently on screen (STATUS_FAILED / NETWORK from the
+ * poller, or PREP_FAILED from adding a file while the scan runs) — so
+ * Retry resumes polling THAT job (no second upload, no second charge).
+ * With no valid ticket there is nothing to resume: Retry re-runs the
+ * normal retry-with-same-files path. (Ticket cleared on settle is what
+ * makes the retry-files path reachable after a finished scan.)
  */
 export function panelRetryMode(
   errorCode: string | null | undefined,
   hasStoredJob: boolean,
 ): PanelRetryMode {
-  return hasStoredJob &&
-    (errorCode === "STATUS_FAILED" || errorCode === "NETWORK")
-    ? "resume"
-    : "retry-files";
+  void errorCode;
+  return hasStoredJob ? "resume" : "retry-files";
 }
 
 

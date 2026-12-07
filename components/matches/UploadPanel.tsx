@@ -716,9 +716,12 @@ export function UploadPanel({
     // The normal button relies on committed state; a PREP_FAILED retry passes
     // the freshly-prepared snapshot so it does not hit a stale `allPrepared`.
     if (frames === undefined && (preparing || !allPrepared)) return;
-    // A resumable 202 ticket owns this screenshot set: never POST a second
-    // job over it (the panel's Retry resumes polling instead).
-    if (frames === undefined && hasLiveTicket) return;
+    // A live 202 ticket owns this screenshot set: NEVER POST a second job
+    // over it — on ANY path, including retryWithSameFiles' snapshot call
+    // (a PREP_FAILED panel Retry over a live ticket must resume polling,
+    // not re-upload). Legit retry-files paths have no live ticket: it is
+    // cleared on settle and never existed before the first POST.
+    if (hasLiveTicket) return;
     const source = frames ?? queue;
     if (source.length === 0 || source.some((q) => q.prepared === null)) return;
     const plan = selectFrames(

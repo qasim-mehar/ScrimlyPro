@@ -85,6 +85,23 @@ describe("describeOcrFailure — plain language for every code", () => {
     expect(parse.detail).not.toContain("gemini-");
   });
 
+  it("strips nested validation codes and bracketed segments containing inner brackets", () => {
+    const validation = describeOcrFailure(
+      "VALIDATION_FAILED",
+      "VALIDATION_FAILED: BAD_PLACEMENTS: duplicate placement 3",
+    );
+    expect(validation.detail).toBe("duplicate placement 3");
+    expect(validation.detail).not.toContain("BAD_PLACEMENTS");
+
+    const inner = describeOcrFailure(
+      "MODEL_FAILED",
+      "MODEL_FAILED: all models unavailable [my-custom-model: 429 quota [x] exceeded]",
+    );
+    expect(inner.detail).toBe("all models unavailable");
+    expect(inner.detail).not.toContain("429");
+    expect(inner.detail).not.toContain("my-custom-model");
+  });
+
   it("falls back to the default detail when the message is blank", () => {
     expect(describeOcrFailure("NETWORK", "  ").detail).toContain("lost contact");
   });
@@ -194,14 +211,17 @@ describe("OCR job storage helpers — scoped resume", () => {
 });
 
 describe("failure-panel decisions (pure)", () => {
-  it("resumes a stored ticket only for STATUS_FAILED / NETWORK", () => {
-    expect(panelRetryMode("STATUS_FAILED", true)).toBe("resume");
-    expect(panelRetryMode("NETWORK", true)).toBe("resume");
-    for (const code of ["PREP_FAILED", "JOB_LOST", "MODEL_FAILED", null, undefined]) {
-      expect(panelRetryMode(code, true)).toBe("retry-files");
+  it("resumes whenever a valid ticket is stored, whatever error is on screen", () => {
+    // A live ticket means an accepted scan may still be running — including
+    // when a PREP_FAILED (add-files) error replaced the poll error on
+    // screen. Resuming is always safe; re-uploading can double-charge.
+    for (const code of ["STATUS_FAILED", "NETWORK", "PREP_FAILED", "JOB_LOST", "MODEL_FAILED", null, undefined]) {
+      expect(panelRetryMode(code, true)).toBe("resume");
     }
     // No ticket → always the normal retry path.
-    expect(panelRetryMode("STATUS_FAILED", false)).toBe("retry-files");
+    for (const code of ["STATUS_FAILED", "NETWORK", "PREP_FAILED", null]) {
+      expect(panelRetryMode(code, false)).toBe("retry-files");
+    }
   });
 
 
