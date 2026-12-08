@@ -1,83 +1,67 @@
-"use client";
-
-import { useEffect, useRef, useState } from "react";
-import Image from "next/image";
-import { Great_Vibes, Source_Serif_4 } from "next/font/google";
+import { sourceSerif4 } from "@/components/fonts";
+import CtaReveal from "./CtaReveal";
+import CtaSticker from "./CtaSticker";
 import styles from "./CtaSection.module.css";
-import { useReducedMotion } from "./useReducedMotion";
 
-const serif = Source_Serif_4({
-  subsets: ["latin"],
-  variable: "--font-serif",
-  display: "swap",
-});
-
-const script = Great_Vibes({
-  subsets: ["latin"],
-  weight: "400",
-  variable: "--font-script",
-  display: "swap",
-});
-
+/**
+ * LP-4 — the final landing CTA (SERVER component; CtaReveal is the only
+ * client island). Replaces the old ReserveSection "Join the Pilot" block in
+ * the same slot at the end of app/page.tsx, keeping id="pilot" because the
+ * Hero nav and Benefits button link to #pilot. Headline face is Source
+ * Serif 4 via components/fonts (the repo's shipped serif, already used at
+ * weight 560 by Reserve/Benefits) — no new font. Button target /signup is
+ * the Hero-pinned CTA target; label matches HowItWorks' "Get started".
+ */
 export default function CtaSection() {
-  const rootRef = useRef<HTMLElement | null>(null);
-  const [intersected, setIntersected] = useState(false);
-  const reducedMotion = useReducedMotion();
-  // Reduced motion reveals immediately (derived, not set from an effect).
-  const inView = intersected || reducedMotion;
-
-  // Reveal once at 0.25 visibility; skipped entirely when the user prefers
-  // reduced motion (content shows immediately).
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root || reducedMotion) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        observer.disconnect();
-        setIntersected(true);
-      },
-      { threshold: 0.25 }
-    );
-    observer.observe(root);
-    return () => observer.disconnect();
-  }, [reducedMotion]);
-
   return (
-    <section
-      ref={rootRef}
-      className={`${styles.root} ${serif.variable} ${script.variable}`}
-      aria-labelledby="cta-heading"
-      data-inview={inView ? "true" : "false"}
-    >
-      <Image
-        className={styles.bg}
-        src="/cta.jpeg"
-        alt=""
-        fill
-        sizes="100vw"
-        quality={90}
-        aria-hidden="true"
-        draggable={false}
-      />
-      <div className={styles.inner}>
-        <h2 className={styles.headline} id="cta-heading" data-reveal="0">
-          Built for teams
-          <br />
-          that <em className={styles.script}>grind</em>
-        </h2>
+    <CtaReveal>
+      <section
+        id="pilot"
+        className={`${styles.root} ${sourceSerif4.variable}`}
+        aria-labelledby="cta-heading"
+      >
+        <div className={styles.inner}>
+          <h2 className={styles.headline} id="cta-heading">
+            <span className={styles.headlineLine}>
+              Ready to post
+              <span className={styles.stickerGap}>
+                {/* the space keeps the accessible text "post your" while the
+                    gap's fixed width keeps the layout unchanged */}
+                {" "}
+                <CtaSticker />
+              </span>
+              your
+            </span>{" "}
+            <span className={styles.headlineLine}>next scrim results?</span>
+          </h2>
 
-        <p className={styles.sub} data-reveal="1">
-          We&rsquo;re onboarding the first 5&ndash;15 organizer teams now.
-          Pilot feedback directly shapes the first public release.
-        </p>
+          <p className={styles.sub}>
+            Upload your match screenshots and get standings, MVP and
+            announcement graphics ready to share.
+          </p>
 
-        <div className={styles.ctaRow} data-reveal="2">
-          <a className={styles.btn} href="#pilot">
-            Join the Pilot
-          </a>
+          <p className={styles.ctaRow}>
+            <a className={styles.btn} href="/signup">
+              Get started
+              <svg
+                className={styles.btnArrow}
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path d="M4 12h15M14 6l6 6-6 6" />
+              </svg>
+            </a>
+          </p>
         </div>
-      </div>
-    </section>
+      </section>
+    </CtaReveal>
   );
 }

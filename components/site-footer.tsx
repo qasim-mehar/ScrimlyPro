@@ -1,142 +1,99 @@
-"use client";
-
-import { useEffect, useRef, useState } from "react";
-import { inter, sourceSerif4, yellowtail } from "./fonts";
+import { LogoMark } from "@/components/dashboard/icons";
+import {
+  FOOTER_CURRENT_YEAR,
+  FOOTER_GROUPS,
+  FOOTER_LEGAL_LINKS,
+  FOOTER_SOCIALS,
+} from "@/lib/landing/footer";
 import styles from "./site-footer.module.css";
 
-const FOOTER_LINKS = [
-  { label: "Features", href: "#features" },
-  { label: "Who it's for", href: "#who" },
-  { label: "The Pilot", href: "#pilot" },
-  { label: "Log in", href: "/login" },
-  { label: "Create account", href: "/signup" },
-] as const;
-
-type SpinDirection = "ccw" | "cw" | null;
-
+/**
+ * LP-4 — site footer (SERVER component; the old client spin-pill toy and
+ * its IntersectionObserver are gone). Same default export and zero-prop
+ * signature as before, so existing importers keep working. Layout: a
+ * yellow brand panel (the real LogoMark, rendered large, over a
+ * wide-letter-spaced wordmark, with the repo's only social — WhatsApp —
+ * at the bottom) beside a near-black panel with a 2x2 grid of link
+ * columns, then a thin copyright/legal strip. All links come from
+ * lib/landing/footer (real routes/anchors only; Privacy is omitted —
+ * no /privacy page exists).
+ */
 export default function SiteFooter() {
-  const rootRef = useRef<HTMLElement | null>(null);
-  const [revealed, setRevealed] = useState(false);
-  const [spin, setSpin] = useState<SpinDirection>(null);
-  const [logoSpinning, setLogoSpinning] = useState(false);
-
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setRevealed(true);
-          observer.disconnect();
-        }
-      },
-      { threshold: 0.2 },
-    );
-    observer.observe(root);
-    return () => observer.disconnect();
-  }, []);
-
-  const handleSpin = (direction: Exclude<SpinDirection, null>) => {
-    if (spin) return;
-    setSpin(direction);
-    setLogoSpinning(true);
-  };
-
-  const rootClass = [
-    styles.root,
-    inter.variable,
-    sourceSerif4.variable,
-    yellowtail.variable,
-    revealed ? styles.revealed : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-
   return (
-    <footer ref={rootRef} className={rootClass}>
+    <footer className={styles.root}>
       <div className={styles.container}>
-        <div className={`${styles.row} ${styles.row1}`}>
-          <div className={styles.identity}>
-            <span
-              className={`${styles.wordmark} ${logoSpinning ? styles.logoSpin : ""}`}
-              onAnimationEnd={() => setLogoSpinning(false)}
-            >
-              ScrimlyPro
-            </span>
-            <p className={styles.copyright}>
-              &copy; 2026 ScrimlyPro. Built for teams that grind.
-            </p>
+        <div className={styles.panels}>
+          <div className={styles.brandPanel}>
+            <LogoMark className={styles.logoMark} width="118" height="118" />
+            <p className={styles.wordmark}>SCRIMLYPRO</p>
+            <div className={styles.follow}>
+              <span className={styles.followLabel}>Follow us</span>
+              {FOOTER_SOCIALS.map((social) => (
+                <a
+                  key={social.label}
+                  className={styles.followLink}
+                  href={social.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={social.ariaLabel}
+                >
+                  {social.label}
+                </a>
+              ))}
+            </div>
           </div>
-          <nav className={styles.links} aria-label="Footer">
-            {FOOTER_LINKS.map((link) => (
-              <a key={link.label} className={styles.link} href={link.href}>
-                {link.label}
-              </a>
+
+          <nav className={styles.linkPanel} aria-label="Footer">
+            {FOOTER_GROUPS.map((group) => (
+              <div className={styles.group} key={group.heading}>
+                <h3 className={styles.groupHeading}>{group.heading}</h3>
+                <ul className={styles.groupList}>
+                  {group.links.map((link) => (
+                    <li key={link.label}>
+                      <a
+                        className={styles.groupLink}
+                        href={link.href}
+                        target={link.external ? "_blank" : undefined}
+                        rel={link.external ? "noopener noreferrer" : undefined}
+                        aria-label={link.ariaLabel}
+                      >
+                        {link.label}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             ))}
           </nav>
         </div>
 
-        <div className={`${styles.row} ${styles.row2}`}>
-          <div className={styles.legal}>
-            <p>
-              ScrimlyPro turns PUBG Mobile scrim screenshots into
-              auto-computed standings. Match images are read by Google Gemini;
-              results live in your organization&rsquo;s private workspace.
-              Match screenshots are processed by Google&rsquo;s free-tier AI,
-              which may use that content to improve its products. We send
-              nothing but the match screenshots.
-            </p>
-            <p>
-              PUBG Mobile is a trademark of its respective owners. ScrimlyPro
-              is an independent tool and is not affiliated with the
-              game&rsquo;s publisher.
-            </p>
-          </div>
-          <ol className={styles.disclaimers}>
-            <li>
-              During the pilot, every user gets monthly quotas for scrim
-              sessions and AI reads. Hitting a limit blocks new work; it never
-              locks you out of your existing data.
-            </li>
-            <li>
-              Limits are per user. Creating extra organizations does not add
-              quota. Need more? Contact support and we&rsquo;ll raise your
-              limit.
-            </li>
-            <li>
-              People join your organization through single-use invite links,
-              and only a secure hash of each link is stored. Public share
-              links show results and nothing else, and revoking one kills it
-              immediately.
-            </li>
-          </ol>
+        <div className={styles.strip}>
+          <p className={styles.copyright}>
+            &copy; {FOOTER_CURRENT_YEAR} ScrimlyPro. All rights reserved.
+          </p>
+          <ul className={styles.legalList}>
+            {FOOTER_LEGAL_LINKS.map((link) => (
+              <li key={link.label}>
+                <a className={styles.legalLink} href={link.href}>
+                  {link.label}
+                </a>
+              </li>
+            ))}
+          </ul>
         </div>
 
-        <div className={styles.pillRow}>
-          <div className={styles.pill}>
-            <button
-              type="button"
-              className={styles.pillBtn}
-              aria-label="Rotate counterclockwise"
-              onClick={() => handleSpin("ccw")}
-            >
-              <span
-                className={`${styles.icon} ${styles.iconCcw} ${spin === "ccw" ? styles.iconSpinCcw : ""}`}
-                onAnimationEnd={() => setSpin(null)}
-              />
-            </button>
-            <button
-              type="button"
-              className={styles.pillBtn}
-              aria-label="Rotate clockwise"
-              onClick={() => handleSpin("cw")}
-            >
-              <span
-                className={`${styles.icon} ${styles.iconCw} ${spin === "cw" ? styles.iconSpinCw : ""}`}
-                onAnimationEnd={() => setSpin(null)}
-              />
-            </button>
-          </div>
+        {/* Carried over from the previous footer: the trademark notice and
+            the AI data-use disclosure must not disappear in a redesign. */}
+        <div className={styles.legalNote}>
+          <p>
+            PUBG Mobile is a trademark of its respective owners. ScrimlyPro is
+            an independent tool and is not affiliated with the game&rsquo;s
+            publisher.
+          </p>
+          <p>
+            Match screenshots are processed by Google&rsquo;s free-tier AI,
+            which may use that content to improve its products.
+          </p>
         </div>
       </div>
     </footer>
