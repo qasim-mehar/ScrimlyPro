@@ -1,184 +1,264 @@
+/* LP-4 CTA — modeled on the owner's reference: white field, a huge tight
+   serif headline (Source Serif 4 via components/fonts, the face the old
+   ReserveSection/Benefits headlines already ship), small gray subtext, one
+   rotated mint torn-paper sticker overlapping the headline's word gap, and
+   a warm-yellow pill. Token mapping: --accent is the globals --color-cta
+   (#ffd23f, dark text on it = 12.45:1), --mint is ReserveSection's mint-lo
+   (#d9e8bc), --ink is the landing near-black (#171712). Reveal mirrors
+   Pricing: CtaReveal flips data-inview, reduced-motion/no-script force the
+   final state. */
+
 .root {
-  --bg: #000000;
-  --ink: #ffffff;
-  --soft: rgba(255, 255, 255, 0.72);
-  --cream: #eff2dc;
-  --cream-bright: #f8faee;
-  --btn-ink: #14201a;
+  --ink: #171712;
+  --body: #52524e;
+  --accent: #ffd23f;
+  --mint: #d9e8bc;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* The sticker owns a real slot between "post" and "your": the gap is
+     reserved in the text flow, so the sticker can only graze the torn
+     edges of those two words instead of hiding letters. Both scale with
+     the fluid headline size (em), so no breakpoint can starve the gap. */
+  --sticker-rot: -7deg;
+  --sticker-gap: 1.2em;
+  --sticker-w: clamp(48px, 1.6em, 140px);
 
-  background: var(--bg);
-  width: 100%;
-  padding-block: clamp(96px, 14vh, 152px);
-  padding-inline: 24px;
-  position: relative;
-  overflow: hidden;
-}
-
-.bg {
-  object-fit: cover;
-  object-position: center bottom;
-  z-index: 0;
-  user-select: none;
-}
-
-/* Soft scrim keeps the type readable over the crates. */
-.root::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    180deg,
-    rgba(0, 0, 0, 0.82) 0%,
-    rgba(0, 0, 0, 0.55) 45%,
-    rgba(0, 0, 0, 0.15) 75%,
-    rgba(0, 0, 0, 0) 100%
-  );
-  z-index: 1;
-  pointer-events: none;
+  background: #ffffff;
+  color: var(--ink);
+  font-family: var(--font-inter-tight), ui-sans-serif, system-ui, sans-serif;
+  padding: clamp(96px, 11vw, 150px) 24px clamp(84px, 9vw, 124px);
+  overflow-x: clip;
 }
 
 .inner {
-  max-width: 640px;
+  max-width: 940px;
   margin-inline: auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
   text-align: center;
-  position: relative;
-  z-index: 2;
 }
 
 .headline {
+  position: relative;
   margin: 0;
-  font-family: var(--font-serif), Georgia, serif;
-  font-size: clamp(2.75rem, 6vw, 4.5rem);
+  font-family: var(--font-serif), Georgia, "Times New Roman", serif;
+  font-size: clamp(30px, 9.4vw, 96px);
   font-weight: 560;
-  line-height: 1.12;
-  letter-spacing: -0.01em;
+  line-height: 0.98;
+  letter-spacing: -0.02em;
   color: var(--ink);
 }
 
-.script {
-  font-family: var(--font-script), cursive;
-  font-style: normal;
-  font-weight: 400;
-  font-size: 1.12em;
-  line-height: 0;
-  margin-inline: 0.04em;
+.headlineLine {
+  display: block;
+}
+
+/* ---------- Torn-paper sticker (decorative; see CtaSticker) ---------- */
+
+.stickerGap {
+  position: relative;
+  display: inline-block;
+  width: var(--sticker-gap);
+  height: 0;
+}
+
+.sticker {
+  position: absolute;
+  z-index: 2;
+  top: -1.2em;
+  left: 50%;
+  margin-left: calc(var(--sticker-w) / -2);
+  width: var(--sticker-w);
+  aspect-ratio: 1 / 1.04;
+  pointer-events: none;
+  filter: drop-shadow(0 14px 22px rgba(23, 23, 18, 0.16));
+  opacity: 0;
+}
+
+.stickerPaper {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 13% 14%;
+  background: var(--mint);
   color: var(--ink);
+  clip-path: polygon(
+    3% 6%, 12% 2%, 24% 5%, 38% 1%, 55% 4%, 70% 2%, 84% 5%, 96% 3%,
+    99% 14%, 96% 28%, 100% 42%, 97% 58%, 100% 72%, 96% 86%, 98% 96%,
+    86% 99%, 72% 96%, 58% 100%, 42% 97%, 28% 100%, 14% 97%, 4% 99%,
+    1% 88%, 4% 74%, 0% 60%, 3% 46%, 0% 32%, 2% 18%
+  );
+}
+
+.stickerSvg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .sub {
-  margin: 20px 0 0;
-  max-width: 480px;
-  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
-  font-size: 14px;
-  line-height: 1.7;
-  color: var(--soft);
+  margin: 34px auto 0;
+  max-width: 600px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.6;
+  color: var(--body);
 }
 
 .ctaRow {
-  margin-top: 32px;
+  margin: 36px 0 0;
 }
 
 .btn {
-  display: inline-block;
-  background: var(--cream);
-  color: var(--btn-ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 15px 32px;
   border-radius: 999px;
-  padding: 13px 28px;
-  border: none;
-  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
-  font-size: 14px;
-  font-weight: 500;
+  background: var(--accent);
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   line-height: 1;
   text-decoration: none;
+  box-shadow: 0 14px 28px -14px rgba(23, 23, 18, 0.35);
   transition:
-    background-color 0.2s ease,
-    transform 0.2s ease,
-    box-shadow 0.2s ease;
+    transform 0.25s var(--ease),
+    box-shadow 0.25s var(--ease),
+    background-color 0.2s ease;
 }
 
 .btn:hover {
-  background: var(--cream-bright);
-  transform: translateY(-1px);
-  box-shadow: 0 8px 30px rgba(239, 242, 220, 0.18);
+  background: #ffda61;
+  transform: translateY(-2px);
+  box-shadow: 0 18px 32px -14px rgba(23, 23, 18, 0.4);
 }
 
 .btn:active {
-  transform: translateY(0) scale(0.98);
+  transform: translateY(0);
+}
+
+.btnArrow {
+  flex: none;
+  transition: transform 0.25s var(--ease);
+}
+
+.btn:hover .btnArrow {
+  transform: translateX(3px);
 }
 
 .btn:focus-visible {
-  outline: 2px solid var(--cream);
+  outline: 3px solid var(--ink);
   outline-offset: 3px;
 }
 
-/* Reveal: fade-up, staggered via transition-delay. */
-.headline,
-.sub,
-.ctaRow {
+/* ---------- Scroll reveal (wrapper carries data-inview) ---------- */
+
+.reveal .headline,
+.reveal .sub,
+.reveal .ctaRow {
   opacity: 0;
-  transform: translateY(20px);
+  transform: translateY(18px);
   transition:
-    opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 0.7s var(--ease),
+    transform 0.7s var(--ease);
 }
 
-.headline {
-  transition-delay: 0s;
-}
-
-.sub {
-  transition-delay: 0.1s;
-}
-
-.ctaRow {
-  transition-delay: 0.2s;
-}
-
-.root[data-inview="true"] .headline,
-.root[data-inview="true"] .sub,
-.root[data-inview="true"] .ctaRow {
+.reveal[data-inview="true"] .headline,
+.reveal[data-inview="true"] .sub,
+.reveal[data-inview="true"] .ctaRow {
   opacity: 1;
   transform: translateY(0);
 }
 
-/* Script word draws in left→right after the headline lands. */
-.root[data-inview="true"] .script {
-  clip-path: inset(0 0 0 0);
+.reveal[data-inview="true"] .sub {
+  transition-delay: 80ms;
 }
 
-.script {
-  clip-path: inset(0 100% 0 0);
-  transition: clip-path 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.3s;
+.reveal[data-inview="true"] .ctaRow {
+  transition-delay: 180ms;
+}
+
+/* Sticker settles in once, after the headline lands */
+.reveal[data-inview="true"] .sticker {
+  animation: sticker-settle 0.7s var(--ease) 380ms both;
+}
+
+@keyframes sticker-settle {
+  from {
+    opacity: 0;
+    transform: rotate(calc(var(--sticker-rot) - 8deg)) scale(0.82) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: rotate(var(--sticker-rot)) scale(1) translateY(0);
+  }
+}
+
+/* ---------- Responsive: keep the sticker on the word gap ---------- */
+
+/* 560, not 480: with the 1.2em gap line 1 fits its container by less than a
+   pixel at 481px, so the gap has to shrink before that edge, not after it. */
+@media (max-width: 560px) {
+  .root {
+    --sticker-gap: 0.9em;
+  }
 }
 
 @media (max-width: 480px) {
   .root {
-    padding-block: 96px;
+    --sticker-w: clamp(42px, 1.25em, 54px);
+    padding-inline: 20px;
   }
 
   .sub {
-    max-width: 100%;
+    font-size: 15px;
   }
 }
 
+/* ---------- Reduced motion: final state, no animation ----------
+   Repeat the [data-inview="true"] selectors: the animation rule above has
+   higher specificity than a plain .reveal .sticker (Pricing's lesson). */
+
 @media (prefers-reduced-motion: reduce) {
-  .headline,
-  .sub,
-  .ctaRow {
+  .reveal .headline,
+  .reveal .sub,
+  .reveal .ctaRow {
     opacity: 1;
     transform: none;
     transition: none;
   }
 
-  .script {
-    clip-path: inset(0 0 0 0);
+  .reveal .sticker,
+  .reveal[data-inview="true"] .sticker {
+    opacity: 1;
+    transform: rotate(var(--sticker-rot));
+    animation: none;
+  }
+
+  .btn,
+  .btn:hover,
+  .btnArrow,
+  .btn:hover .btnArrow {
+    /* the hover rule is more specific, so it must be repeated here */
+    transition: none;
+    transform: none;
+  }
+}
+
+/* ---------- No-JS: final state (SSR content must never stay hidden) ---------- */
+
+@media (scripting: none) {
+  .reveal .headline,
+  .reveal .sub,
+  .reveal .ctaRow {
+    opacity: 1;
+    transform: none;
     transition: none;
   }
 
-  .btn {
-    transition: none;
+  .reveal .sticker {
+    opacity: 1;
+    transform: rotate(var(--sticker-rot));
+    animation: none;
   }
 }
