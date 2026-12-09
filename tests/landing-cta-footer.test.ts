@@ -34,7 +34,7 @@ function landingAnchorIds(): Set<string> {
   const files = [
     "components/landing/Hero.tsx",
     "components/landing/HowItWorks.tsx",
-    "components/landing/BenefitsSection.tsx",
+    "components/landing/ResultsShowcase.tsx",
     "components/landing/Pricing.tsx",
     "components/landing/CtaSection.tsx",
   ];
