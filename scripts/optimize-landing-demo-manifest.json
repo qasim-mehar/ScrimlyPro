@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "src": "/landing/demo/announcement-team-participation.webp",
+      "path": "public/landing/demo/announcement-team-participation.webp",
+      "master": "design-sources/landing-demo/announcement-team-participation.png",
+      "width": 800,
+      "height": 1200,
+      "quality": 80,
+      "bytes": 53334
+    },
+    {
+      "src": "/landing/demo/mvp-top-list.webp",
+      "path": "public/landing/demo/mvp-top-list.webp",
+      "master": "design-sources/landing-demo/mvp-top-list.png",
+      "width": 800,
+      "height": 1200,
+      "quality": 80,
+      "bytes": 51046
+    },
+    {
+      "src": "/landing/demo/standings-overall-rankings.webp",
+      "path": "public/landing/demo/standings-overall-rankings.webp",
+      "master": "design-sources/landing-demo/standings-overall-rankings.png",
+      "width": 800,
+      "height": 1200,
+      "quality": 80,
+      "bytes": 56802
+    }
+  ]
+}

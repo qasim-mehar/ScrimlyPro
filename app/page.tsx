@@ -1,10 +1,10 @@
 import { redirect } from "next/navigation";
 
-import BenefitsSection from "@/components/landing/BenefitsSection";
 import CtaSection from "@/components/landing/CtaSection";
 import Hero from "@/components/landing/Hero";
 import HowItWorks from "@/components/landing/HowItWorks";
 import Pricing from "@/components/landing/Pricing";
+import ResultsShowcase from "@/components/landing/ResultsShowcase";
 import SiteFooter from "@/components/site-footer";
 import { requireUser } from "@/lib/auth/action-guard";
 import { isPlatformAdmin } from "@/lib/auth/platform-role";
@@ -33,7 +33,7 @@ function LandingPage() {
     <>
       <Hero />
       <HowItWorks />
-      <BenefitsSection />
+      <ResultsShowcase />
       <Pricing />
       <CtaSection />
       <SiteFooter />

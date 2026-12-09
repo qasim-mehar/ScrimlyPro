@@ -1,0 +1,367 @@
+/* LP-3 Results showcase — replaces the previous benefits section in the
+   same page slot. White surface (that section's), bold
+   tight-tracked headline in the layout Lexend face (HowItWorks' display
+   face) with a lime marker underline on the second line echoing the
+   reference's swash underline and Pricing's lime chips. The poster fan
+   mirrors the owner's reference: overlapping tilted cards with soft
+   shadows and small floating label chips. Reveal pattern mirrors
+   PricingReveal/HowItWorks: the client island toggles data-inview on the
+   wrapper; reduced motion and no-JS force the final state. */
+
+.root {
+  --bg: #ffffff;
+  --ink: #171712;
+  --body: #52524e;
+  --lime: #e2e85c;
+  --shadow-poster:
+    0 32px 64px -24px rgba(23, 23, 18, 0.38), 0 8px 20px -8px rgba(23, 23, 18, 0.22);
+  --shadow-poster-hover:
+    0 40px 72px -24px rgba(23, 23, 18, 0.44), 0 12px 24px -8px rgba(23, 23, 18, 0.26);
+  --shadow-chip: 0 12px 24px -12px rgba(23, 23, 18, 0.35);
+  --font-sans: var(--font-inter-tight), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-lexend), ui-sans-serif, system-ui, sans-serif;
+
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  padding: 96px 24px 88px;
+  /* Rotated poster corners / chips must never create horizontal scroll */
+  overflow-x: clip;
+}
+
+.inner {
+  max-width: 1200px;
+  margin-inline: auto;
+}
+
+/* ---------- Headline block ---------- */
+
+.headline {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(36px, 5vw, 58px);
+  font-weight: 600;
+  line-height: 1.06;
+  letter-spacing: -0.02em;
+  text-align: center;
+  color: var(--ink);
+}
+
+.headlineLine {
+  display: block;
+}
+
+.accent {
+  padding-inline: 4px;
+  background-image: linear-gradient(
+    transparent 60%,
+    var(--lime) 60%,
+    var(--lime) 90%,
+    transparent 90%
+  );
+}
+
+.sub {
+  max-width: 560px;
+  margin: 18px auto 0;
+  font-size: 16px;
+  line-height: 1.55;
+  text-align: center;
+  color: var(--body);
+}
+
+/* ---------- Poster fan ---------- */
+
+.stage {
+  position: relative;
+  max-width: 1040px;
+  margin: 40px auto 0;
+  /* Headroom inside the stage so rotated corners and the floating
+     chips stay inside the section instead of clipping at its edge */
+  padding: 30px 0 40px;
+}
+
+.fan {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.posterWrap {
+  position: relative;
+  flex: none;
+}
+
+.posterLeft {
+  --tilt: -5deg;
+  --shift: 0px;
+  width: 330px;
+  margin-top: 36px;
+  margin-right: -64px;
+  z-index: 1;
+}
+
+.posterCenter {
+  --tilt: 0deg;
+  --shift: 0px;
+  width: 400px;
+  z-index: 3;
+}
+
+.posterRight {
+  --tilt: 5deg;
+  --shift: 0px;
+  width: 330px;
+  margin-top: 36px;
+  margin-left: -64px;
+  z-index: 2;
+}
+
+.poster {
+  margin: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--ink);
+  box-shadow: var(--shadow-poster);
+  transform: translateX(var(--shift)) rotate(var(--tilt));
+  transition:
+    transform 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.posterImg {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .poster:hover {
+    transform: translateX(var(--shift)) rotate(var(--tilt)) translateY(-8px);
+    box-shadow: var(--shadow-poster-hover);
+  }
+}
+
+/* ---------- Floating chips ---------- */
+
+.chip {
+  position: absolute;
+  z-index: 5;
+  margin: 0;
+  padding: 7px 13px;
+  border: 1px solid rgba(23, 23, 18, 0.08);
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: var(--shadow-chip);
+  transform: rotate(var(--chip-tilt, 0deg));
+}
+
+.chipOne {
+  --chip-tilt: -4deg;
+  top: 12px;
+  left: 5%;
+}
+
+.chipTwo {
+  --chip-tilt: 3deg;
+  right: 4%;
+  bottom: 16px;
+}
+
+/* ---------- Scroll reveal (wrapper carries data-inview) ---------- */
+
+.reveal .headline[data-reveal],
+.reveal .sub[data-reveal],
+.reveal .fan > li[data-reveal],
+.reveal .chip[data-reveal] {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reveal[data-inview="true"] .headline[data-reveal],
+.reveal[data-inview="true"] .sub[data-reveal],
+.reveal[data-inview="true"] .fan > li[data-reveal] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.reveal[data-inview="true"] .chip[data-reveal] {
+  opacity: 1;
+  transform: rotate(var(--chip-tilt, 0deg));
+}
+
+.reveal[data-inview="true"] .sub[data-reveal] {
+  transition-delay: 80ms;
+}
+
+.reveal[data-inview="true"] .fan > li:nth-child(1) {
+  transition-delay: 140ms;
+}
+
+.reveal[data-inview="true"] .fan > li:nth-child(2) {
+  transition-delay: 240ms;
+}
+
+.reveal[data-inview="true"] .fan > li:nth-child(3) {
+  transition-delay: 340ms;
+}
+
+.reveal[data-inview="true"] .chip[data-reveal="chip-one"] {
+  transition-delay: 460ms;
+}
+
+.reveal[data-inview="true"] .chip[data-reveal="chip-two"] {
+  transition-delay: 540ms;
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 1024px) {
+  .posterCenter {
+    width: clamp(280px, 36vw, 340px);
+  }
+
+  .posterLeft,
+  .posterRight {
+    width: clamp(228px, 29.5vw, 280px);
+  }
+
+  .posterLeft {
+    margin-right: calc(-1 * clamp(40px, 6vw, 56px));
+  }
+
+  .posterRight {
+    margin-left: calc(-1 * clamp(40px, 6vw, 56px));
+  }
+}
+
+/* Phone / small tablet: one stacked cell — the center poster shows in
+   full with the tilted side posters peeking out from behind it. The
+   section clips at the viewport edge, so the peek can never scroll. */
+@media (max-width: 760px) {
+  .fan {
+    display: grid;
+  }
+
+  .posterWrap {
+    grid-area: 1 / 1;
+    justify-self: center;
+    align-self: start;
+    width: min(272px, 70vw);
+    margin: 0;
+  }
+
+  .posterLeft {
+    --shift: -11vw;
+    margin-top: 20px;
+  }
+
+  .posterRight {
+    --shift: 11vw;
+    margin-top: 20px;
+  }
+
+  .chip {
+    font-size: 11.5px;
+    padding: 6px 10px;
+  }
+
+  .chipOne {
+    top: 4px;
+    left: 1%;
+  }
+
+  .chipTwo {
+    right: 1%;
+    bottom: 6px;
+  }
+}
+
+@media (max-width: 639px) {
+  .root {
+    padding: 72px 20px 64px;
+  }
+
+  .headline {
+    font-size: clamp(30px, 9vw, 42px);
+  }
+
+  .stage {
+    margin-top: 28px;
+    padding: 26px 0 34px;
+  }
+}
+
+/* ---------- Reduced motion: final state, tilt kept, no animation ----------
+   The reveal overrides repeat the data-inview selectors: that rule has
+   higher specificity than a plain `.reveal .chip`, so the media block
+   must match it or chips would lose their rotation / posters' reveal
+   would still transition. The static tilt/shift on .poster is layout,
+   not motion, and stays. */
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal .headline[data-reveal],
+  .reveal .sub[data-reveal],
+  .reveal .fan > li[data-reveal],
+  .reveal[data-inview="true"] .headline[data-reveal],
+  .reveal[data-inview="true"] .sub[data-reveal],
+  .reveal[data-inview="true"] .fan > li[data-reveal] {
+    opacity: 1;
+    transform: translateY(0);
+    transition: none;
+  }
+
+  /* Chips keep their rotation even before hydration flips data-inview
+     (a reduced-motion user can be server-rendered with
+     data-inview="false" for one frame). */
+  .reveal .chip[data-reveal],
+  .reveal[data-inview="true"] .chip[data-reveal] {
+    opacity: 1;
+    transform: rotate(var(--chip-tilt, 0deg));
+    transition: none;
+  }
+
+  .poster,
+  .poster:hover {
+    transition: none;
+  }
+
+  .poster:hover {
+    transform: translateX(var(--shift)) rotate(var(--tilt));
+    box-shadow: var(--shadow-poster);
+  }
+}
+
+/* ---------- No-JS: final state (SSR content must never stay hidden) ---------- */
+
+@media (scripting: none) {
+  .reveal .headline[data-reveal],
+  .reveal .sub[data-reveal],
+  .reveal .fan > li[data-reveal] {
+    opacity: 1;
+    transform: translateY(0);
+    transition: none;
+  }
+
+  .reveal .chip[data-reveal] {
+    opacity: 1;
+    transform: rotate(var(--chip-tilt, 0deg));
+    transition: none;
+  }
+}
