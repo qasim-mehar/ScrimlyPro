@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { DownloadIcon } from "@/components/app/icons";
-import { downloadPng, exportPng, EXPORT_SUPERSEDED } from "./export";
+import { downloadPng, exportPng, EXPORT_SUPERSEDED, warmUpPng } from "./export";
 
 type DownloadPngButtonProps = {
   stageRef: RefObject<HTMLDivElement | null>;
@@ -30,6 +30,36 @@ export function DownloadPngButton({
     disabledRef.current = disabled;
     if (disabled) exportId.current += 1;
   }, [disabled]);
+
+  // Warm the export caches while the preview is idle, so the FIRST click
+  // doesn't pay the one-time font-inlining cost. Never competes with loading:
+  // only after the art settled (disabled false), and only on an idle slot.
+  useEffect(() => {
+    if (disabled) return;
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    let cancelled = false;
+    const run = () => {
+      if (cancelled) return;
+      void warmUpPng(stage).catch(() => {
+        // A failed warm-up is invisible: the click path retries and reports.
+      });
+    };
+    const idle =
+      typeof window.requestIdleCallback === "function"
+        ? window.requestIdleCallback(run, { timeout: 2000 })
+        : window.setTimeout(run, 300);
+
+    return () => {
+      cancelled = true;
+      if (typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(idle);
+      } else {
+        window.clearTimeout(idle);
+      }
+    };
+  }, [disabled, stageRef]);
 
   async function handleClick(): Promise<void> {
     const stage = stageRef.current;

@@ -73,6 +73,19 @@ describe("graphic art loading guarantees (source)", () => {
     expect(src).toContain("height: EXPORT_H");
   });
 
+  it("pre-warms the first export while idle instead of on the first click", () => {
+    const src = read("components/graphics/export.ts");
+    expect(src).toContain("export function warmUpPng");
+    expect(src).toContain("WARMED_STAGES");
+    expect(src).toContain("WARMING_STAGES");
+    // exportPng reuses the warm-up instead of capturing twice on click.
+    expect(src).toContain("await warmUpPng(stage, isSuperseded)");
+    const button = read("components/graphics/DownloadPngButton.tsx");
+    expect(button).toContain("warmUpPng(stage)");
+    expect(button).toContain("requestIdleCallback");
+    expect(button).toContain("cancelIdleCallback");
+  });
+
   it("disables every preview's download while art loads", () => {
     for (const file of [
       "StandingsPreview.tsx",

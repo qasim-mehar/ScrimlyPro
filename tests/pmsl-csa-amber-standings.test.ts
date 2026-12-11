@@ -267,7 +267,7 @@ describe("pmsl-csa-amber registration + assets", () => {
     expect(exp).toContain("width: EXPORT_W");
     expect(exp).toContain("height: EXPORT_H");
     expect(exp).toContain("await document.fonts.ready");
-    expect(exp).toContain("toPng(stage, options); // warm-up, discarded");
+    expect(exp).toContain("await toPng(stage, EXPORT_OPTIONS); // warm-up, discarded");
   });
 });
 
