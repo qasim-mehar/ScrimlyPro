@@ -108,7 +108,7 @@ export function allGraphicsLabel(standings: number, mvp: number, announcement: n
 export const COPY = {
   heading: "Simple pricing for scrim organizers",
   subheading: "Prices in PKR. Paid plans are activated on WhatsApp.",
-  footnote: "One scan reads one match's screenshots.",
+  footnote: "One AI read covers one match's screenshots.",
   free: {
     subline: "Generate as many graphics as you want",
     chip: (standings: number, mvp: number, announcement: number) =>
@@ -117,7 +117,7 @@ export const COPY = {
       "Unlimited graphics",
       "Premium ◆ designs included — free for everyone",
       "Enter results by hand",
-      "AI scans are on paid plans",
+      "Free plan does not include AI screenshot reading",
       "Download as a 1080x1620 PNG",
       "Upgrade anytime on WhatsApp",
     ],
@@ -125,19 +125,19 @@ export const COPY = {
     ctaAriaLabel: "Start free: create your Free ScrimlyPro account",
   },
   weekly: {
-    subline: "150 AI scans per week",
-    chip: () => `${formatPKR(costPerScan(planById("weekly"))!)} per scan`,
-    bulletWithScans: "150 AI OCR scans every week",
+    subline: "150 AI screenshot reads per week",
+    chip: () => `${formatPKR(costPerScan(planById("weekly"))!)} per AI read`,
+    bulletWithScans: "150 AI screenshot reads every week",
     bulletsTail: ["Download as a 1080x1620 PNG", "Activated on WhatsApp"],
     ctaLabel: "Activate on WhatsApp",
     ctaAriaLabel: "Activate Weekly plan on WhatsApp (opens in a new tab)",
   },
   monthly: {
-    subline: "600 AI scans per month",
+    subline: "600 AI screenshot reads per month",
     chip: () =>
-      `${formatPKR(costPerScan(planById("monthly"))!)} per scan, save ${formatPKR(monthlySavingsVsWeekly())} vs 4 weekly plans`,
-    bulletWithScans: "600 AI OCR scans every month",
-    bulletsTail: ["Download as a 1080x1620 PNG", "The lowest price per scan"],
+      `${formatPKR(costPerScan(planById("monthly"))!)} per AI read, save ${formatPKR(monthlySavingsVsWeekly())} vs 4 weekly plans`,
+    bulletWithScans: "600 AI screenshot reads every month",
+    bulletsTail: ["Download as a 1080x1620 PNG", "The lowest price per AI read"],
     ctaLabel: "Activate on WhatsApp",
     ctaAriaLabel: "Activate Monthly plan on WhatsApp (opens in a new tab)",
   },
