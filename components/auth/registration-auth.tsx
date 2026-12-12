@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, type FormEvent, type SVGProps } from "react";
+import { useEffect, useRef, useState, type FormEvent, type SVGProps } from "react";
 
 import { CheckIcon, EyeIcon, LockIcon } from "@/components/app/icons";
 import { AlertIcon, LogoMark } from "@/components/dashboard/icons";
@@ -101,6 +101,16 @@ export function RegistrationAuth({ mode }: { mode: Mode }) {
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [serverErrors, setServerErrors] = useState<FieldErrors>({});
   const [failure, setFailure] = useState<string | null>(null);
+  const failureRef = useRef<HTMLParagraphElement>(null);
+  // After a successful sign-in we show an acknowledgement for a beat before
+  // navigating; keep the button busy during that beat.
+  const navigating = useRef(false);
+
+  // A failed sign-in must be acknowledged, not just painted: move focus to
+  // the alert so keyboard and screen-reader users land on the reason.
+  useEffect(() => {
+    if (failure) failureRef.current?.focus();
+  }, [failure]);
   const [notice, setNotice] = useState<string | null>(null);
 
   const disabledNotice = !signup && params.get("disabled") ? (
@@ -169,8 +179,14 @@ export function RegistrationAuth({ mode }: { mode: Mode }) {
 
       if (response.ok && data.ok) {
         if (!signup) {
-          router.push(sanitizeNextOr(next, "/"));
-          router.refresh();
+          // Acknowledge success before leaving: without this the form just
+          // vanishes and users cannot tell whether sign-in worked.
+          setNotice("Signed in. Taking you in…");
+          navigating.current = true;
+          window.setTimeout(() => {
+            router.push(sanitizeNextOr(next, "/"));
+            router.refresh();
+          }, 700);
           return;
         }
         setNotice(data.message ?? SIGNUP_OK.message);
@@ -194,7 +210,7 @@ export function RegistrationAuth({ mode }: { mode: Mode }) {
     } catch {
       setFailure("Network error. Check your connection and try again.");
     } finally {
-      setPending(false);
+      if (!navigating.current) setPending(false);
     }
   }
 
@@ -344,9 +360,17 @@ export function RegistrationAuth({ mode }: { mode: Mode }) {
             </p>
           )}
           {failure && (
-            <p className={s.failure} role="alert">
+            <p
+              ref={failureRef}
+              tabIndex={-1}
+              className={s.failure}
+              role="alert"
+            >
               <AlertIcon width="17" height="17" />
-              {failure}
+              <span>
+                <strong>{signup ? "Sign-up failed." : "Sign-in failed."}</strong>{" "}
+                {failure}
+              </span>
             </p>
           )}
 

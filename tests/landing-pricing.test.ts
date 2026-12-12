@@ -137,9 +137,11 @@ describe("LP-2 Pricing section (render)", () => {
     }
     // …and renders their replacements exactly.
     expect(html).toContain("Prices in PKR. Paid plans are activated on WhatsApp.");
-    expect(html).toContain("One scan reads one match&#x27;s screenshots.");
-    expect(html).toContain("AI scans are on paid plans");
+    expect(html).toContain("One AI read covers one match&#x27;s screenshots.");
+    expect(html).toContain("Free plan does not include AI screenshot reading");
     expect(html).toContain("Enter results by hand");
+    // Normal users don't know the acronym.
+    expect(html).not.toMatch(/\bOCR\b/);
   });
 
   it("shows the real all-graphics counts on the FREE card only (graphics are free for everyone)", () => {
@@ -153,8 +155,8 @@ describe("LP-2 Pricing section (render)", () => {
     expect(html.split(allGraphics).length - 1).toBe(1);
     expect(html).toContain("Premium ◆ designs included — free for everyone");
     expect(html).not.toContain("Starter styles");
-    expect(html).toContain("150 AI OCR scans every week");
-    expect(html).toContain("600 AI OCR scans every month");
+    expect(html).toContain("150 AI screenshot reads every week");
+    expect(html).toContain("600 AI screenshot reads every month");
     // price is readable by screen readers as a full phrase
     expect(html).toContain("PKR 300 per week");
     expect(html).toContain("PKR 1,000 per month");
@@ -188,6 +190,14 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe("marketing copy sweep — graphics are free, AI scans are paid", () => {
+  it("hero names scrims and tournament organizations, not just teams", () => {
+    const hero = readFileSync("components/landing/Hero.tsx", "utf8");
+    expect(hero).toContain(
+      "For PUBG Mobile scrims and tournament organizations",
+    );
+    expect(hero).not.toContain("For PUBG Mobile teams");
+  });
+
   it("no customer-facing surface claims graphics are paid or limited", () => {
     const files = [
       ...sourceFiles("components/landing"),
@@ -214,6 +224,6 @@ describe("marketing copy sweep — graphics are free, AI scans are paid", () => 
   it("the free plan advertises premium designs as included and free", () => {
     const html = renderPricing();
     expect(html).toContain("Premium ◆ designs included — free for everyone");
-    expect(html).toContain("AI scans are on paid plans");
+    expect(html).toContain("Free plan does not include AI screenshot reading");
   });
 });

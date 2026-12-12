@@ -299,7 +299,7 @@ export default function Hero() {
             <circle cx="8.5" cy="8.5" r="1.5" />
             <path d="M21 15l-5-5L5 21" />
           </svg>
-          For PUBG Mobile teams
+          For PUBG Mobile scrims and tournament organizations
         </p>
 
         <h1 className={styles.headline}>
